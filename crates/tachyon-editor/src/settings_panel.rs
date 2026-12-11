@@ -388,15 +388,18 @@ impl Editor {
             .child(sep())
             .child(btn("tb-find", "查找", self.find.is_some(), "editor::Find", cx))
             .child(btn("tb-replace", "替换", false, "editor::Replace", cx))
+            .child(btn("tb-heading", "标题", false, "editor::GoToHeading", cx))
             .child(sep())
             .child(btn("tb-table", "表格", false, "editor::InsertTable", cx))
             .child(btn("tb-html", "复制HTML", false, "editor::CopyAsHtml", cx))
             .child(btn("tb-source", "源码", is_plain, "editor::ToggleTextMode", cx))
-            .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx));
+            .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx))
+            .child(sep())
+            .child(btn("tb-note", "便签", false, "tachyon::NewNote", cx));
 
         let right = div().flex_none().child(btn(
             "tb-settings",
-            "\u{2699} 设置",
+            "\u{2699}",
             settings_open,
             "editor::OpenPreferences",
             cx,
@@ -455,7 +458,7 @@ impl Editor {
                 .text_color(theme.text.muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child("\u{2630} Outline")
+                .child("\u{2630}")
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     editor_outline.update(cx, |editor, cx| {
@@ -1118,7 +1121,6 @@ impl Editor {
     }
 
     fn render_editor_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
-        let is_plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
         let start_rendered = settings.start_without_active_block;
         let mermaid = settings.mermaid;
 
@@ -1126,31 +1128,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap_1()
-            .child(self.section_title("编辑行为"))
-            .child(self.setting_row(
-                "纯文本 / 源码模式",
-                "切换当前文档的 Markdown 渲染与纯文本源码编辑（默认快捷键 Alt+/）",
-                self.toggle_pill(
-                    "toggle-text-mode-btn",
-                    is_plain,
-                    |editor, window, cx| {
-                        editor.run_panel_action("editor::ToggleTextMode", false, window, cx);
-                    },
-                    cx,
-                ),
-            ))
-            .child(self.setting_row(
-                "只读预览模式",
-                "锁定当前文档为只读视图，点击链接直接跳转",
-                self.toggle_pill(
-                    "toggle-view-mode-btn",
-                    self.locked,
-                    |editor, window, cx| {
-                        editor.run_panel_action("editor::ToggleViewMode", false, window, cx);
-                    },
-                    cx,
-                ),
-            ))
+            .child(self.section_title("Markdown 渲染与编辑"))
             .child(self.setting_row(
                 "打开时默认全部渲染",
                 "打开文件后不自动将光标所在块切为源码，点击文字后再编辑",
@@ -1179,56 +1157,6 @@ impl Editor {
                         apply_setting(cx, "mermaid", val, move |s| {
                             s.mermaid = next;
                         });
-                    },
-                    cx,
-                ),
-            ))
-            .child(self.section_title("Markdown 工具"))
-            .child(self.setting_row(
-                "插入表格",
-                "输入行数和列数快速生成 Markdown 表格",
-                self.action_btn(
-                    "insert-table-btn",
-                    "插入表格...",
-                    |editor, _, cx| {
-                        editor.settings_panel = None;
-                        editor.open_table_picker(cx);
-                    },
-                    cx,
-                ),
-            ))
-            .child(self.setting_row(
-                "复制为 HTML",
-                "将当前选中内容或整篇文档以富文本 HTML 复制到剪贴板",
-                self.action_btn(
-                    "copy-html-btn",
-                    "复制为 HTML",
-                    |editor, window, cx| {
-                        editor.run_panel_action("editor::CopyAsHtml", true, window, cx);
-                    },
-                    cx,
-                ),
-            ))
-            .child(self.setting_row(
-                "左侧目录大纲",
-                "展开或折叠文档标题目录侧边栏",
-                self.toggle_pill(
-                    "outline-toggle-btn",
-                    self.outline.is_some(),
-                    |editor, window, cx| {
-                        editor.run_panel_action("editor::ToggleOutline", false, window, cx);
-                    },
-                    cx,
-                ),
-            ))
-            .child(self.setting_row(
-                "跳转到标题",
-                "快速搜索并跳转到文档中的任意标题",
-                self.action_btn(
-                    "goto-heading-btn",
-                    "选择标题...",
-                    |editor, window, cx| {
-                        editor.run_panel_action("editor::GoToHeading", true, window, cx);
                     },
                     cx,
                 ),
@@ -1299,35 +1227,6 @@ impl Editor {
             cx,
         );
 
-        let note_actions = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_2()
-            .child(self.action_btn(
-                "note-new-btn",
-                "新建便签",
-                |e, w, cx| e.run_panel_action("tachyon::NewNote", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "note-reopen-btn",
-                "重新打开历史便签...",
-                |e, _, cx| {
-                    e.settings_panel = None;
-                    e.open_note_picker(cx);
-                },
-                cx,
-            ))
-            .child(self.action_btn(
-                "note-folder-btn",
-                "打开便签文件夹",
-                |e, _, cx| {
-                    e.open_notes_folder(cx);
-                },
-                cx,
-            ));
-
         div()
             .flex()
             .flex_col()
@@ -1371,15 +1270,27 @@ impl Editor {
             .child(self.setting_row(
                 "便签保存目录",
                 "留空则使用默认路径 <Documents>/tachyon/notes",
-                self.value_editor_control(
-                    "sticky_folder",
-                    settings.sticky_folder.clone(),
-                    panel,
-                    cx,
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(self.value_editor_control(
+                        "sticky_folder",
+                        settings.sticky_folder.clone(),
+                        panel,
+                        cx,
+                    ))
+                    .child(self.action_btn(
+                        "note-folder-btn",
+                        "打开目录",
+                        |e, _, cx| {
+                            e.open_notes_folder(cx);
+                        },
+                        cx,
+                    ))
+                    .into_any_element(),
             ))
-            .child(self.section_title("便签操作"))
-            .child(div().pt_1().child(note_actions))
             .into_any_element()
     }
 
