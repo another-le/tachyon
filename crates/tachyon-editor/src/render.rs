@@ -1503,6 +1503,12 @@ impl Editor {
             Some(r) => r.start.min(index)..r.end.max(index + 1),
             None => index..index + 1,
         });
+        if self.doc.mode() == tachyon_doc::DocMode::Markdown
+            && self.block_hidden_by_folded_heading(index)
+        {
+            return div().into_any_element();
+        }
+        let block_id = block.id();
         let range = self.doc.block_range(index);
         let content = if self.doc.mode() == tachyon_doc::DocMode::Plain {
             // No block-swap distinction in plain text: every chunk is always shown this way, the
@@ -1521,6 +1527,55 @@ impl Editor {
                 && let Some(diagram) = self.mermaid_diagram(&parsed.ir.text, cx)
             {
                 self.render_mermaid(index, range.start, parsed.clone(), diagram, window, cx)
+            } else if let BlockKind::CodeBlock { fenced: true, lang } = &parsed.kind
+                && crate::json_fold::is_json_lang(lang.as_deref())
+            {
+                self.render_json_block(index, block_id, range.start, parsed.clone(), window, cx)
+            } else if let BlockKind::Heading(level) = parsed.kind
+                && self.heading_has_section_content(index, level)
+            {
+                let rendered = self.render_rendered(index, range.start, parsed, leaf, window, cx);
+                let folded = self.folded_headings.contains(&block_id);
+                let muted = self.theme.text.muted;
+                let primary = self.theme.text.primary;
+                let accent = self.theme.accent;
+                let ed = cx.entity();
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(("md-fold", index))
+                            .w(px(16.))
+                            .flex_none()
+                            .cursor_pointer()
+                            .text_size(self.theme.scaled(px(13.)))
+                            .text_color(if folded { accent } else { muted })
+                            .hover(move |s| s.text_color(primary))
+                            .child(if folded { "\u{25b8}" } else { "\u{25be}" })
+                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                ed.update(cx, |e, cx| e.toggle_heading_fold(block_id, cx));
+                            }),
+                    )
+                    .child(div().flex_1().min_w_0().child(rendered))
+                    .when(folded, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(self.theme.radius_small)
+                                .bg(self.theme.surface.code)
+                                .text_size(self.theme.scaled(px(11.)))
+                                .text_color(muted)
+                                .child("..."),
+                        )
+                    })
+                    .into_any_element()
             } else {
                 self.render_rendered(index, range.start, parsed, leaf, window, cx)
             }

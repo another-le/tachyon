@@ -31,6 +31,9 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Interactive folding for Markdown heading sections (`▾`/`▸` beside each heading) and ```json /
+  ```jsonc fenced code blocks (per-node `{...}`/`[...]` folding plus Expand/Collapse all).
+- Transient zoom percentage badge (e.g. `125%`) when zooming with `Ctrl+wheel` or zoom shortcuts.
 - Bottom-right O(1) document statistics badge showing character and line count (plus selected
   character count when text is selected).
 - Clickable previous/next (`↑`/`↓`), replace/replace-all, and close (`✕`) buttons with `a/b` match

@@ -10,6 +10,7 @@ mod export;
 mod find;
 mod frame_log;
 mod frame_stats;
+mod json_fold;
 mod links;
 mod lists;
 mod mermaid;

@@ -545,6 +545,11 @@ pub struct Editor {
     pub(crate) context_menu: Option<Point<Pixels>>,
     /// Brief zoom percentage badge (e.g. `"125%"`) shown for 1.5 s after zooming.
     pub(crate) zoom_badge: Option<(String, Task<()>)>,
+    /// Markdown heading blocks whose section content is currently folded in the document body.
+    pub(crate) folded_headings: std::collections::HashSet<BlockId>,
+    /// Per-JSON-code-block set of folded 0-based opening line numbers (`json_fold.rs`).
+    pub(crate) folded_json_lines:
+        std::collections::HashMap<BlockId, std::collections::HashSet<usize>>,
     /// Pointer offset from the thumb's top, captured on mouse-down (`scrollbar_drag_started`)
     /// and held for the rest of the drag so the thumb does not jump to re-center under the
     /// pointer when it was grabbed off-center.
@@ -666,6 +671,8 @@ impl Editor {
             autoscroll: None,
             context_menu: None,
             zoom_badge: None,
+            folded_headings: std::collections::HashSet::new(),
+            folded_json_lines: std::collections::HashMap::new(),
             scrollbar_drag_offset: px(0.),
         };
         editor.doc.take_splices();
@@ -966,6 +973,7 @@ impl Editor {
         }
         self.marked = None;
         self.moved_since_edit = true;
+        self.unfold_ancestors_of(offset);
         self.update_active();
         self.reveal_cursor();
         cx.notify();
@@ -2085,6 +2093,86 @@ impl Editor {
     /// `Ctrl+E`: flips view mode (see [`Editor::locked`]). Locking leaves no block raw and hides
     /// the caret, keeping its offset; unlocking brings both back where it is. A sticky note
     /// records the choice for its next start.
+    /// Toggles folding of the Markdown section under heading `block_id`.
+    pub(crate) fn toggle_heading_fold(&mut self, block_id: BlockId, cx: &mut Context<Self>) {
+        if !self.folded_headings.remove(&block_id) {
+            self.folded_headings.insert(block_id);
+        }
+        self.list.remeasure();
+        cx.notify();
+    }
+
+    /// Whether `index` is hidden because an enclosing ancestor Markdown heading is folded.
+    /// O(1) fast path when no heading is folded.
+    pub(crate) fn block_hidden_by_folded_heading(&self, index: usize) -> bool {
+        if self.folded_headings.is_empty() || self.doc.mode() != DocMode::Markdown || index == 0 {
+            return false;
+        }
+        let blocks = self.doc.blocks();
+        let my_level = match blocks.get(index).map(|b| &b.parsed().kind) {
+            Some(tachyon_md::BlockKind::Heading(level)) => *level,
+            _ => 7,
+        };
+        let mut min_level_seen = my_level;
+        for i in (0..index).rev() {
+            if let tachyon_md::BlockKind::Heading(level) = blocks[i].parsed().kind
+                && level < min_level_seen
+            {
+                if self.folded_headings.contains(&blocks[i].id()) {
+                    return true;
+                }
+                min_level_seen = level;
+                if level == 1 {
+                    break;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether heading at `index` (with `level`) has at least one following block before the next
+    /// heading of equal or higher level.
+    pub(crate) fn heading_has_section_content(&self, index: usize, level: u8) -> bool {
+        let blocks = self.doc.blocks();
+        let Some(next) = blocks.get(index + 1) else { return false };
+        !matches!(
+            next.parsed().kind,
+            tachyon_md::BlockKind::Heading(next_level) if next_level <= level
+        )
+    }
+
+    /// Unfolds any folded ancestor heading containing `offset` so the caret never lands in a
+    /// hidden block.
+    pub(crate) fn unfold_ancestors_of(&mut self, offset: usize) {
+        if self.folded_headings.is_empty() || self.doc.mode() != DocMode::Markdown {
+            return;
+        }
+        let Some(index) = self.doc.block_at(offset) else { return };
+        let blocks = self.doc.blocks();
+        let my_level = match blocks.get(index).map(|b| &b.parsed().kind) {
+            Some(tachyon_md::BlockKind::Heading(level)) => *level,
+            _ => 7,
+        };
+        let mut min_level_seen = my_level;
+        let mut unfolded = false;
+        for i in (0..index).rev() {
+            if let tachyon_md::BlockKind::Heading(level) = blocks[i].parsed().kind
+                && level < min_level_seen
+            {
+                if self.folded_headings.remove(&blocks[i].id()) {
+                    unfolded = true;
+                }
+                min_level_seen = level;
+                if level == 1 {
+                    break;
+                }
+            }
+        }
+        if unfolded {
+            self.list.remeasure();
+        }
+    }
+
     pub(crate) fn toggle_view_mode(
         &mut self,
         _: &ToggleViewMode,
