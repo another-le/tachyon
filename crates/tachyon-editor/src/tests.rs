@@ -1749,9 +1749,8 @@ fn settings_panel_inline_value_edit_validates_and_persists(cx: &mut TestAppConte
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(cx.update(|_, cx| cx.global::<crate::Settings>().zoom), 1.5);
-    let still_editing = editor.read_with(cx, |e, _| {
-        e.settings_panel.as_ref().and_then(|p| p.editing.as_ref()).is_some()
-    });
+    let still_editing = editor
+        .read_with(cx, |e, _| e.settings_panel.as_ref().and_then(|p| p.editing.as_ref()).is_some());
     assert!(!still_editing);
     let written = std::fs::read_to_string(&file).expect("read");
     assert!(written.contains("zoom = 1.5"), "{written}");
