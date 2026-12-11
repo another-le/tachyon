@@ -198,12 +198,8 @@ impl Editor {
             if let Some(outline) = &mut self.outline {
                 outline.entries = entries;
                 // Prune collapsed ids that no longer correspond to a parent heading.
-                let live_parents: HashSet<BlockId> = outline
-                    .entries
-                    .iter()
-                    .filter(|e| e.has_children)
-                    .map(|e| e.block_id)
-                    .collect();
+                let live_parents: HashSet<BlockId> =
+                    outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
                 outline.collapsed.retain(|id| live_parents.contains(id));
                 outline.rebuild_visible();
                 outline.dirty = false;
@@ -362,15 +358,12 @@ impl Editor {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .child("\u{2630} Outline")
-                .on_mouse_down(
-                    MouseButton::Left,
-                    move |_event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        editor.update(cx, |editor, cx| {
-                            editor.toggle_outline(&ToggleOutline, window, cx);
-                        });
-                    },
-                )
+                .on_mouse_down(MouseButton::Left, move |_event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    editor.update(cx, |editor, cx| {
+                        editor.toggle_outline(&ToggleOutline, window, cx);
+                    });
+                })
                 .into_any_element(),
         )
     }
@@ -502,10 +495,10 @@ impl Editor {
                         return;
                     }
                     drag_editor.update(cx, |editor, cx| {
-                        let (is_resizing, is_scrolling) = editor.outline.as_ref().map_or(
-                            (false, false),
-                            |o| (o.resizing, o.list.is_scrollbar_dragging()),
-                        );
+                        let (is_resizing, is_scrolling) =
+                            editor.outline.as_ref().map_or((false, false), |o| {
+                                (o.resizing, o.list.is_scrollbar_dragging())
+                            });
                         if is_resizing {
                             cx.stop_propagation();
                             editor.outline_resize_to(event.position.x, cx);
@@ -554,11 +547,8 @@ impl Editor {
         let outline = self.outline.as_ref()?;
         let (thumb_y, thumb_h) = outline_scrollbar_metrics(&outline.list)?;
         let theme = &self.theme;
-        let thumb_color = if outline.list.is_scrollbar_dragging() {
-            theme.accent
-        } else {
-            theme.text.muted
-        };
+        let thumb_color =
+            if outline.list.is_scrollbar_dragging() { theme.accent } else { theme.text.muted };
         Some(
             div()
                 .id("outline-scrollbar")
@@ -661,12 +651,7 @@ impl Editor {
                     })
                     .child(chevron)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(label),
+                        div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(label),
                     )
                     .on_mouse_down(
                         MouseButton::Left,

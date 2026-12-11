@@ -4399,12 +4399,7 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         editor.read_with(cx, |e, _| e.outline_headings()),
-        vec![
-            (1, "Top".to_owned()),
-            (2, "A".to_owned()),
-            (2, "B".to_owned()),
-            (3, "B1".to_owned()),
-        ]
+        vec![(1, "Top".to_owned()), (2, "A".to_owned()), (2, "B".to_owned()), (3, "B1".to_owned()),]
     );
 
     // Folding `# Top` (entry 0) hides all nested headings; unfolding restores `## A` still folded.
