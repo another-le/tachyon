@@ -4435,7 +4435,7 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn typing_backtick_with_selection_wraps_selection_in_markdown_mode(cx: &mut TestAppContext) {
+fn typing_markdown_delimiters_with_selection_wraps_selection(cx: &mut TestAppContext) {
     let (editor, cx) = open("hello world\n", cx);
     // Select "world" (bytes 6..11) and type '`'.
     editor.update(cx, |e, cx| {
@@ -4452,9 +4452,24 @@ fn typing_backtick_with_selection_wraps_selection_in_markdown_mode(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "hello world\n");
 
-    // Without a selection, typing '`' inserts a single backtick normally.
-    editor.update(cx, |e, cx| e.move_to(0, false, cx));
-    cx.simulate_input("`");
+    // Typing `*` twice wraps with `**bold**`; `=` twice wraps with `==highlight==`.
+    editor.update(cx, |e, cx| {
+        e.selection = 6..11;
+        cx.notify();
+    });
+    cx.simulate_input("*");
+    cx.simulate_input("*");
     cx.run_until_parked();
-    assert_eq!(text(&editor, cx), "`hello world\n");
+    assert_eq!(text(&editor, cx), "hello **world**\n");
+    assert_eq!(selection(&editor, cx), 8..13);
+
+    cx.simulate_input("=");
+    cx.simulate_input("=");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "hello **==world==**\n");
+
+    // Non-syntax character still replaces the selection normally.
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "hello **==x==**\n");
 }

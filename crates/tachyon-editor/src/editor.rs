@@ -2491,21 +2491,22 @@ impl EntityInputHandler for Editor {
             return;
         }
         self.flush_pending_paste(cx);
-        // Pressing `` ` `` with a non-empty selection in Markdown mode wraps the selection
-        // (`` `selected` ``) instead of replacing it, keeping the inner text selected.
-        if text == "`"
-            && range_utf16.is_none()
+        // Pressing a Markdown syntax delimiter (`, *, _, ~, =, $, [, (, {, ", ') with a non-empty
+        // selection in Markdown mode wraps the selection instead of replacing it, keeping the
+        // inner text selected so pressing `*` or `=` twice produces `**bold**` / `==highlight==`.
+        if range_utf16.is_none()
             && self.marked.is_none()
             && !self.selection.is_empty()
             && self.doc.mode() == DocMode::Markdown
+            && let Some((open, close)) = markdown_wrap_pair(text)
         {
             let range = self.selection.clone();
             let start = range.start;
             let inner_len = range.len();
-            let wrapped = format!("`{}`", self.selected_text());
+            let wrapped = format!("{open}{}{close}", self.selected_text());
             self.replace(range, &wrapped, cx);
             if !self.locked {
-                self.selection = (start + 1)..(start + 1 + inner_len);
+                self.selection = (start + open.len())..(start + open.len() + inner_len);
                 self.reversed = false;
                 self.doc.seal_undo_group();
                 self.update_active();
@@ -2573,5 +2574,24 @@ impl EntityInputHandler for Editor {
         let (layout, base) = self.active_layout.as_ref()?;
         let (Ok(index) | Err(index)) = layout.index_for_position(point);
         Some(self.doc.buffer().byte_to_utf16(base + index))
+    }
+}
+
+/// Pair of delimiters to wrap around a non-empty selection when typing Markdown syntax characters.
+/// Non-syntax characters return `None` and replace the selection as usual.
+fn markdown_wrap_pair(text: &str) -> Option<(&'static str, &'static str)> {
+    match text {
+        "`" => Some(("`", "`")),
+        "*" => Some(("*", "*")),
+        "_" => Some(("_", "_")),
+        "~" => Some(("~", "~")),
+        "=" => Some(("=", "=")),
+        "$" => Some(("$", "$")),
+        "[" => Some(("[", "]")),
+        "(" => Some(("(", ")")),
+        "{" => Some(("{", "}")),
+        "\"" => Some(("\"", "\"")),
+        "'" => Some(("'", "'")),
+        _ => None,
     }
 }
