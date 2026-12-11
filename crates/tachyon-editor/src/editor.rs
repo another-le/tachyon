@@ -97,116 +97,47 @@ pub struct ShortcutSpec {
     pub default: &'static str,
 }
 
+impl ShortcutSpec {
+    const fn new(
+        id: &'static str,
+        label: &'static str,
+        group: &'static str,
+        default: &'static str,
+    ) -> Self {
+        Self { id, label, group, default }
+    }
+}
+
 /// Every user-customizable action and its default binding.
 pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
-    ShortcutSpec { id: "tachyon::NewWindow", label: "新建窗口", group: "文件", default: "secondary-n" },
-    ShortcutSpec { id: "tachyon::Open", label: "打开文件", group: "文件", default: "secondary-o" },
-    ShortcutSpec {
-        id: "editor::OpenRecent",
-        label: "打开最近文件",
-        group: "文件",
-        default: "secondary-r",
-    },
-    ShortcutSpec { id: "editor::Save", label: "保存", group: "文件", default: "secondary-s" },
-    ShortcutSpec {
-        id: "editor::SaveAs",
-        label: "另存为",
-        group: "文件",
-        default: "secondary-shift-s",
-    },
-    ShortcutSpec {
-        id: "editor::CloseWindow",
-        label: "关闭窗口",
-        group: "文件",
-        default: "secondary-w",
-    },
-    ShortcutSpec { id: "tachyon::Quit", label: "退出", group: "文件", default: "secondary-q" },
-    ShortcutSpec { id: "editor::Undo", label: "撤销", group: "编辑与查找", default: "secondary-z" },
-    ShortcutSpec {
-        id: "editor::Redo",
-        label: "重做",
-        group: "编辑与查找",
-        default: "secondary-shift-z",
-    },
-    ShortcutSpec { id: "editor::Find", label: "查找", group: "编辑与查找", default: "secondary-f" },
-    ShortcutSpec { id: "editor::Replace", label: "替换", group: "编辑与查找", default: "ctrl-h" },
-    ShortcutSpec { id: "editor::FindNext", label: "查找下一个", group: "编辑与查找", default: "f3" },
-    ShortcutSpec {
-        id: "editor::FindPrevious",
-        label: "查找上一个",
-        group: "编辑与查找",
-        default: "shift-f3",
-    },
-    ShortcutSpec { id: "editor::InsertTable", label: "插入表格", group: "编辑与查找", default: "" },
-    ShortcutSpec {
-        id: "editor::CopyAsHtml",
-        label: "复制为 HTML",
-        group: "编辑与查找",
-        default: "secondary-shift-c",
-    },
-    ShortcutSpec {
-        id: "editor::SelectAll",
-        label: "全选",
-        group: "编辑与查找",
-        default: "secondary-a",
-    },
-    ShortcutSpec {
-        id: "editor::DocumentStart",
-        label: "跳到文档开头",
-        group: "编辑与查找",
-        default: "ctrl-home",
-    },
-    ShortcutSpec {
-        id: "editor::DocumentEnd",
-        label: "跳到文档末尾",
-        group: "编辑与查找",
-        default: "ctrl-end",
-    },
-    ShortcutSpec {
-        id: "editor::ToggleTextMode",
-        label: "切换源码 / Markdown 模式",
-        group: "视图与导航",
-        default: "alt-/",
-    },
-    ShortcutSpec {
-        id: "editor::ToggleViewMode",
-        label: "切换只读预览模式",
-        group: "视图与导航",
-        default: "ctrl-e",
-    },
-    ShortcutSpec { id: "editor::ToggleOutline", label: "开关左侧目录", group: "视图与导航", default: "" },
-    ShortcutSpec {
-        id: "editor::GoToHeading",
-        label: "跳转到标题",
-        group: "视图与导航",
-        default: "secondary-shift-o",
-    },
-    ShortcutSpec { id: "editor::ZoomIn", label: "放大", group: "视图与导航", default: "secondary-=" },
-    ShortcutSpec { id: "editor::ZoomOut", label: "缩小", group: "视图与导航", default: "secondary--" },
-    ShortcutSpec {
-        id: "editor::ZoomReset",
-        label: "重置缩放",
-        group: "视图与导航",
-        default: "secondary-0",
-    },
-    ShortcutSpec {
-        id: "editor::ToggleFrameStats",
-        label: "帧时间性能浮层",
-        group: "视图与导航",
-        default: "ctrl-alt-f",
-    },
-    ShortcutSpec {
-        id: "editor::ToggleNotePin",
-        label: "便签置顶开关",
-        group: "视图与导航",
-        default: "ctrl-shift-t",
-    },
-    ShortcutSpec {
-        id: "editor::OpenPreferences",
-        label: "打开设置面板",
-        group: "视图与导航",
-        default: "secondary-,",
-    },
+    ShortcutSpec::new("tachyon::NewWindow", "新建窗口", "文件", "secondary-n"),
+    ShortcutSpec::new("tachyon::Open", "打开文件", "文件", "secondary-o"),
+    ShortcutSpec::new("editor::OpenRecent", "打开最近文件", "文件", "secondary-r"),
+    ShortcutSpec::new("editor::Save", "保存", "文件", "secondary-s"),
+    ShortcutSpec::new("editor::SaveAs", "另存为", "文件", "secondary-shift-s"),
+    ShortcutSpec::new("editor::CloseWindow", "关闭窗口", "文件", "secondary-w"),
+    ShortcutSpec::new("tachyon::Quit", "退出", "文件", "secondary-q"),
+    ShortcutSpec::new("editor::Undo", "撤销", "编辑与查找", "secondary-z"),
+    ShortcutSpec::new("editor::Redo", "重做", "编辑与查找", "secondary-shift-z"),
+    ShortcutSpec::new("editor::Find", "查找", "编辑与查找", "secondary-f"),
+    ShortcutSpec::new("editor::Replace", "替换", "编辑与查找", "ctrl-h"),
+    ShortcutSpec::new("editor::FindNext", "查找下一个", "编辑与查找", "f3"),
+    ShortcutSpec::new("editor::FindPrevious", "查找上一个", "编辑与查找", "shift-f3"),
+    ShortcutSpec::new("editor::InsertTable", "插入表格", "编辑与查找", ""),
+    ShortcutSpec::new("editor::CopyAsHtml", "复制为 HTML", "编辑与查找", "secondary-shift-c"),
+    ShortcutSpec::new("editor::SelectAll", "全选", "编辑与查找", "secondary-a"),
+    ShortcutSpec::new("editor::DocumentStart", "跳到文档开头", "编辑与查找", "ctrl-home"),
+    ShortcutSpec::new("editor::DocumentEnd", "跳到文档末尾", "编辑与查找", "ctrl-end"),
+    ShortcutSpec::new("editor::ToggleTextMode", "切换源码 / Markdown 模式", "视图与导航", "alt-/"),
+    ShortcutSpec::new("editor::ToggleViewMode", "切换只读预览模式", "视图与导航", "ctrl-e"),
+    ShortcutSpec::new("editor::ToggleOutline", "开关左侧目录", "视图与导航", ""),
+    ShortcutSpec::new("editor::GoToHeading", "跳转到标题", "视图与导航", "secondary-shift-o"),
+    ShortcutSpec::new("editor::ZoomIn", "放大", "视图与导航", "secondary-="),
+    ShortcutSpec::new("editor::ZoomOut", "缩小", "视图与导航", "secondary--"),
+    ShortcutSpec::new("editor::ZoomReset", "重置缩放", "视图与导航", "secondary-0"),
+    ShortcutSpec::new("editor::ToggleFrameStats", "帧时间性能浮层", "视图与导航", "ctrl-alt-f"),
+    ShortcutSpec::new("editor::ToggleNotePin", "便签置顶开关", "视图与导航", "ctrl-shift-t"),
+    ShortcutSpec::new("editor::OpenPreferences", "打开设置面板", "视图与导航", "secondary-,"),
 ];
 
 /// Converts a recorded GPUI `Keystroke` into a `Keystroke::parse`-compatible binding string.
@@ -1700,11 +1631,45 @@ impl Editor {
     pub(crate) fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
         self.move_by(false, cx, movement::next_word);
     }
+    /// Moves the caret to the start (`to_end = false`) or end (`to_end = true`) of the current
+    /// wrapped visual line when the active block is laid out, falling back to the logical source
+    /// line otherwise.
+    fn visual_line_edge(&mut self, to_end: bool, select: bool, cx: &mut Context<Self>) {
+        self.flush_pending_paste(cx);
+        self.goal_x = None;
+        let head = self.head();
+        if let Some((layout, base)) = self.active_layout.clone()
+            && head >= base
+            && head - base <= layout.len()
+            && let Some(position) = layout.position_for_index(head - base)
+        {
+            let line_height = layout.line_height();
+            let bounds = layout.bounds();
+            let target_x = if to_end { bounds.right() } else { bounds.left() };
+            let target = point(target_x, position.y + line_height / 2.);
+            let (Ok(index) | Err(index)) = layout.index_for_position(target);
+            let mut offset = base + index;
+            if to_end
+                && index > 0
+                && layout.position_for_index(index).is_some_and(|p| p.y > position.y + px(1.))
+            {
+                offset = movement::prev_char(self.doc.buffer().rope(), offset);
+            }
+            return self.move_to(offset, select, cx);
+        }
+        let target = if to_end {
+            movement::end(self.doc.buffer().rope(), head)
+        } else {
+            movement::home(self.doc.buffer().rope(), head)
+        };
+        self.move_to(target, select, cx);
+    }
+
     pub(crate) fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(false, cx, movement::home);
+        self.visual_line_edge(false, false, cx);
     }
     pub(crate) fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(false, cx, movement::end);
+        self.visual_line_edge(true, false, cx);
     }
     pub(crate) fn document_start(
         &mut self,
@@ -1794,10 +1759,10 @@ impl Editor {
         self.move_by(true, cx, movement::next_word);
     }
     pub(crate) fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(true, cx, movement::home);
+        self.visual_line_edge(false, true, cx);
     }
     pub(crate) fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(true, cx, movement::end);
+        self.visual_line_edge(true, true, cx);
     }
     pub(crate) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         // Flushed here for the same reason as `document_end`: `self.doc.len()` below.

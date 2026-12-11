@@ -257,7 +257,7 @@ impl Editor {
         );
         cx.spawn_in(window, async move |this, cx| {
             let reset = answer.await.ok() == Some(0);
-            let _ = this.update(cx, |editor, cx| {
+            let _ = this.update(cx, |_editor, cx| {
                 if reset {
                     reset_settings(cx);
                 }
@@ -1415,24 +1415,20 @@ impl Editor {
 
     fn render_system_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
         let whats_new = settings.whats_new;
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(self.setting_row(
-                "更新后自动显示更新日志",
-                "版本更新后首次启动时自动展示 What's new",
-                self.toggle_pill(
-                    "whats-new-toggle",
-                    whats_new,
-                    move |_, _, cx| {
-                        let next = !whats_new;
-                        let val = if next { "true" } else { "false" };
-                        apply_setting(cx, "whats_new", val, move |s| s.whats_new = next);
-                    },
-                    cx,
-                ),
-            ));
+        let mut col = div().flex().flex_col().gap_1().child(self.setting_row(
+            "更新后自动显示更新日志",
+            "版本更新后首次启动时自动展示 What's new",
+            self.toggle_pill(
+                "whats-new-toggle",
+                whats_new,
+                move |_, _, cx| {
+                    let next = !whats_new;
+                    let val = if next { "true" } else { "false" };
+                    apply_setting(cx, "whats_new", val, move |s| s.whats_new = next);
+                },
+                cx,
+            ),
+        ));
 
         if cfg!(windows) {
             col = col.child(self.setting_row(

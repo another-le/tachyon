@@ -110,30 +110,6 @@ impl Picker {
         self.selected = self.selected.min(self.matches.len().saturating_sub(1));
     }
 
-    /// Replaces the filter (no IME composition) and re-filters.
-    pub(crate) fn set_query(&mut self, query: String) {
-        self.query = query;
-        self.composing = 0;
-        self.filter();
-    }
-
-    /// Chooses the row showing `items[item]`. If the filter no longer matches it (the Preferences
-    /// panel after a change: the filter may have matched the old value), it is put back where it
-    /// was, so the row just changed stays in view and Enter acts on it again.
-    pub(crate) fn select_item(&mut self, item: usize) {
-        if item >= self.items.len() {
-            self.selected = 0;
-            return;
-        }
-        if let Some(row) = self.matches.iter().position(|&i| i == item) {
-            self.selected = row;
-            return;
-        }
-        let row = self.matches.iter().position(|&i| i > item).unwrap_or(self.matches.len());
-        self.matches.insert(row, item);
-        self.selected = row;
-    }
-
     /// The `rows` in view (at least one): indices into `matches`, keeping `selected` visible.
     pub(crate) fn window(&self, rows: usize) -> std::ops::Range<usize> {
         let rows = rows.max(1);
