@@ -33,6 +33,9 @@ pub(crate) enum CommandEffect {
     ToggleRestoreSession,
     /// Sets the text column width, in memory and in the settings file.
     ContentWidth(ContentWidth),
+    /// Sets the left outline sidebar width (logical pixels at 100 % zoom), in memory and in the
+    /// settings file.
+    OutlineWidth(f32),
     /// Opens the picker of stored sticky notes.
     ReopenNote,
     /// Opens the folder sticky notes are saved in, in the system file manager.
@@ -71,6 +74,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "Find next", effect: CommandEffect::Action("editor::FindNext") },
     Command { name: "Find previous", effect: CommandEffect::Action("editor::FindPrevious") },
     Command { name: "Go to heading", effect: CommandEffect::Action("editor::GoToHeading") },
+    Command { name: "Toggle outline", effect: CommandEffect::Action("editor::ToggleOutline") },
     Command { name: "Open recent", effect: CommandEffect::Action("editor::OpenRecent") },
     Command { name: "Copy as HTML", effect: CommandEffect::Action("editor::CopyAsHtml") },
     Command {
@@ -111,6 +115,9 @@ const COMMANDS: &[Command] = &[
         name: "Width: 100%",
         effect: CommandEffect::ContentWidth(ContentWidth::Percent(100.)),
     },
+    Command { name: "Outline width: 200px", effect: CommandEffect::OutlineWidth(200.) },
+    Command { name: "Outline width: 240px", effect: CommandEffect::OutlineWidth(240.) },
+    Command { name: "Outline width: 320px", effect: CommandEffect::OutlineWidth(320.) },
 ];
 
 /// The settings file's value syntax for a theme choice (quoted, matching `Settings::parse`).
@@ -263,6 +270,11 @@ fn command_items(cx: &App) -> Vec<Item> {
                 CommandEffect::ContentWidth(width) => {
                     (command.name.to_owned(), settings.content_width == width, None)
                 }
+                CommandEffect::OutlineWidth(width) => (
+                    command.name.to_owned(),
+                    (settings.outline_width - width).abs() <= f32::EPSILON,
+                    None,
+                ),
             };
             Item {
                 label,
@@ -369,6 +381,16 @@ impl Editor {
                     content_width_value(width),
                     move |settings| {
                         settings.content_width = width;
+                    },
+                );
+            }
+            CommandEffect::OutlineWidth(width) => {
+                crate::settings::apply_setting(
+                    cx,
+                    "outline_width",
+                    format!("\"{width}px\""),
+                    move |settings| {
+                        settings.outline_width = width;
                     },
                 );
             }

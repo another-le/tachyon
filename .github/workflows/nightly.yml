@@ -88,6 +88,7 @@ jobs:
             f && /^version = / { gsub(/version = "|"/, ""); print; exit }
           ' Cargo.toml)
           echo "version=${version}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - run: cargo xtask dist --no-build
       - name: Package the MSIX installer
         shell: bash
         run: |
@@ -116,14 +117,14 @@ jobs:
           msix=$(ls target/dist/Tachyon_*.msix)
           pwsh -File .github/scripts/verify-signature.ps1 -Path "$msix"
       - uses: actions/upload-artifact@v7
-        if: steps.signing.outputs.available == 'true'
         with:
           name: nightly-msix
           path: |
+            target/dist/tachyon-*.zip
             target/dist/Tachyon_*.msix
             target/dist/Tachyon.appinstaller
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   # Skipped entirely when the Azure secrets are absent (see the warning above): an unsigned build
   # is never published to the nightly channel, since App Installer would apply it silently.

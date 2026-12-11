@@ -71,6 +71,13 @@ impl ContentWidth {
     }
 }
 
+/// Default width of the left outline sidebar in logical pixels at 100 % zoom.
+pub const DEFAULT_OUTLINE_WIDTH: f32 = 240.;
+
+/// Accepted range for `Settings::outline_width` in logical pixels at 100 % zoom.
+const OUTLINE_WIDTH_MIN: f32 = 160.;
+const OUTLINE_WIDTH_MAX: f32 = 480.;
+
 /// `Settings::sticky_hotkey`'s own default: see the setting's doc comment.
 const DEFAULT_STICKY_HOTKEY: &str = "win+shift+n";
 
@@ -132,6 +139,8 @@ pub struct Settings {
     pub scrollbar: ScrollbarMode,
     /// Render ```mermaid fenced code blocks as diagrams (`mermaid.rs`). Off: they show as code.
     pub mermaid: bool,
+    /// Width of the left outline sidebar in logical pixels at 100 % zoom, 160 to 480.
+    pub outline_width: f32,
 }
 
 impl Default for Settings {
@@ -152,6 +161,7 @@ impl Default for Settings {
             start_without_active_block: false,
             scrollbar: ScrollbarMode::Auto,
             mermaid: true,
+            outline_width: DEFAULT_OUTLINE_WIDTH,
         }
     }
 }
@@ -223,6 +233,9 @@ scrollbar = \"auto\"
 # Draw ```mermaid code blocks as diagrams; false shows them as code. Rendering happens in the
 # background, so a document with no diagrams costs nothing.
 mermaid = true
+
+# Width of the left outline sidebar in pixels (scaled by zoom), from 160px to 480px.
+outline_width = \"240px\"
 ";
 
 /// How the Preferences panel edits a setting.
@@ -255,6 +268,7 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("start_without_active_block", "Open with every block rendered", Kind::Flag),
     ("scrollbar", "Scrollbar", Kind::Choice(&["\"auto\"", "\"never\""])),
     ("mermaid", "Mermaid diagrams", Kind::Flag),
+    ("outline_width", "Outline sidebar width", Kind::Value),
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
@@ -377,6 +391,20 @@ impl Settings {
                 }
             }
             "mermaid" => self.mermaid = flag(key)?,
+            "outline_width" => {
+                let px_part = unquoted.strip_suffix("px").unwrap_or(unquoted).trim();
+                match px_part.parse::<f32>() {
+                    Ok(width) if (OUTLINE_WIDTH_MIN..=OUTLINE_WIDTH_MAX).contains(&width) => {
+                        self.outline_width = width;
+                    }
+                    _ => {
+                        return Err(format!(
+                            "outline_width is a pixel width from {OUTLINE_WIDTH_MIN}px to \
+                             {OUTLINE_WIDTH_MAX}px (e.g. \"240px\")"
+                        ));
+                    }
+                }
+            }
             other => return Err(format!("unknown setting `{other}`")),
         }
         Ok(())
@@ -414,6 +442,7 @@ impl Settings {
                 ScrollbarMode::Never => "never",
             }),
             "mermaid" => flag(self.mermaid),
+            "outline_width" => quoted(&format!("{}px", self.outline_width)),
             _ => return None,
         })
     }
@@ -874,5 +903,28 @@ mod tests {
         again.set("sticky_folder", &settings.value("sticky_folder").unwrap()).unwrap();
         assert_eq!(again.sticky_folder, "/a b/c#d");
         assert!(settings.set("sticky_folder", "\"bad\nname\"").is_err(), "a line break is no path");
+    }
+
+    #[test]
+    fn outline_width_parses_pixels_and_enforces_bounds() {
+        assert_eq!(Settings::default().outline_width, DEFAULT_OUTLINE_WIDTH);
+        for (text, expected) in [
+            ("outline_width = \"240px\"\n", 240.),
+            ("outline_width = \"160px\"\n", 160.),
+            ("outline_width = \"480px\"\n", 480.),
+            ("outline_width = 300\n", 300.),
+        ] {
+            let (settings, problems) = Settings::parse(text);
+            assert_eq!(settings.outline_width, expected, "{text:?}");
+            assert!(problems.is_empty(), "{text:?}: {problems:?}");
+        }
+        for bad in ["\"159px\"", "\"481px\"", "\"abc\"", "\"50%\""] {
+            let (settings, problems) = Settings::parse(&format!("outline_width = {bad}\n"));
+            assert_eq!(settings.outline_width, DEFAULT_OUTLINE_WIDTH, "{bad}");
+            assert_eq!(problems.len(), 1, "{bad}: {problems:?}");
+        }
+        let mut settings = Settings::default();
+        settings.set("outline_width", "\"320px\"").unwrap();
+        assert_eq!(settings.value("outline_width").as_deref(), Some("\"320px\""));
     }
 }

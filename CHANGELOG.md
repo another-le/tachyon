@@ -6,8 +6,19 @@ All notable user-visible changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Clicking a Markdown block to edit it raw no longer shows an extra blank line below the block's
+  content from its trailing block-separator newline; pressing Enter or moving the caret onto a
+  blank line or the end of the file still shows that line as before.
+
 ### Added
 
+- A collapsible left outline sidebar (`Ctrl+B` / `Cmd+B`, or "Toggle outline" in the command palette)
+  listing the document's headings indented by level, highlighting the current section, and jumping
+  to any heading on click. Closed by default so start-up and distraction-free editing are unaffected.
+  Its width is configurable via `outline_width` in `settings.toml` (160–480 px, default `240px`),
+  the Preferences panel (`Ctrl+,`), or command palette presets (`Outline width: 200px`/`240px`/`320px`).
 - A Chocolatey package: `choco install tachyon` installs the signed Windows build with a Start
   menu shortcut and `tachyon` on the PATH, and `choco upgrade tachyon` updates it. Upgrading or
   uninstalling closes a Tachyon running from the package first; uninstalling also removes the

@@ -15,6 +15,7 @@ mod lists;
 mod mermaid;
 mod movement;
 mod notes;
+mod outline;
 mod picker;
 mod preferences;
 mod prompt;

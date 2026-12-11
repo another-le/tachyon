@@ -73,6 +73,7 @@ actions!(
         Save,
         SaveAs,
         ToggleFrameStats,
+        ToggleOutline,
         ToggleTextMode,
         ToggleViewMode,
         CloseWindow,
@@ -162,6 +163,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-s", Save, c),
         KeyBinding::new("secondary-shift-s", SaveAs, c),
         KeyBinding::new("ctrl-alt-f", ToggleFrameStats, c),
+        KeyBinding::new("secondary-b", ToggleOutline, c),
         KeyBinding::new("ctrl-shift-m", ToggleTextMode, c),
         KeyBinding::new("ctrl-e", ToggleViewMode, c),
         KeyBinding::new("secondary-w", CloseWindow, c),
@@ -248,6 +250,10 @@ pub struct Editor {
     pub(crate) find: Option<crate::find::FindState>,
     /// The open picker (Go to heading, Open recent).
     pub(crate) picker: Option<crate::picker::Picker>,
+    /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
+    pub(crate) outline: Option<crate::outline::OutlineState>,
+    /// Width of the left outline sidebar in logical pixels at 100 % zoom (`Settings::outline_width`).
+    pub(crate) outline_width_px: f32,
     last_edit: Option<Instant>,
     /// The cursor moved without typing since the last edit.
     moved_since_edit: bool,
@@ -437,6 +443,8 @@ impl Editor {
             pending_paste: None,
             find: None,
             picker: None,
+            outline: None,
+            outline_width_px: settings.outline_width,
             last_edit: None,
             moved_since_edit: false,
             selecting: false,
@@ -506,6 +514,7 @@ impl Editor {
         self.editing = !self.locked;
         self.parse_task = None;
         self.list.reset(self.doc.blocks().len());
+        self.invalidate_outline();
         self.update_active();
         self.reparse(0, cx);
         cx.notify();
@@ -734,6 +743,10 @@ impl Editor {
             // `Editor::render` remeasures the list itself once the resolved width actually
             // changes (it also covers a plain window resize, which never reaches here); just
             // notifying is enough to get that next render.
+            cx.notify();
+        }
+        if (settings.outline_width - self.outline_width_px).abs() > f32::EPSILON {
+            self.outline_width_px = settings.outline_width;
             cx.notify();
         }
         self.set_tips_shown(settings.tips, cx);
@@ -1143,6 +1156,9 @@ impl Editor {
     /// Returns whether the top block was displaced.
     fn apply_splices(&mut self, anchor: Option<usize>) -> bool {
         let splices = self.doc.take_splices();
+        if !splices.is_empty() {
+            self.invalidate_outline();
+        }
         let top = self.list.logical_scroll_top();
         let (mut item, mut offset) = (top.item_ix, top.offset_in_item);
         let mut displaced = false;
@@ -1922,6 +1938,7 @@ impl Editor {
         self.editing = !self.locked;
         self.notice = None;
         self.list.reset(self.doc.blocks().len());
+        self.invalidate_outline();
         self.update_active();
         self.reparse(0, cx);
         self.move_to(caret, false, cx);

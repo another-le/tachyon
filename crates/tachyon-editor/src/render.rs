@@ -78,6 +78,8 @@ impl Render for Editor {
         // Spacing given in rems (padding, gaps) follows the zoom.
         window.set_rem_size(self.theme.scaled(BASE_REM_SIZE));
         let viewport = window.viewport_size();
+        let sidebar_width = self.outline_width(viewport.width);
+        let editor_width = (viewport.width - sidebar_width).max(px(0.));
         // The column's width for this frame: the setting's own request, capped so a real gap
         // (`CONTENT_WIDTH_GAP_REMS` per side, scaled by zoom) always remains between the column
         // and the window frame, at every width and zoom, including 100 % (`ContentWidth::
@@ -87,7 +89,7 @@ impl Render for Editor {
         // beyond the re-wrap its own changed available width already causes.
         self.theme.content_width = self.content_width.resolve(
             self.theme.zoom,
-            viewport.width,
+            editor_width,
             // A sticky note is small: a one-rem frame gap, not the full one.
             window.rem_size() * if self.is_note() { 1. } else { CONTENT_WIDTH_GAP_REMS },
         );
@@ -144,6 +146,7 @@ impl Render for Editor {
         // A note's compact layout keeps a smaller frame gap (1 rem, matching `px_4`'s own
         // one-rem text inset) than an ordinary window's `py_6` (1.5 rem).
         let list_padding_y = window.rem_size() * if self.is_note() { 1. } else { 1.5 };
+        let outline_sidebar = self.outline_sidebar(sidebar_width, cx);
         div()
             .id("editor")
             .key_context(KEY_CONTEXT)
@@ -218,6 +221,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::toggle_note_pin))
             .on_action(cx.listener(Self::toggle_frame_stats))
+            .on_action(cx.listener(Self::toggle_outline))
             .on_action(cx.listener(Self::toggle_text_mode))
             .on_action(cx.listener(Self::toggle_view_mode))
             .on_mouse_down(
@@ -260,17 +264,35 @@ impl Render for Editor {
             )
             .children(self.note_header(cx))
             .children(self.mode_notice())
-            .children(self.tip_overlay())
             .child(
-                list(
-                    self.list.clone(),
-                    cx.processor(|editor, index, window, cx| {
-                        editor.render_block(index, window, cx)
-                    }),
-                )
-                .w_full()
-                .flex_1()
-                .py(list_padding_y),
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(outline_sidebar)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .children(self.tip_overlay())
+                            .child(
+                                list(
+                                    self.list.clone(),
+                                    cx.processor(|editor, index, window, cx| {
+                                        editor.render_block(index, window, cx)
+                                    }),
+                                )
+                                .w_full()
+                                .flex_1()
+                                .py(list_padding_y),
+                            ),
+                    ),
             )
             .child(
                 canvas(
@@ -977,7 +999,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if range.len() <= RAW_SPLIT_THRESHOLD {
-            return self.render_raw_segment(range, code, window, cx);
+            return self.render_raw_segment(range, code, true, window, cx);
         }
         let rope = self.doc.buffer().rope().clone();
         let version = self.doc.buffer().version();
@@ -994,7 +1016,7 @@ impl Editor {
             }
         };
         if lens.len() <= 1 {
-            return self.render_raw_segment(range, code, window, cx);
+            return self.render_raw_segment(range, code, true, window, cx);
         }
         let mut starts = Vec::with_capacity(lens.len() + 1);
         let mut at = range.start;
@@ -1023,12 +1045,14 @@ impl Editor {
             column = column.child(div().h(before).w_full());
         }
         for i in win {
-            column =
-                column.child(self.render_raw_segment(starts[i]..starts[i + 1], code, window, cx));
+            let seg = starts[i]..starts[i + 1];
+            let at_block_end = seg.end == range.end;
+            column = column.child(self.render_raw_segment(seg, code, at_block_end, window, cx));
         }
         if let Some(k) = keep_outside {
-            column =
-                column.child(self.render_raw_segment(starts[k]..starts[k + 1], code, window, cx));
+            let seg = starts[k]..starts[k + 1];
+            let at_block_end = seg.end == range.end;
+            column = column.child(self.render_raw_segment(seg, code, at_block_end, window, cx));
         }
         if after > px(0.) {
             column = column.child(div().h(after).w_full());
@@ -1138,23 +1162,22 @@ impl Editor {
         &mut self,
         range: Range<usize>,
         code: bool,
+        at_block_end: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
         let source = self.doc.buffer().rope().byte_slice(range.clone()).to_string();
-        // A block's final newline ends its last line; drawing it would add an empty line. The
-        // document's last block keeps it: the empty line after it is where the caret sits at
-        // the end of a file, and without it the caret has no position and is not drawn.
-        let last_block = range.end == self.doc.len();
-        let text = match source.strip_suffix('\n') {
-            Some(stripped) if !last_block => stripped.to_owned(),
-            _ => source,
-        };
+        let plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
         let base = range.start;
+        let last_block = range.end == self.doc.len();
+        let keep_end =
+            self.selection.end.max(self.head()).max(self.marked.as_ref().map_or(0, |m| m.end));
+        let text =
+            trim_raw_segment_newlines(&source, base, last_block, !plain && at_block_end, keep_end)
+                .to_owned();
         let len = text.len();
 
-        let plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
         let mut highlights = Vec::new();
         if code {
             for (token, style) in self.code_tokens(&range) {
@@ -1777,4 +1800,54 @@ fn overlay(
     }
     out.sort_by_key(|(r, _)| r.start);
     out
+}
+
+/// Trims trailing newlines from a raw segment before painting:
+/// - On non-final segments (`!last_block`), the single block-terminating `\n` is always stripped so
+///   drawing it does not add a phantom empty line.
+/// - When `trim_block_separator` is true (the end of an active Markdown block), any additional
+///   trailing `\n`s strictly past `keep_end` (the caret / selection / IME end) are also stripped so
+///   clicking a block does not show an extra blank line below its content, while pressing Enter or
+///   moving onto a blank line / EOF still keeps the line the caret sits on.
+fn trim_raw_segment_newlines(
+    source: &str,
+    base: usize,
+    last_block: bool,
+    trim_block_separator: bool,
+    keep_end: usize,
+) -> &str {
+    let max_end =
+        if !last_block && source.ends_with('\n') { source.len() - 1 } else { source.len() };
+    if !trim_block_separator {
+        return &source[..max_end];
+    }
+    let min_keep = keep_end.saturating_sub(base).min(max_end);
+    let mut end = max_end;
+    while end > min_keep && source.as_bytes()[end - 1] == b'\n' {
+        end -= 1;
+    }
+    &source[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trim_raw_segment_newlines;
+
+    #[test]
+    fn raw_markdown_block_hides_trailing_separator_lines_unless_caret_is_on_them() {
+        // Non-final block with a blank-line separator (`# Title\n\n`).
+        assert_eq!(trim_raw_segment_newlines("# Title\n\n", 0, false, true, 3), "# Title");
+        assert_eq!(trim_raw_segment_newlines("# Title\n\n", 0, false, true, 7), "# Title");
+        // Caret moved onto the blank line (offset 8): keep that line so the caret renders.
+        assert_eq!(trim_raw_segment_newlines("# Title\n\n", 0, false, true, 8), "# Title\n");
+
+        // Final block ending with `\n` (`Body\n` at base 9): hide extra line while editing text,
+        // keep it when the caret is at EOF (offset 14).
+        assert_eq!(trim_raw_segment_newlines("Body\n", 9, true, true, 11), "Body");
+        assert_eq!(trim_raw_segment_newlines("Body\n", 9, true, true, 14), "Body\n");
+
+        // Plain mode or interior split segment: preserve blank lines, only drop non-final `\n`.
+        assert_eq!(trim_raw_segment_newlines("a\n\n", 0, false, false, 0), "a\n");
+        assert_eq!(trim_raw_segment_newlines("a\n", 0, true, false, 0), "a\n");
+    }
 }

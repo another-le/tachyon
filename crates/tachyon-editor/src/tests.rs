@@ -4321,3 +4321,66 @@ fn only_a_chunk_that_starts_a_line_is_coloured_so_a_forced_cut_inside_a_string_s
     });
     assert!(all.len() > 1 && all.iter().all(|l| *l == Some("json")), "{all:?}");
 }
+
+#[gpui::test]
+fn outline_sidebar_toggles_lists_headings_and_jumps(cx: &mut TestAppContext) {
+    let doc = "# Title\n\nIntro\n\n## Section A\n\nBody A\n\n### Sub A1\n\n## Section B\n\nBody B\n";
+    let (editor, cx) = open(doc, cx);
+    assert!(!editor.read_with(cx, |e, _| e.outline_open()));
+
+    cx.simulate_keystrokes("secondary-b");
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.outline_open()));
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![
+            (1, "Title".to_owned()),
+            (2, "Section A".to_owned()),
+            (3, "Sub A1".to_owned()),
+            (2, "Section B".to_owned()),
+        ]
+    );
+    assert_eq!(editor.read_with(cx, |e, _| e.active_outline_index()), Some(0));
+
+    // Jumping to a heading moves the caret and updates the active entry.
+    editor.update_in(cx, |e, window, cx| e.jump_to_outline(3, window, cx));
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.active_outline_index()), Some(3));
+    let expected_offset = doc.find("Section B").unwrap();
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), expected_offset);
+
+    // Toggling again closes the sidebar.
+    cx.simulate_keystrokes("secondary-b");
+    cx.run_until_parked();
+    assert!(!editor.read_with(cx, |e, _| e.outline_open()));
+}
+
+#[gpui::test]
+fn outline_sidebar_updates_on_edits_and_mode_switches(cx: &mut TestAppContext) {
+    let (editor, cx) = open("# First\n\nbody\n", cx);
+    cx.simulate_keystrokes("secondary-b");
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()), vec![(1, "First".to_owned())]);
+
+    // Adding a new heading updates the outline live.
+    cx.simulate_keystrokes("ctrl-end enter enter");
+    cx.simulate_input("## Second");
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![(1, "First".to_owned()), (2, "Second".to_owned())]
+    );
+    assert_eq!(editor.read_with(cx, |e, _| e.active_outline_index()), Some(1));
+
+    // Switching to plain-text mode clears headings; switching back restores them.
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.outline_headings().is_empty()));
+
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![(1, "First".to_owned()), (2, "Second".to_owned())]
+    );
+}
