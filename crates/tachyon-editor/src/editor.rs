@@ -251,8 +251,13 @@ pub struct Editor {
     pub(crate) picker: Option<crate::picker::Picker>,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
-    /// Width of the left outline sidebar in logical pixels at 100 % zoom (`Settings::outline_width`).
+    /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
     pub(crate) outline_width_px: f32,
+    /// Whether the user is currently dragging the left or right edge of the Markdown content
+    /// column to resize `content_width`.
+    pub(crate) content_resizing: bool,
+    /// Whether the pointer is hovering over a content-column resize handle.
+    pub(crate) content_resize_hover: bool,
     last_edit: Option<Instant>,
     /// The cursor moved without typing since the last edit.
     moved_since_edit: bool,
@@ -443,7 +448,9 @@ impl Editor {
             find: None,
             picker: None,
             outline: None,
-            outline_width_px: settings.outline_width,
+            outline_width_px: crate::outline::DEFAULT_OUTLINE_WIDTH,
+            content_resizing: false,
+            content_resize_hover: false,
             last_edit: None,
             moved_since_edit: false,
             selecting: false,
@@ -742,10 +749,6 @@ impl Editor {
             // `Editor::render` remeasures the list itself once the resolved width actually
             // changes (it also covers a plain window resize, which never reaches here); just
             // notifying is enough to get that next render.
-            cx.notify();
-        }
-        if (settings.outline_width - self.outline_width_px).abs() > f32::EPSILON {
-            self.outline_width_px = settings.outline_width;
             cx.notify();
         }
         self.set_tips_shown(settings.tips, cx);

@@ -21,7 +21,13 @@ use tachyon_md::BlockKind;
 
 use crate::editor::{Editor, ToggleOutline};
 use crate::scrollbar::{grab_offset, thumb_geom};
-use crate::settings::{OUTLINE_WIDTH_MAX, OUTLINE_WIDTH_MIN};
+
+/// Default sidebar width in logical pixels at 100 % zoom.
+pub(crate) const DEFAULT_OUTLINE_WIDTH: f32 = 240.;
+
+/// Drag-resize range for the left outline sidebar in logical pixels at 100 % zoom.
+const OUTLINE_WIDTH_MIN: f32 = 160.;
+const OUTLINE_WIDTH_MAX: f32 = 480.;
 
 /// Maximum fraction of the window width the sidebar may take in a narrow window.
 const OUTLINE_MAX_SHARE: f32 = 0.4;
@@ -313,27 +319,19 @@ impl Editor {
 
     /// Finishes any active outline sidebar resize or outline scrollbar drag on mouse-up.
     pub(crate) fn outline_drag_ended(&mut self, cx: &mut Context<Self>) {
-        let mut persist_width = None;
         if let Some(outline) = &mut self.outline {
+            let mut changed = false;
             if outline.resizing {
                 outline.resizing = false;
-                persist_width = Some(self.outline_width_px);
+                changed = true;
             }
             if outline.list.is_scrollbar_dragging() {
                 outline.list.scrollbar_drag_ended();
+                changed = true;
+            }
+            if changed {
                 cx.notify();
             }
-        }
-        if let Some(width) = persist_width {
-            crate::settings::apply_setting(
-                cx,
-                "outline_width",
-                format!("\"{width}px\""),
-                move |settings| {
-                    settings.outline_width = width;
-                },
-            );
-            cx.notify();
         }
     }
 

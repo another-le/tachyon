@@ -21,9 +21,9 @@ All notable user-visible changes are recorded here. The format follows
   outline" in the command palette) listing the document's headings indented by level, supporting
   subtree folding (`▾`/`▸`), highlighting the current section, jumping to any heading on click,
   scrolling with a draggable scrollbar thumb, and dragging its right edge to resize width. Closed
-  by default so start-up and distraction-free editing are unaffected. Its width is also
-  configurable via `outline_width` in `settings.toml` (160–480 px, default `240px`), the
-  Preferences panel (`Ctrl+,`), or command palette presets (`Outline width: 200px`/`240px`/`320px`).
+  by default so start-up and distraction-free editing are unaffected.
+- Draggable left and right edges on the centered Markdown content column so you can adjust
+  `content_width` directly by dragging, automatically saved to `settings.toml`.
 - A Chocolatey package: `choco install tachyon` installs the signed Windows build with a Start
   menu shortcut and `tachyon` on the PATH, and `choco upgrade tachyon` updates it. Upgrading or
   uninstalling closes a Tachyon running from the package first; uninstalling also removes the

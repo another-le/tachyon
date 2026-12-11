@@ -253,6 +253,7 @@ impl Render for Editor {
                     editor.mouse_released(event.position, cx);
                     editor.scrollbar_drag_ended(window, cx);
                     editor.outline_drag_ended(cx);
+                    editor.content_resize_ended(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -262,6 +263,7 @@ impl Render for Editor {
                     editor.press_on_link = None;
                     editor.scrollbar_drag_ended(window, cx);
                     editor.outline_drag_ended(cx);
+                    editor.content_resize_ended(cx);
                 }),
             )
             .children(self.note_header(cx))
@@ -293,7 +295,8 @@ impl Render for Editor {
                                 .w_full()
                                 .flex_1()
                                 .py(list_padding_y),
-                            ),
+                            )
+                            .children(self.content_resize_handles(sidebar_width, editor_width, cx)),
                     ),
             )
             .child(
@@ -331,6 +334,128 @@ impl Render for Editor {
 }
 
 impl Editor {
+    /// Updates `content_width` symmetrically while dragging either edge of the centered Markdown
+    /// content column.
+    pub(crate) fn content_resize_to(
+        &mut self,
+        pointer_x: Pixels,
+        editor_left: Pixels,
+        editor_width: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let center_x = editor_left + editor_width / 2.;
+        let half = (pointer_x - center_x).abs();
+        let min = crate::settings::CONTENT_WIDTH_MIN_PX;
+        let max = (editor_width.as_f32() / self.theme.zoom).max(min).round();
+        let width = ((half * 2.).as_f32() / self.theme.zoom).clamp(min, max).round();
+        let next = crate::settings::ContentWidth::Px(width);
+        if next != self.content_width {
+            self.content_width = next;
+            cx.notify();
+        }
+    }
+
+    /// Finishes dragging the Markdown content column edge and persists the new `content_width`.
+    pub(crate) fn content_resize_ended(&mut self, cx: &mut Context<Self>) {
+        if !self.content_resizing {
+            return;
+        }
+        self.content_resizing = false;
+        if let crate::settings::ContentWidth::Px(width) = self.content_width {
+            crate::settings::apply_setting(
+                cx,
+                "content_width",
+                format!("\"{width}px\""),
+                move |settings| {
+                    settings.content_width = crate::settings::ContentWidth::Px(width);
+                },
+            );
+        }
+        cx.notify();
+    }
+
+    /// Subtle drag-resize handles on the left and right edges of the centered Markdown content
+    /// column: invisible until hovered or dragged, showing a vertical guide line while active.
+    fn content_resize_handles(
+        &self,
+        editor_left: Pixels,
+        editor_width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if self.is_note() {
+            return Vec::new();
+        }
+        let col = self.theme.content_width;
+        let margin = ((editor_width - col) / 2.).max(px(0.));
+        let handle_w = px(12.);
+        let left_x = (margin - handle_w / 2.).max(px(0.));
+        let right_x = (margin + col - handle_w / 2.).min((editor_width - handle_w).max(px(0.)));
+        let resizing = self.content_resizing;
+        let show_guide = resizing || self.content_resize_hover;
+        let guide_color = if resizing { self.theme.accent } else { self.theme.border.control };
+        let drag_editor = cx.entity();
+
+        let make_handle = |id: &'static str, x: Pixels, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(x)
+                .w(handle_w)
+                .flex()
+                .justify_center()
+                .cursor_col_resize()
+                .on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
+                    if editor.content_resize_hover != *hovered {
+                        editor.content_resize_hover = *hovered;
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|editor, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        editor.content_resizing = true;
+                        cx.notify();
+                    }),
+                )
+                .when(show_guide, |d| d.child(div().w(px(2.)).h_full().bg(guide_color)))
+                .into_any_element()
+        };
+
+        let left_handle = make_handle("content-resize-left", left_x, cx);
+        let right_handle = make_handle("content-resize-right", right_x, cx);
+
+        let tracker = canvas(
+            |_, _, _| (),
+            move |_, _, window, _cx| {
+                let drag_editor = drag_editor.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.bubble() || event.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    drag_editor.update(cx, |editor, cx| {
+                        if editor.content_resizing {
+                            cx.stop_propagation();
+                            editor.content_resize_to(
+                                event.position.x,
+                                editor_left,
+                                editor_width,
+                                cx,
+                            );
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+        .into_any_element();
+
+        vec![left_handle, right_handle, tracker]
+    }
+
     /// The find bar: the query with a caret and the match count. At most the window's width
     /// less the margins; with Replace open in a narrow window the fields wrap.
     fn find_bar(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {

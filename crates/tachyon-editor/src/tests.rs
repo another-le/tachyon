@@ -4423,4 +4423,13 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
     assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 160.);
     editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(900.), cx));
     assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 480.);
+
+    // Dragging the Markdown content column edge resizes `content_width` symmetrically.
+    editor.update(cx, |e, cx| {
+        e.content_resize_to(gpui::px(1100.), gpui::px(0.), gpui::px(1400.), cx);
+    });
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.content_width),
+        crate::settings::ContentWidth::Px(800.)
+    );
 }
