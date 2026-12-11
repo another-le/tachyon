@@ -1,6 +1,6 @@
 //! Pickers: a bar with a filter and a list to choose from. Go to heading (`Ctrl+Shift+O`) lists
-//! the document's headings; Open recent (`Ctrl+R`/`Ctrl+P`) lists recently opened files; the
-//! command palette (`Ctrl+Shift+P`, see `command_palette.rs`) lists every user-facing command.
+//! the document's headings; Open recent (`Ctrl+R`/`Ctrl+P`) lists recently opened files; Insert
+//! table (`tables.rs`) accepts `rows x cols`.
 //! Typing filters (case-insensitive substring or, failing that, subsequence, closest matches
 //! first), Up / Down choose, Enter or a click picks, Escape closes. Input is routed here through
 //! the find bar's entry points while a picker is open.
@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 use gpui::{App, Context, Global, Window};
 use tachyon_md::BlockKind;
 
-use crate::command_palette::CommandEffect;
 use crate::editor::{Editor, GoToHeading, OpenPaths, OpenRecent};
 
 /// Rows shown at once; the list scrolls to keep the chosen one in view.
@@ -26,19 +25,6 @@ pub(crate) enum Pick {
     File(PathBuf),
     /// Reopens this sticky note (or focuses it), through [`crate::editor::OpenNote`].
     Note(PathBuf),
-    Command(CommandEffect),
-    /// A Preferences row (`preferences.rs`).
-    Preference(crate::preferences::PreferencePick),
-}
-
-/// The Preferences panel's value field: which setting it edits (an index into
-/// `settings::KEYS`) and its display name, shown as the field's title.
-#[derive(Clone)]
-pub(crate) struct ValueEdit {
-    pub(crate) index: usize,
-    pub(crate) name: &'static str,
-    /// The list's filter when the field opened, restored when it closes.
-    pub(crate) list_query: String,
 }
 
 pub(crate) struct Item {
@@ -73,13 +59,10 @@ pub(crate) struct Picker {
     pub(crate) matches: Vec<usize>,
     /// Index into `matches` of the chosen row.
     pub(crate) selected: usize,
-    /// Set while the Preferences panel's value field is open: the query is then the value being
-    /// typed, not a filter, and there are no rows.
-    pub(crate) editing: Option<ValueEdit>,
     /// Set while the "Insert table" input overlay is open: the query is `rows x cols` (e.g.
     /// `3x4`, empty for `3x3`), not a list filter.
     pub(crate) table_input: bool,
-    /// Why the typed value was refused (the value field or table input).
+    /// Why the typed value was refused (table input).
     pub(crate) problem: Option<String>,
 }
 
@@ -99,7 +82,6 @@ impl Picker {
             items,
             matches: Vec::new(),
             selected,
-            editing: None,
             table_input: false,
             problem: None,
         };
@@ -108,7 +90,7 @@ impl Picker {
     }
 
     fn filter(&mut self) {
-        if self.editing.is_some() || self.table_input {
+        if self.table_input {
             self.problem = None;
             return;
         }
@@ -454,7 +436,7 @@ impl Editor {
     pub(crate) fn picker_pick(
         &mut self,
         row: Option<usize>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(picker) = self.picker.take() else { return };
@@ -472,14 +454,6 @@ impl Editor {
                         open(vec![file], cx);
                     }
                 });
-            }
-            Pick::Command(effect) => self.run_command(effect, window, cx),
-            Pick::Preference(pick) => {
-                // The panel stays: the row's handler reads its filter, then rebuilds it.
-                let pick = *pick;
-                self.picker = Some(picker);
-                cx.notify();
-                return self.pick_preference(pick, window, cx);
             }
             Pick::Note(path) => {
                 let path = path.clone();

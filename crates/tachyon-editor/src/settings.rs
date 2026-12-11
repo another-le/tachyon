@@ -132,6 +132,9 @@ pub struct Settings {
     pub scrollbar: ScrollbarMode,
     /// Render ```mermaid fenced code blocks as diagrams (`mermaid.rs`). Off: they show as code.
     pub mermaid: bool,
+    /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
+    /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
+    pub shortcuts: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -152,6 +155,7 @@ impl Default for Settings {
             start_without_active_block: false,
             scrollbar: ScrollbarMode::Auto,
             mermaid: true,
+            shortcuts: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -226,6 +230,7 @@ mermaid = true
 ";
 
 /// How the Preferences panel edits a setting.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// `true`/`false`: picking the row flips it.
@@ -239,6 +244,7 @@ pub(crate) enum Kind {
 /// Every setting, in the order `DEFAULT_SETTINGS` lists them, with the name the Preferences
 /// panel shows. A new setting adds a row here, a field, a `set`/`value` arm, and its commented
 /// line in `DEFAULT_SETTINGS` (a test checks they agree).
+#[cfg(test)]
 pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("theme", "Theme", Kind::Choice(&["\"system\"", "\"light\"", "\"dark\""])),
     ("zoom", "Zoom of new windows", Kind::Value),
@@ -258,6 +264,7 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
+#[cfg(test)]
 pub(crate) fn description(key: &str) -> String {
     let lines: Vec<&str> =
         default_comment(key).into_iter().map(|line| line.trim_start_matches('#').trim()).collect();
@@ -377,7 +384,19 @@ impl Settings {
                 }
             }
             "mermaid" => self.mermaid = flag(key)?,
-            other => return Err(format!("unknown setting `{other}`")),
+            other => {
+                if let Some(action_id) = other.strip_prefix("shortcut.")
+                    && crate::editor::CUSTOMIZABLE_SHORTCUTS.iter().any(|s| s.id == action_id)
+                {
+                    if unquoted.is_empty() || gpui::Keystroke::parse(unquoted).is_ok() {
+                        self.shortcuts.insert(action_id.to_owned(), unquoted.to_owned());
+                    } else {
+                        return Err(format!("invalid shortcut `{unquoted}` for {action_id}"));
+                    }
+                } else {
+                    return Err(format!("unknown setting `{other}`"));
+                }
+            }
         }
         Ok(())
     }
@@ -414,8 +433,21 @@ impl Settings {
                 ScrollbarMode::Never => "never",
             }),
             "mermaid" => flag(self.mermaid),
-            _ => return None,
+            other => {
+                let action_id = other.strip_prefix("shortcut.")?;
+                let binding = self.effective_shortcut(action_id)?;
+                quoted(binding)
+            }
         })
+    }
+
+    /// Returns the effective GPUI keystroke string for a customizable action (user override if
+    /// present, otherwise its compiled-in default). `None` for unknown action IDs.
+    pub fn effective_shortcut(&self, action_id: &str) -> Option<&str> {
+        if let Some(custom) = self.shortcuts.get(action_id) {
+            return Some(custom.as_str());
+        }
+        crate::editor::CUSTOMIZABLE_SHORTCUTS.iter().find(|s| s.id == action_id).map(|s| s.default)
     }
 
     /// Whether the theme is dark, given what the system prefers.
@@ -498,24 +530,71 @@ impl Editor {
     }
 }
 
+/// Application-level key bindings (`Quit`, `NewWindow`, `Open`) registered by `tachyon` so
+/// `sync_key_bindings` can rebuild the full keymap whenever user shortcuts change.
+#[derive(Clone, Copy)]
+pub struct AppKeyBindings(pub fn(&Settings) -> Vec<gpui::KeyBinding>);
+
+impl Global for AppKeyBindings {}
+
 /// Applies an in-memory settings change to every open window and writes it to the settings
 /// file, keeping the file's comments and other keys (see `set_setting_line`). Used by the
-/// command palette's settings commands and the Preferences panel, which apply immediately rather
-/// than waiting for a save.
+/// Settings panel, which applies immediately rather than waiting for a save.
 pub(crate) fn apply_setting(
     cx: &mut Context<Editor>,
     key: &'static str,
     value: impl Into<String>,
     mutate: impl FnOnce(&mut Settings),
 ) {
+    apply_setting_key(cx, key.to_owned(), value.into(), mutate);
+}
+
+/// Like [`apply_setting`], accepting a dynamic key name (e.g. `shortcut.editor::Save`).
+pub(crate) fn apply_setting_key(
+    cx: &mut Context<Editor>,
+    key: String,
+    value: String,
+    mutate: impl FnOnce(&mut Settings),
+) {
     let mut settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
     mutate(&mut settings);
     cx.set_global(settings);
     cx.defer(apply_to_windows);
-    let value = value.into();
     write_settings_file(cx, move |path| {
         let text = std::fs::read_to_string(path).unwrap_or_else(|_| DEFAULT_SETTINGS.to_owned());
-        crate::editor::write_atomically(path, set_setting_line(&text, key, &value).as_bytes())
+        crate::editor::write_atomically(path, set_setting_line(&text, &key, &value).as_bytes())
+    });
+}
+
+/// Removes one setting key (e.g. `shortcut.editor::Save`) from `settings.toml` and applies
+/// `mutate` in memory.
+pub(crate) fn remove_setting_key(
+    cx: &mut Context<Editor>,
+    key: String,
+    mutate: impl FnOnce(&mut Settings),
+) {
+    let mut settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
+    mutate(&mut settings);
+    cx.set_global(settings);
+    cx.defer(apply_to_windows);
+    write_settings_file(cx, move |path| {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|_| DEFAULT_SETTINGS.to_owned());
+        crate::editor::write_atomically(path, remove_setting_lines(&text, |k| k == key).as_bytes())
+    });
+}
+
+/// Removes all custom `shortcut.*` overrides in memory and from `settings.toml`.
+pub(crate) fn reset_shortcuts(cx: &mut Context<Editor>) {
+    let mut settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
+    settings.shortcuts.clear();
+    cx.set_global(settings);
+    cx.defer(apply_to_windows);
+    write_settings_file(cx, |path| {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|_| DEFAULT_SETTINGS.to_owned());
+        crate::editor::write_atomically(
+            path,
+            remove_setting_lines(&text, |k| k.starts_with("shortcut.")).as_bytes(),
+        )
     });
 }
 
@@ -650,11 +729,26 @@ fn default_comment(key: &str) -> Vec<&'static str> {
     Vec::new()
 }
 
+/// Removes every line whose key satisfies `predicate`, keeping all other lines intact.
+fn remove_setting_lines(text: &str, predicate: impl Fn(&str) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let code = code_part(content);
+        let matches = code.split_once('=').is_some_and(|(k, _)| predicate(k.trim()));
+        if !matches {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 /// Applies changed settings to every open window: the theme, and (Windows) the native title
 /// bar's and popup menus' dark/light mode, neither of which is GPUI's to draw and so does not
 /// follow `apply_settings`'s own repaint; also [`sync_restart_registration`], which has no
 /// per-window effect but belongs with every other side effect of a settings change.
 fn apply_to_windows(cx: &mut App) {
+    crate::sync_key_bindings(cx);
     sync_restart_registration(cx);
     sync_sticky_hotkey(cx);
     for window in cx.windows() {

@@ -8,6 +8,12 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Replaced the Command Palette (`Ctrl+Shift+P` / `F1` / right-click) and list-only Preferences
+  picker with a Chinese 6-module visual Settings panel (`⚙ 设置` button in the bottom-left corner
+  or `Ctrl+,`), organizing all settings, actions, and customizable keyboard shortcuts (persisted
+  as `shortcut.<action>` entries in `settings.toml`).
+- Changed the default shortcut for toggling between Markdown and plain-text / source mode from
+  `Ctrl+Shift+M` to `Alt+/`.
 - Removed the rotating "Pro Tip" watermark overlay behind the document.
 - Each launch now opens as an independent process by default (no background resident single-instance
   daemon unless explicitly requested with `--resident` / `--background`), so multiple Markdown files

@@ -18,6 +18,20 @@ use crate::whats_new;
 
 actions!(tachyon, [Quit, NewWindow, Open, OpenSettings, WhatsNew, NewNote]);
 
+fn app_key_bindings(settings: &tachyon_editor::Settings) -> Vec<KeyBinding> {
+    let mut bindings = Vec::new();
+    let mut bind = |id: &str, default: &str, make: fn(&str) -> KeyBinding| {
+        let key = settings.shortcuts.get(id).map(String::as_str).unwrap_or(default);
+        if !key.is_empty() && gpui::Keystroke::parse(key).is_ok() {
+            bindings.push(make(key));
+        }
+    };
+    bind("tachyon::Quit", "secondary-q", |k| KeyBinding::new(k, Quit, None));
+    bind("tachyon::NewWindow", "secondary-n", |k| KeyBinding::new(k, NewWindow, None));
+    bind("tachyon::Open", "secondary-o", |k| KeyBinding::new(k, Open, None));
+    bindings
+}
+
 const APP_ID: &str = "tachyon";
 
 /// The Windows AppUserModelID: what groups Tachyon's windows under one taskbar icon and what the
@@ -219,11 +233,8 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
         // an MSIX install (package identity already supplies the AUMID there).
         cx.set_app_identity(APP_USER_MODEL_ID, "Tachyon");
 
-        cx.bind_keys([
-            KeyBinding::new("secondary-q", Quit, None),
-            KeyBinding::new("secondary-n", NewWindow, None),
-            KeyBinding::new("secondary-o", Open, None),
-        ]);
+        cx.set_global(tachyon_editor::AppKeyBindings(app_key_bindings));
+        cx.bind_keys(app_key_bindings(&tachyon_editor::Settings::default()));
         cx.on_action(|_: &OpenSettings, cx| {
             let Some(file) = cx.try_global::<tachyon_editor::SettingsFile>().map(|f| f.0.clone())
             else {
@@ -417,7 +428,11 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
             })
             .collect();
         let primary_backups = primary_backups.filter(|_| settings.hot_exit);
+        let has_custom_shortcuts = !settings.shortcuts.is_empty();
         cx.set_global(settings);
+        if has_custom_shortcuts {
+            tachyon_editor::sync_key_bindings(cx);
+        }
         if let Some(file) = settings_file {
             cx.set_global(tachyon_editor::SettingsFile(file));
         }

@@ -4,7 +4,6 @@
 
 mod about;
 mod backup;
-mod command_palette;
 mod disk;
 mod editor;
 mod find;
@@ -17,12 +16,12 @@ mod movement;
 mod notes;
 mod outline;
 mod picker;
-mod preferences;
 mod prompt;
 mod render;
 mod scrollbar;
 mod session;
 mod settings;
+mod settings_panel;
 mod tables;
 mod theme;
 
@@ -30,8 +29,8 @@ pub use crate::about::{About, AboutView, AppInfo, open_about};
 pub use crate::backup::{Backups, HotExit, Restored};
 pub use crate::disk::{LoadOutcome, Loaded, load_document, oversized_markdown_notice};
 pub use crate::editor::{
-    ClipboardReader, CloseWindow, Editor, HtmlClipboard, KEY_CONTEXT, OpenNote, OpenPaths, Save,
-    SaveAs, key_bindings,
+    ClipboardReader, CloseWindow, Editor, HtmlClipboard, InsertTable, KEY_CONTEXT, OpenNote,
+    OpenPaths, Save, SaveAs, key_bindings, key_bindings_for,
 };
 pub use crate::mermaid::MermaidRenderer;
 pub use crate::notes::{
@@ -42,11 +41,22 @@ pub use crate::picker::{RecentFiles, RecentFilesOs};
 pub use crate::prompt::keyboard_prompt;
 pub use crate::session::{MAX_SESSION_WINDOWS, Target, WindowState, read_session, write_session};
 pub use crate::settings::{
-    ContentWidth, DEFAULT_SETTINGS, RestartRegistration, Settings, SettingsFile,
+    AppKeyBindings, ContentWidth, DEFAULT_SETTINGS, RestartRegistration, Settings, SettingsFile,
     StickyHotkeyRegistration, ThemeChoice, sync_restart_registration, sync_sticky_hotkey,
 };
 pub use crate::theme::{AppearanceHint, Theme};
 pub use tachyon_md::SoftBreaks;
+
+/// Rebuilds the live GPUI keymap from the current [`Settings`] (applying any custom shortcuts in
+/// `settings.shortcuts`) for both editor actions and app-level actions (`AppKeyBindings`).
+pub fn sync_key_bindings(cx: &mut gpui::App) {
+    let settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
+    cx.clear_key_bindings();
+    cx.bind_keys(key_bindings_for(&settings));
+    if let Some(app_bindings) = cx.try_global::<AppKeyBindings>().copied() {
+        cx.bind_keys((app_bindings.0)(&settings));
+    }
+}
 
 /// Registers the editor's key bindings, and applies a large paste still being prepared before
 /// any keystroke that cannot simply be queued after it, so edits keep their order (a key typed
@@ -54,13 +64,17 @@ pub use tachyon_md::SoftBreaks;
 /// paste's clipboard read and re-inserting the whole paste on its own frame: plain typed text
 /// queues instead (see `Editor::replace_text_in_range`), landing once the paste does.
 pub fn init(cx: &mut gpui::App) {
-    cx.bind_keys(key_bindings());
+    sync_key_bindings(cx);
     cx.on_action(|_: &About, cx| {
         open_about(cx);
     });
     cx.intercept_keystrokes(|event, window, cx| {
         if let Some(Some(editor)) = window.root::<Editor>() {
-            editor.update(cx, |editor, cx| {
+            let recorded = editor.update(cx, |editor, cx| {
+                if editor.is_recording_shortcut() {
+                    editor.record_shortcut_keystroke(&event.keystroke, cx);
+                    return true;
+                }
                 if let Some(log) = &mut editor.frame_log {
                     log.key();
                 }
@@ -68,7 +82,11 @@ pub fn init(cx: &mut gpui::App) {
                 if editor.paste_pending() && !can_queue_as_text(&event.keystroke, cx) {
                     editor.flush_pending_paste(cx);
                 }
+                false
             });
+            if recorded {
+                cx.stop_propagation();
+            }
         }
     })
     .detach();

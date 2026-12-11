@@ -367,43 +367,6 @@ impl Editor {
         }
     }
 
-    /// Compact button in the bottom-left corner when the outline sidebar is closed, so users can
-    /// open it with a single click. Absent in sticky notes or while open.
-    pub(crate) fn outline_toggle_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.outline.is_some() || self.is_note() {
-            return None;
-        }
-        let theme = &self.theme;
-        let hover_bg = theme.surface.code;
-        let hover_fg = theme.text.primary;
-        let editor = cx.entity();
-        Some(
-            div()
-                .id("outline-open-button")
-                .absolute()
-                .bottom_3()
-                .left_3()
-                .px_2()
-                .py_1()
-                .rounded(theme.radius_small)
-                .bg(theme.surface.raised)
-                .border_1()
-                .border_color(theme.border.control)
-                .text_size(theme.scaled(px(12.)))
-                .text_color(theme.text.muted)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child("\u{2630} Outline")
-                .on_mouse_down(MouseButton::Left, move |_event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    editor.update(cx, |editor, cx| {
-                        editor.toggle_outline(&ToggleOutline, window, cx);
-                    });
-                })
-                .into_any_element(),
-        )
-    }
-
     /// The left outline sidebar element, or `None` while closed.
     pub(crate) fn outline_sidebar(
         &mut self,

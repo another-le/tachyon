@@ -22,7 +22,7 @@ use crate::editor::Editor;
 /// back to Markdown is refused for the same reason (`Editor::toggle_text_mode`).
 pub fn oversized_markdown_notice() -> SharedString {
     SharedString::from(format!(
-        "Larger than {} for Markdown: showing as plain text. Ctrl+Shift+M is disabled above that \
+        "Larger than {} for Markdown: showing as plain text. Alt+/ is disabled above that \
          size.",
         human_size(MARKDOWN_SIZE_LIMIT)
     ))

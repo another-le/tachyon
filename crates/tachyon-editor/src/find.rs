@@ -231,7 +231,7 @@ impl Editor {
     /// every block renders and the caret is not painted, until the next click, keystroke, caret
     /// movement or edit turns editing back on (`Editor::move_to`/`Editor::after_edit`).
     pub(crate) fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        if self.cancel_preference_value(cx) {
+        if self.cancel_settings_panel(cx) {
             return;
         }
         if self.find.take().is_some() | self.picker.take().is_some() {
@@ -256,14 +256,20 @@ impl Editor {
         }
     }
 
-    /// Whether input goes to the find bar.
+    /// Whether input goes to an overlay (find bar, picker, or Settings panel).
     pub(crate) fn bar_open(&self) -> bool {
-        self.find.is_some() || self.picker.is_some()
+        self.find.is_some() || self.picker.is_some() || self.settings_panel.is_some()
     }
 
     /// Replaces the active field's composition (if any) with `text`; `composing` marks it as a
     /// new uncommitted composition.
     pub(crate) fn find_input(&mut self, text: &str, composing: bool, cx: &mut Context<Self>) {
+        if self.settings_panel.is_some() {
+            if !composing {
+                self.settings_panel_input(text, cx);
+            }
+            return;
+        }
         if self.picker.is_some() {
             return self.picker_input(text, composing, cx);
         }
@@ -283,6 +289,9 @@ impl Editor {
     }
 
     pub(crate) fn find_backspace(&mut self, cx: &mut Context<Self>) {
+        if self.settings_panel.is_some() {
+            return self.settings_panel_backspace(cx);
+        }
         if self.picker.is_some() {
             return self.picker_backspace(cx);
         }
@@ -298,8 +307,8 @@ impl Editor {
 
     /// Tab while the bar is in replace mode: switches between query and replacement.
     pub(crate) fn find_switch_field(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.picker.is_some() {
-            // Tab does nothing in a picker, and must not reach the document.
+        if self.settings_panel.is_some() || self.picker.is_some() {
+            // Tab does nothing in a modal/picker, and must not reach the document.
             return true;
         }
         let Some(find) = &mut self.find else { return false };
@@ -317,8 +326,8 @@ impl Editor {
     /// (`PendingFindAction::ReplaceCurrentThenStep`) instead of `find_next` running immediately
     /// against matches `replace_current` has not caught up to yet.
     pub(crate) fn find_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.as_ref().is_some_and(|p| p.editing.is_some()) {
-            return self.commit_preference_value(cx);
+        if self.settings_panel.is_some() {
+            return self.commit_settings_panel_edit(cx);
         }
         if self.picker.as_ref().is_some_and(|p| p.table_input) {
             return self.commit_table_picker(cx);

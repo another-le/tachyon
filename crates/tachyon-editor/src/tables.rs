@@ -134,6 +134,16 @@ fn cell_positions(line: &str) -> Vec<usize> {
 }
 
 impl Editor {
+    /// Action handler for `editor::InsertTable`.
+    pub(crate) fn insert_table(
+        &mut self,
+        _: &crate::editor::InsertTable,
+        _: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_table_picker(cx);
+    }
+
     /// Opens the "Insert table" input overlay (reusing `Picker`'s centered field).
     pub(crate) fn open_table_picker(&mut self, cx: &mut Context<Self>) {
         let mut picker = Picker::new(TABLE_PICKER_TITLE, "", Vec::new(), 0);

@@ -43,8 +43,8 @@ actions!(
         Find,
         GoToHeading,
         OpenRecent,
-        OpenCommandPalette,
         OpenPreferences,
+        InsertTable,
         Replace,
         ReplaceAll,
         FindNext,
@@ -84,10 +84,232 @@ actions!(
 /// Key context the bindings below apply in.
 pub const KEY_CONTEXT: &str = "Editor";
 
+/// One customizable keyboard shortcut shown in the Settings panel's Shortcuts tab.
+#[derive(Clone, Copy, Debug)]
+pub struct ShortcutSpec {
+    /// GPUI action name (e.g. `"editor::Save"`, `"tachyon::Open"`).
+    pub id: &'static str,
+    /// Chinese display label in the Settings panel.
+    pub label: &'static str,
+    /// Category heading in the Shortcuts tab.
+    pub group: &'static str,
+    /// Default GPUI keystroke syntax (`""` if unbound by default).
+    pub default: &'static str,
+}
+
+/// Every user-customizable action and its default binding.
+pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
+    ShortcutSpec { id: "tachyon::NewWindow", label: "新建窗口", group: "文件", default: "secondary-n" },
+    ShortcutSpec { id: "tachyon::Open", label: "打开文件", group: "文件", default: "secondary-o" },
+    ShortcutSpec {
+        id: "editor::OpenRecent",
+        label: "打开最近文件",
+        group: "文件",
+        default: "secondary-r",
+    },
+    ShortcutSpec { id: "editor::Save", label: "保存", group: "文件", default: "secondary-s" },
+    ShortcutSpec {
+        id: "editor::SaveAs",
+        label: "另存为",
+        group: "文件",
+        default: "secondary-shift-s",
+    },
+    ShortcutSpec {
+        id: "editor::CloseWindow",
+        label: "关闭窗口",
+        group: "文件",
+        default: "secondary-w",
+    },
+    ShortcutSpec { id: "tachyon::Quit", label: "退出", group: "文件", default: "secondary-q" },
+    ShortcutSpec { id: "editor::Undo", label: "撤销", group: "编辑与查找", default: "secondary-z" },
+    ShortcutSpec {
+        id: "editor::Redo",
+        label: "重做",
+        group: "编辑与查找",
+        default: "secondary-shift-z",
+    },
+    ShortcutSpec { id: "editor::Find", label: "查找", group: "编辑与查找", default: "secondary-f" },
+    ShortcutSpec { id: "editor::Replace", label: "替换", group: "编辑与查找", default: "ctrl-h" },
+    ShortcutSpec { id: "editor::FindNext", label: "查找下一个", group: "编辑与查找", default: "f3" },
+    ShortcutSpec {
+        id: "editor::FindPrevious",
+        label: "查找上一个",
+        group: "编辑与查找",
+        default: "shift-f3",
+    },
+    ShortcutSpec { id: "editor::InsertTable", label: "插入表格", group: "编辑与查找", default: "" },
+    ShortcutSpec {
+        id: "editor::CopyAsHtml",
+        label: "复制为 HTML",
+        group: "编辑与查找",
+        default: "secondary-shift-c",
+    },
+    ShortcutSpec {
+        id: "editor::SelectAll",
+        label: "全选",
+        group: "编辑与查找",
+        default: "secondary-a",
+    },
+    ShortcutSpec {
+        id: "editor::DocumentStart",
+        label: "跳到文档开头",
+        group: "编辑与查找",
+        default: "ctrl-home",
+    },
+    ShortcutSpec {
+        id: "editor::DocumentEnd",
+        label: "跳到文档末尾",
+        group: "编辑与查找",
+        default: "ctrl-end",
+    },
+    ShortcutSpec {
+        id: "editor::ToggleTextMode",
+        label: "切换源码 / Markdown 模式",
+        group: "视图与导航",
+        default: "alt-/",
+    },
+    ShortcutSpec {
+        id: "editor::ToggleViewMode",
+        label: "切换只读预览模式",
+        group: "视图与导航",
+        default: "ctrl-e",
+    },
+    ShortcutSpec { id: "editor::ToggleOutline", label: "开关左侧目录", group: "视图与导航", default: "" },
+    ShortcutSpec {
+        id: "editor::GoToHeading",
+        label: "跳转到标题",
+        group: "视图与导航",
+        default: "secondary-shift-o",
+    },
+    ShortcutSpec { id: "editor::ZoomIn", label: "放大", group: "视图与导航", default: "secondary-=" },
+    ShortcutSpec { id: "editor::ZoomOut", label: "缩小", group: "视图与导航", default: "secondary--" },
+    ShortcutSpec {
+        id: "editor::ZoomReset",
+        label: "重置缩放",
+        group: "视图与导航",
+        default: "secondary-0",
+    },
+    ShortcutSpec {
+        id: "editor::ToggleFrameStats",
+        label: "帧时间性能浮层",
+        group: "视图与导航",
+        default: "ctrl-alt-f",
+    },
+    ShortcutSpec {
+        id: "editor::ToggleNotePin",
+        label: "便签置顶开关",
+        group: "视图与导航",
+        default: "ctrl-shift-t",
+    },
+    ShortcutSpec {
+        id: "editor::OpenPreferences",
+        label: "打开设置面板",
+        group: "视图与导航",
+        default: "secondary-,",
+    },
+];
+
+/// Converts a recorded GPUI `Keystroke` into a `Keystroke::parse`-compatible binding string.
+/// Returns `None` for bare modifier presses that cannot be bound on their own.
+pub(crate) fn keystroke_to_binding_str(keystroke: &gpui::Keystroke) -> Option<String> {
+    let key = keystroke.key.to_lowercase();
+    if key.is_empty()
+        || matches!(
+            key.as_str(),
+            "control"
+                | "shift"
+                | "alt"
+                | "platform"
+                | "meta"
+                | "super"
+                | "command"
+                | "win"
+                | "fn"
+                | "function"
+                | "capslock"
+        )
+    {
+        return None;
+    }
+    let m = keystroke.modifiers;
+    let mut parts: Vec<&str> = Vec::new();
+    if m.control {
+        parts.push("ctrl");
+    }
+    if m.alt {
+        parts.push("alt");
+    }
+    if m.shift {
+        parts.push("shift");
+    }
+    if m.platform {
+        parts.push(if cfg!(target_os = "macos") { "cmd" } else { "win" });
+    }
+    if m.function {
+        parts.push("fn");
+    }
+    parts.push(&key);
+    let binding = parts.join("-");
+    gpui::Keystroke::parse(&binding).ok()?;
+    Some(binding)
+}
+
+/// Formats a GPUI keystroke string (`"secondary-shift-s"`, `"alt-/"`) for human display
+/// (`"Ctrl+Shift+S"`, `"Alt+/"`, or `"未绑定"` when empty).
+pub(crate) fn format_binding_display(binding: &str) -> String {
+    if binding.is_empty() {
+        return "未绑定".to_owned();
+    }
+    let Ok(ks) = gpui::Keystroke::parse(binding) else {
+        return binding.to_owned();
+    };
+    let m = ks.modifiers;
+    let mac = cfg!(target_os = "macos");
+    let mut parts: Vec<String> = Vec::new();
+    if m.platform && mac {
+        parts.push("Cmd".to_owned());
+    }
+    if m.control {
+        parts.push("Ctrl".to_owned());
+    }
+    if m.alt {
+        parts.push(if mac { "Option" } else { "Alt" }.to_owned());
+    }
+    if m.shift {
+        parts.push("Shift".to_owned());
+    }
+    if m.platform && !mac {
+        parts.push("Win".to_owned());
+    }
+    if m.function {
+        parts.push("Fn".to_owned());
+    }
+    let key = match ks.key.as_str() {
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "escape" => "Esc".to_owned(),
+        "space" => "Space".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            }
+        }
+    };
+    parts.push(key);
+    parts.join("+")
+}
+
 /// Default key bindings. `secondary` is Cmd on macOS and Ctrl elsewhere.
 pub fn key_bindings() -> Vec<KeyBinding> {
+    key_bindings_for(&crate::settings::Settings::default())
+}
+
+/// Editor key bindings with any user overrides from `settings.shortcuts` applied.
+pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding> {
     let c = Some(KEY_CONTEXT);
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("shift-backspace", Backspace, c),
         KeyBinding::new("delete", Delete, c),
@@ -107,37 +329,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-left", Home, c),
         KeyBinding::new("end", End, c),
         KeyBinding::new("cmd-right", End, c),
-        KeyBinding::new("ctrl-home", DocumentStart, c),
-        KeyBinding::new("cmd-up", DocumentStart, c),
-        KeyBinding::new("ctrl-end", DocumentEnd, c),
-        KeyBinding::new("secondary-f", Find, c),
-        KeyBinding::new("secondary-shift-o", GoToHeading, c),
-        KeyBinding::new("secondary-r", OpenRecent, c),
-        KeyBinding::new("secondary-p", OpenRecent, c),
-        KeyBinding::new("secondary-shift-p", OpenCommandPalette, c),
-        // F1 is the fallback when another app owns Ctrl+Shift+P globally. Listed after the
-        // primary so the palette still shows Ctrl+Shift+P (`shortcut_for` takes the first).
-        KeyBinding::new("f1", OpenCommandPalette, c),
-        // The Preferences panel; the command palette's "Open settings file" opens the file.
-        KeyBinding::new("secondary-,", OpenPreferences, c),
-        KeyBinding::new("ctrl-h", Replace, c),
-        KeyBinding::new("cmd-alt-f", Replace, c),
         KeyBinding::new("secondary-enter", ReplaceAll, c),
-        KeyBinding::new("f3", FindNext, c),
-        KeyBinding::new("shift-f3", FindPrevious, c),
-        KeyBinding::new("secondary-g", FindNext, c),
-        KeyBinding::new("secondary-shift-g", FindPrevious, c),
         KeyBinding::new("escape", Cancel, c),
-        KeyBinding::new("secondary-=", ZoomIn, c),
-        KeyBinding::new("secondary-+", ZoomIn, c),
-        KeyBinding::new("secondary-shift-=", ZoomIn, c),
-        KeyBinding::new("secondary--", ZoomOut, c),
-        KeyBinding::new("secondary-0", ZoomReset, c),
         KeyBinding::new("pageup", PageUp, c),
         KeyBinding::new("pagedown", PageDown, c),
         KeyBinding::new("shift-pageup", SelectPageUp, c),
         KeyBinding::new("shift-pagedown", SelectPageDown, c),
-        KeyBinding::new("cmd-down", DocumentEnd, c),
         KeyBinding::new("shift-left", SelectLeft, c),
         KeyBinding::new("shift-right", SelectRight, c),
         KeyBinding::new("shift-up", SelectUp, c),
@@ -148,26 +345,70 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-shift-right", SelectWordRight, c),
         KeyBinding::new("shift-home", SelectHome, c),
         KeyBinding::new("shift-end", SelectEnd, c),
-        KeyBinding::new("secondary-a", SelectAll, c),
         KeyBinding::new("enter", Newline, c),
         KeyBinding::new("shift-enter", ShiftNewline, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", Outdent, c),
-        KeyBinding::new("secondary-shift-c", CopyAsHtml, c),
         KeyBinding::new("secondary-c", Copy, c),
         KeyBinding::new("secondary-x", Cut, c),
         KeyBinding::new("secondary-v", Paste, c),
-        KeyBinding::new("secondary-z", Undo, c),
-        KeyBinding::new("secondary-shift-z", Redo, c),
-        KeyBinding::new("ctrl-y", Redo, c),
-        KeyBinding::new("secondary-s", Save, c),
-        KeyBinding::new("secondary-shift-s", SaveAs, c),
-        KeyBinding::new("ctrl-alt-f", ToggleFrameStats, c),
-        KeyBinding::new("ctrl-shift-m", ToggleTextMode, c),
-        KeyBinding::new("ctrl-e", ToggleViewMode, c),
-        KeyBinding::new("secondary-w", CloseWindow, c),
-        KeyBinding::new("ctrl-shift-t", ToggleNotePin, c),
-    ]
+    ];
+
+    let mut bind = |id: &str, defaults: &[&str], make: fn(&str, Option<&str>) -> KeyBinding| {
+        if let Some(custom) = settings.shortcuts.get(id) {
+            if !custom.is_empty() && gpui::Keystroke::parse(custom).is_ok() {
+                bindings.push(make(custom, c));
+            }
+        } else {
+            for &key in defaults {
+                if !key.is_empty() {
+                    bindings.push(make(key, c));
+                }
+            }
+        }
+    };
+
+    bind("editor::DocumentStart", &["ctrl-home", "cmd-up"], |k, c| {
+        KeyBinding::new(k, DocumentStart, c)
+    });
+    bind("editor::DocumentEnd", &["ctrl-end", "cmd-down"], |k, c| {
+        KeyBinding::new(k, DocumentEnd, c)
+    });
+    bind("editor::Find", &["secondary-f"], |k, c| KeyBinding::new(k, Find, c));
+    bind("editor::GoToHeading", &["secondary-shift-o"], |k, c| KeyBinding::new(k, GoToHeading, c));
+    bind("editor::OpenRecent", &["secondary-r", "secondary-p"], |k, c| {
+        KeyBinding::new(k, OpenRecent, c)
+    });
+    bind("editor::OpenPreferences", &["secondary-,"], |k, c| {
+        KeyBinding::new(k, OpenPreferences, c)
+    });
+    bind("editor::InsertTable", &[], |k, c| KeyBinding::new(k, InsertTable, c));
+    bind("editor::ToggleOutline", &[], |k, c| KeyBinding::new(k, ToggleOutline, c));
+    bind("editor::Replace", &["ctrl-h", "cmd-alt-f"], |k, c| KeyBinding::new(k, Replace, c));
+    bind("editor::FindNext", &["f3", "secondary-g"], |k, c| KeyBinding::new(k, FindNext, c));
+    bind("editor::FindPrevious", &["shift-f3", "secondary-shift-g"], |k, c| {
+        KeyBinding::new(k, FindPrevious, c)
+    });
+    bind("editor::ZoomIn", &["secondary-=", "secondary-+", "secondary-shift-="], |k, c| {
+        KeyBinding::new(k, ZoomIn, c)
+    });
+    bind("editor::ZoomOut", &["secondary--"], |k, c| KeyBinding::new(k, ZoomOut, c));
+    bind("editor::ZoomReset", &["secondary-0"], |k, c| KeyBinding::new(k, ZoomReset, c));
+    bind("editor::SelectAll", &["secondary-a"], |k, c| KeyBinding::new(k, SelectAll, c));
+    bind("editor::CopyAsHtml", &["secondary-shift-c"], |k, c| KeyBinding::new(k, CopyAsHtml, c));
+    bind("editor::Undo", &["secondary-z"], |k, c| KeyBinding::new(k, Undo, c));
+    bind("editor::Redo", &["secondary-shift-z", "ctrl-y"], |k, c| KeyBinding::new(k, Redo, c));
+    bind("editor::Save", &["secondary-s"], |k, c| KeyBinding::new(k, Save, c));
+    bind("editor::SaveAs", &["secondary-shift-s"], |k, c| KeyBinding::new(k, SaveAs, c));
+    bind("editor::ToggleFrameStats", &["ctrl-alt-f"], |k, c| {
+        KeyBinding::new(k, ToggleFrameStats, c)
+    });
+    bind("editor::ToggleTextMode", &["alt-/"], |k, c| KeyBinding::new(k, ToggleTextMode, c));
+    bind("editor::ToggleViewMode", &["ctrl-e"], |k, c| KeyBinding::new(k, ToggleViewMode, c));
+    bind("editor::CloseWindow", &["secondary-w"], |k, c| KeyBinding::new(k, CloseWindow, c));
+    bind("editor::ToggleNotePin", &["ctrl-shift-t"], |k, c| KeyBinding::new(k, ToggleNotePin, c));
+
+    bindings
 }
 
 /// How far the pointer may move between press and release and still count as a click.
@@ -247,8 +488,10 @@ pub struct Editor {
     pending_paste: Option<PendingPaste>,
     /// The find bar, when open.
     pub(crate) find: Option<crate::find::FindState>,
-    /// The open picker (Go to heading, Open recent).
+    /// The open picker (Go to heading, Open recent, Insert table).
     pub(crate) picker: Option<crate::picker::Picker>,
+    /// The Settings panel modal (`settings_panel.rs`), `None` while closed.
+    pub(crate) settings_panel: Option<crate::settings_panel::SettingsPanelState>,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
@@ -433,6 +676,7 @@ impl Editor {
             pending_paste: None,
             find: None,
             picker: None,
+            settings_panel: None,
             outline: None,
             outline_width_px: crate::outline::DEFAULT_OUTLINE_WIDTH,
             content_resizing: false,

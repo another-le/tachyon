@@ -184,8 +184,8 @@ impl Render for Editor {
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::go_to_heading))
             .on_action(cx.listener(Self::open_recent))
-            .on_action(cx.listener(Self::open_command_palette))
             .on_action(cx.listener(Self::open_preferences))
+            .on_action(cx.listener(Self::insert_table))
             .on_action(cx.listener(Self::replace_bar))
             .on_action(cx.listener(Self::replace_all))
             .on_action(cx.listener(Self::find_next))
@@ -235,16 +235,6 @@ impl Render for Editor {
                         window,
                         cx,
                     );
-                }),
-            )
-            // Right-click opens the palette directly. A one-item menu would be a second click
-            // with nothing else to choose, and a native popup window is not supported on Windows.
-            // Built only on the click: no extra element while the button is up.
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|editor, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    editor.open_command_palette(&crate::editor::OpenCommandPalette, window, cx);
                 }),
             )
             .on_mouse_up(
@@ -325,10 +315,11 @@ impl Render for Editor {
                 .size_full(),
             )
             .children(self.frame_stats_overlay())
-            .children(self.outline_toggle_button(cx))
+            .children(self.corner_toolbar(sidebar_width, cx))
             .children(self.scrollbar_layer(cx))
             .children(self.find_bar(viewport, cx))
             .children(self.picker_bar(viewport, cx))
+            .children(self.settings_panel_overlay(viewport, cx))
     }
 }
 
@@ -561,14 +552,11 @@ impl Editor {
             .max(OVERLAY_MARGIN);
         let room = viewport.height - top - OVERLAY_MARGIN - theme.scaled(px(16.)) - row_height;
         let fit = (room / row_height).floor().max(1.) as usize;
-        // Preferences rows carry long descriptions: shown in full, wrapped, under the list for
-        // the chosen row only, instead of cut off beside every label.
-        let preferences = picker.title == crate::preferences::TITLE;
         let rows = picker.window(fit.min(crate::picker::VISIBLE_ROWS)).map(|row| {
             let item = &picker.items[picker.matches[row]];
             let selected = row == picker.selected;
             let detail_color = if selected { theme.text.on_accent } else { theme.text.muted };
-            let detail = if preferences { None } else { item.detail.clone() };
+            let detail = item.detail.clone();
             div()
                 .id(row)
                 .flex()
@@ -600,15 +588,7 @@ impl Editor {
                     editor.picker_pick(Some(row), window, cx)
                 }))
         });
-        let note = if let Some(edit) = &picker.editing {
-            Some(match &picker.problem {
-                Some(problem) => problem.clone(),
-                None => format!(
-                    "{} Enter applies, Escape goes back.",
-                    crate::settings::description(crate::settings::KEYS[edit.index].0)
-                ),
-            })
-        } else if picker.table_input {
+        let note = if picker.table_input {
             Some(match &picker.problem {
                 Some(problem) => problem.clone(),
                 None => {
@@ -619,12 +599,10 @@ impl Editor {
             Some(picker.empty.to_owned())
         } else if picker.matches.is_empty() {
             Some("no matches".to_owned())
-        } else if preferences {
-            picker.matches.get(picker.selected).and_then(|&i| picker.items[i].detail.clone())
         } else {
             None
         };
-        let title = picker.editing.as_ref().map_or(picker.title, |edit| edit.name);
+        let title = picker.title;
         let note_color =
             if picker.problem.is_some() { theme.text.primary } else { theme.text.muted };
         Some(
@@ -685,17 +663,7 @@ impl Editor {
                                     ))),
                             )
                             .children(rows)
-                            .children(note.map(|note| {
-                                div()
-                                    .text_color(note_color)
-                                    .when(preferences, |d| {
-                                        d.mt_1()
-                                            .pt_1()
-                                            .border_t_1()
-                                            .border_color(theme.border.subtle)
-                                    })
-                                    .child(note)
-                            })),
+                            .children(note.map(|note| div().text_color(note_color).child(note))),
                     ),
                 )
                 .into_any_element(),

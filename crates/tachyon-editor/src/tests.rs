@@ -524,7 +524,7 @@ fn double_click_selects_a_word(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clicking_below_the_last_block_puts_the_caret_at_the_end_in_plain_mode(cx: &mut TestAppContext) {
     let (editor, cx) = open(THREE_PARAGRAPHS, cx);
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     let last = editor.read_with(cx, |e, _| e.document().blocks().len() - 1);
     editor.update(cx, |e, cx| e.move_to(0, false, cx));
@@ -565,7 +565,7 @@ fn clicking_beside_a_wrapped_row_lands_near_that_row_in_plain_mode(cx: &mut Test
     // One long single-line paragraph: wide enough windows wrap it into many visual rows.
     let doc = "word ".repeat(400);
     let (editor, cx) = open(&doc, cx);
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     editor.update(cx, |e, cx| e.move_to(0, false, cx));
     cx.run_until_parked();
@@ -596,7 +596,7 @@ fn clicking_beside_a_wrapped_row_lands_near_that_row_in_plain_mode(cx: &mut Test
 fn clicking_just_left_of_the_text_in_plain_mode_lands_at_the_line_start(cx: &mut TestAppContext) {
     let doc = "one two three\n";
     let (editor, cx) = open(doc, cx);
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     editor.update(cx, |e, cx| e.move_to(0, false, cx));
     cx.run_until_parked();
@@ -1710,79 +1710,87 @@ fn open_recent_lists_opened_files_newest_first_and_opens_the_pick(cx: &mut TestA
 }
 
 #[gpui::test]
-fn command_palette_filters_and_runs_a_command(cx: &mut TestAppContext) {
+fn settings_panel_opens_and_closes_with_shortcut_and_escape(cx: &mut TestAppContext) {
     let (editor, cx) = open("# Title\n\npara\n", cx);
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("toggle plain");
-    let labels = editor.read_with(cx, |e, _| {
-        let picker = e.picker.as_ref().expect("open");
-        picker.matches.iter().map(|&i| picker.items[i].label.clone()).collect::<Vec<_>>()
-    });
-    assert_eq!(labels, ["Toggle plain-text mode"], "fuzzy filter narrows to one command");
+    cx.simulate_keystrokes("secondary-,");
+    assert!(editor.read_with(cx, |e, _| e.settings_panel.is_some()), "Ctrl+, opens Settings");
+    cx.simulate_keystrokes("escape");
+    assert!(editor.read_with(cx, |e, _| e.settings_panel.is_none()), "Escape closes Settings");
+}
 
+#[gpui::test]
+fn settings_panel_inline_value_edit_validates_and_persists(cx: &mut TestAppContext) {
+    let dir = backup_dir("settings-panel-edit");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
+    cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
+    let (editor, cx) = open("text\n", cx);
+
+    cx.simulate_keystrokes("secondary-,");
+    editor.update(cx, |e, cx| {
+        if let Some(p) = &mut e.settings_panel {
+            p.editing = Some(crate::settings_panel::ValueEditState {
+                key: "zoom",
+                value: "9".to_owned(),
+                error: None,
+            });
+        }
+        cx.notify();
+    });
+    cx.simulate_keystrokes("enter");
+    let err = editor.read_with(cx, |e, _| {
+        e.settings_panel.as_ref().and_then(|p| p.editing.as_ref()).and_then(|v| v.error.clone())
+    });
+    assert_eq!(err.as_deref(), Some("zoom is a number from 0.5 to 3.0"));
+
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_input("1.5");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert!(editor.read_with(cx, |e, _| e.picker.is_none()), "the palette closed");
+    assert_eq!(cx.update(|_, cx| cx.global::<crate::Settings>().zoom), 1.5);
+    assert!(editor.read_with(cx, |e, _| {
+        e.settings_panel.as_ref().is_some_and(|p| p.editing.is_none())
+    }));
+    let written = std::fs::read_to_string(&file).expect("read");
+    assert!(written.contains("zoom = 1.5"), "{written}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn settings_panel_records_custom_shortcut_and_applies_live(cx: &mut TestAppContext) {
+    let dir = backup_dir("settings-panel-shortcut");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
+    cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
+    let (editor, cx) = open("# Heading\n\ntext\n", cx);
+
+    cx.simulate_keystrokes("secondary-,");
+    editor.update(cx, |e, cx| {
+        if let Some(p) = &mut e.settings_panel {
+            p.tab = crate::settings_panel::SettingsTab::Shortcuts;
+            p.recording_shortcut = Some("editor::ToggleTextMode");
+        }
+        cx.notify();
+    });
+    // Record Ctrl+Alt+M as the new ToggleTextMode shortcut.
+    cx.simulate_keystrokes("ctrl-alt-m");
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| !e.is_recording_shortcut()));
+    let written = std::fs::read_to_string(&file).expect("read");
+    assert!(written.contains("shortcut.editor::ToggleTextMode = \"ctrl-alt-m\""), "{written}");
+
+    // Close Settings and verify the new shortcut works live.
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("ctrl-alt-m");
+    cx.run_until_parked();
     assert_eq!(
         editor.read_with(cx, |e, _| e.document().mode()),
         tachyon_doc::DocMode::Plain,
-        "Enter ran the command"
+        "custom shortcut switched to plain text"
     );
-}
-
-#[gpui::test]
-fn command_palette_about_row_opens_the_about_window(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(crate::AppInfo { version: "1.2.3".into(), resident: false });
-    });
-    let (_editor, cx) = open("text\n", cx);
-    let before = cx.update(|_, cx| cx.windows().len());
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("about");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    // A row's action is looked up by name and an unknown name is skipped silently, so a
-    // misspelled row would do nothing: the window must actually open.
-    assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1, "About Tachyon opened a window");
-}
-
-#[gpui::test]
-fn command_palette_shows_shortcuts_from_the_keymap(cx: &mut TestAppContext) {
-    let (editor, cx) = open("text\n", cx);
-    cx.simulate_keystrokes("secondary-shift-p");
-    let shortcut = editor.read_with(cx, |e, _| {
-        let picker = e.picker.as_ref().expect("open");
-        picker
-            .matches
-            .iter()
-            .map(|&i| &picker.items[i])
-            .find(|item| item.label == "Go to heading")
-            .and_then(|item| item.shortcut.clone())
-    });
-    // `secondary-shift-o` in `key_bindings()`, written like the README (`Ctrl+Shift+O`; `Cmd` on
-    // macOS), not GPUI's `ctrl-shift-O`.
-    let expected = if cfg!(target_os = "macos") { "Cmd+Shift+O" } else { "Ctrl+Shift+O" };
-    assert_eq!(shortcut.as_deref(), Some(expected), "read from the actual key_bindings()");
-}
-
-#[gpui::test]
-fn f1_opens_the_command_palette(cx: &mut TestAppContext) {
-    let (editor, cx) = open("text\n", cx);
-    cx.simulate_keystrokes("f1");
-    let title = editor.read_with(cx, |e, _| e.picker.as_ref().map(|picker| picker.title));
-    assert_eq!(title, Some("Command Palette"));
-}
-
-#[gpui::test]
-fn right_click_opens_the_command_palette(cx: &mut TestAppContext) {
-    let (editor, cx) = open("text\n", cx);
-    cx.simulate_mouse_down(
-        gpui::point(gpui::px(8.), gpui::px(8.)),
-        gpui::MouseButton::Right,
-        gpui::Modifiers::none(),
-    );
-    let title = editor.read_with(cx, |e, _| e.picker.as_ref().map(|picker| picker.title));
-    assert_eq!(title, Some("Command Palette"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[gpui::test]
@@ -1805,7 +1813,7 @@ fn click_outside_the_picker_closes_it_without_moving_the_caret(cx: &mut TestAppC
     let (editor, cx) = open("one two\n", cx);
     editor.update(cx, |editor, cx| editor.move_to(4, false, cx));
     let before = selection(&editor, cx);
-    cx.simulate_keystrokes("secondary-shift-p");
+    cx.simulate_keystrokes("secondary-shift-o");
     cx.simulate_mouse_down(
         gpui::point(gpui::px(8.), gpui::px(8.)),
         gpui::MouseButton::Left,
@@ -1813,162 +1821,6 @@ fn click_outside_the_picker_closes_it_without_moving_the_caret(cx: &mut TestAppC
     );
     assert!(editor.read_with(cx, |editor, _| editor.picker.is_none()));
     assert_eq!(selection(&editor, cx), before, "the dismiss click is not a caret click");
-}
-
-/// Filters the palette to the three "Theme: ..." rows and returns their labels in list order,
-/// with `initial` set as the current theme (so a different one carries the checkmark each time).
-/// The checkmark must never change this order - see `Item::marked`'s doc comment for the bug
-/// this guards: folding the mark into the matched text made whichever row currently carried it
-/// sort after the other two, so the same arrow-key count picked a different theme depending on
-/// which one was already active.
-fn theme_row_order(initial: crate::ThemeChoice, cx: &mut TestAppContext) -> Vec<String> {
-    cx.update(|cx| {
-        cx.set_global(crate::Settings {
-            theme: initial,
-            zoom: 1.,
-            hot_exit: true,
-            tips: true,
-            whats_new: true,
-            restore_session: true,
-            content_width: crate::ContentWidth::default(),
-            ..Default::default()
-        });
-    });
-    let (editor, cx) = open("text\n", cx);
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("theme");
-    editor.read_with(cx, |e, _| {
-        let picker = e.picker.as_ref().expect("open");
-        picker.matches.iter().map(|&i| picker.items[i].label.clone()).collect()
-    })
-}
-
-#[gpui::test]
-fn command_palette_theme_rows_keep_the_same_order_whichever_theme_is_current(
-    cx: &mut TestAppContext,
-) {
-    let expected = ["Theme: Dark", "Theme: Light", "Theme: System"];
-    for choice in [crate::ThemeChoice::Dark, crate::ThemeChoice::Light, crate::ThemeChoice::System]
-    {
-        assert_eq!(theme_row_order(choice, cx), expected, "current theme: {choice:?}");
-    }
-}
-
-#[gpui::test]
-fn command_palette_escape_closes_without_running_anything(cx: &mut TestAppContext) {
-    let (editor, cx) = open("# Title\n\npara\n", cx);
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("toggle plain");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(editor.read_with(cx, |e, _| e.picker.is_none()));
-    assert_eq!(
-        editor.read_with(cx, |e, _| e.document().mode()),
-        tachyon_doc::DocMode::Markdown,
-        "nothing ran"
-    );
-}
-
-#[gpui::test]
-fn command_palette_theme_light_applies_at_once_and_persists_keeping_a_comment(
-    cx: &mut TestAppContext,
-) {
-    let dir = backup_dir("command-palette-theme");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("settings.toml");
-    std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
-    cx.update(|cx| {
-        cx.set_global(crate::Settings {
-            theme: crate::ThemeChoice::Dark,
-            zoom: 1.,
-            hot_exit: true,
-            tips: true,
-            whats_new: true,
-            restore_session: true,
-            content_width: crate::ContentWidth::default(),
-            ..Default::default()
-        });
-        cx.set_global(crate::SettingsFile(file.clone()));
-    });
-    let (editor, cx) = open("text\n", cx);
-
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("Theme: Light");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-
-    assert!(editor.read_with(cx, |e, _| e.picker.is_none()));
-    let settings = cx.update(|_, cx| cx.global::<crate::Settings>().clone());
-    assert_eq!(settings.theme, crate::ThemeChoice::Light, "applied at once, not only on save");
-
-    let written = std::fs::read_to_string(&file).expect("read");
-    assert!(written.contains("theme = \"light\""), "persisted: {written:?}");
-    assert!(
-        written.contains("# Tachyon settings. Saving this file applies them to open windows."),
-        "kept the file's comments: {written:?}"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[gpui::test]
-fn command_palette_whats_new_toggle_turns_it_off_and_persists_keeping_other_lines(
-    cx: &mut TestAppContext,
-) {
-    let dir = backup_dir("command-palette-whats-new");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("settings.toml");
-    std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
-    cx.update(|cx| {
-        cx.set_global(crate::Settings {
-            theme: crate::ThemeChoice::Dark,
-            zoom: 1.,
-            hot_exit: true,
-            tips: true,
-            whats_new: true,
-            restore_session: true,
-            content_width: crate::ContentWidth::default(),
-            ..Default::default()
-        });
-        cx.set_global(crate::SettingsFile(file.clone()));
-    });
-    let (editor, cx) = open("text\n", cx);
-
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("what's new after");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-
-    assert!(editor.read_with(cx, |e, _| e.picker.is_none()));
-    let settings = cx.update(|_, cx| cx.global::<crate::Settings>().clone());
-    assert!(!settings.whats_new, "applied at once, not only on save");
-
-    let written = std::fs::read_to_string(&file).expect("read");
-    assert!(written.contains("whats_new = false"), "persisted: {written:?}");
-    assert!(written.contains("hot_exit = true"), "kept the file's other lines: {written:?}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[gpui::test]
-fn command_palette_restore_session_toggle_turns_it_off_and_persists(cx: &mut TestAppContext) {
-    let dir = backup_dir("command-palette-restore-session");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("settings.toml");
-    std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
-    cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
-    let (editor, cx) = open("text\n", cx);
-
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("restore session");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-
-    assert!(editor.read_with(cx, |e, _| e.picker.is_none()));
-    let settings = cx.update(|_, cx| cx.global::<crate::Settings>().clone());
-    assert!(!settings.restore_session, "applied at once, not only on save");
-
-    let written = std::fs::read_to_string(&file).expect("read");
-    assert!(written.contains("restore_session = false"), "persisted: {written:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[gpui::test]
@@ -2131,7 +1983,7 @@ fn ctrl_shift_m_toggles_text_mode_and_keeps_text_and_undo(cx: &mut TestAppContex
     assert_eq!(editor.read_with(cx, |e, _| e.document().mode()), tachyon_doc::DocMode::Markdown);
     assert_eq!(kinds(&editor, cx), vec![BlockKind::Heading(1), BlockKind::Paragraph]);
 
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.document().mode()), tachyon_doc::DocMode::Plain);
     assert_eq!(text(&editor, cx), "# Title\n\npara\n", "the toggle keeps the text as is");
@@ -2142,7 +1994,7 @@ fn ctrl_shift_m_toggles_text_mode_and_keeps_text_and_undo(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "# Title\n\npara\n!");
 
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.document().mode()), tachyon_doc::DocMode::Markdown);
     assert_eq!(text(&editor, cx), "# Title\n\npara\n!", "the typed text survived both toggles");
@@ -2167,7 +2019,7 @@ fn toggle_to_markdown_is_refused_above_the_size_limit_with_a_notice(cx: &mut Tes
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.document().mode()), tachyon_doc::DocMode::Plain);
 
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     assert_eq!(
         editor.read_with(cx, |e, _| e.document().mode()),
@@ -2559,14 +2411,14 @@ fn a_superseded_note_folder_read_keeps_the_new_picker_and_its_query(cx: &mut Tes
     std::fs::write(dir.join("saved.md"), "saved\n").unwrap();
     let (editor, cx) = open_note(dir.clone(), cx);
     editor.update(cx, |editor, cx| editor.open_note_picker(cx));
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("scrollbar");
+    cx.simulate_keystrokes("secondary-shift-o");
+    cx.simulate_input("intro");
     cx.run_until_parked();
     let (title, query) = editor.read_with(cx, |editor, _| {
-        let picker = editor.picker.as_ref().expect("palette stays open");
+        let picker = editor.picker.as_ref().expect("picker stays open");
         (picker.title, picker.query.clone())
     });
-    assert_eq!((title, query.as_str()), ("Command Palette", "scrollbar"));
+    assert_eq!((title, query.as_str()), ("Go to heading", "intro"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2765,71 +2617,6 @@ fn mermaid_off_or_no_renderer_shows_code_and_renders_nothing(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn preferences_flip_a_flag_and_write_it_keeping_comments(cx: &mut TestAppContext) {
-    let dir = backup_dir("preferences-flag");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("settings.toml");
-    // An early build's file: empty. The panel still lists every setting.
-    std::fs::write(&file, "").expect("write");
-    cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
-    let (editor, cx) = open("text\n", cx);
-
-    cx.simulate_keystrokes("secondary-,");
-    let rows = editor.read_with(cx, |e, _| e.picker.as_ref().map(|p| p.items.len()));
-    assert_eq!(rows, Some(crate::settings::KEYS.len() + 1), "every setting, then reset");
-
-    cx.simulate_input("mermaid");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    let settings = cx.update(|_, cx| cx.global::<crate::Settings>().clone());
-    assert!(!settings.mermaid, "flipped at once");
-    let label = editor.read_with(cx, |e, _| {
-        let p = e.picker.as_ref().expect("stays open");
-        p.items[p.matches[p.selected]].label.clone()
-    });
-    assert_eq!(label, "Mermaid diagrams: Off", "on the same row, showing the new value");
-    let query = editor.read_with(cx, |e, _| e.picker.as_ref().map(|p| p.query.clone()));
-    assert_eq!(query.as_deref(), Some("mermaid"), "the filter survives the change");
-    let written = std::fs::read_to_string(&file).expect("read");
-    assert!(written.contains("# Draw ```mermaid code blocks as diagrams"), "{written}");
-    assert!(written.ends_with("mermaid = false\n"), "{written}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[gpui::test]
-fn preferences_value_field_refuses_bad_input_and_applies_good(cx: &mut TestAppContext) {
-    let (editor, cx) = open("text\n", cx);
-    cx.simulate_keystrokes("secondary-,");
-    cx.simulate_input("Zoom of new");
-    cx.simulate_keystrokes("enter");
-    let query = editor.read_with(cx, |e, _| e.picker.as_ref().map(|p| p.query.clone()));
-    assert_eq!(query.as_deref(), Some("1"), "prefilled with the current value");
-
-    cx.simulate_keystrokes("backspace");
-    cx.simulate_input("9");
-    cx.simulate_keystrokes("enter");
-    let problem = editor.read_with(cx, |e, _| e.picker.as_ref().and_then(|p| p.problem.clone()));
-    assert_eq!(problem.as_deref(), Some("zoom is a number from 0.5 to 3.0"));
-    let zoom = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| cx.try_global::<crate::Settings>().cloned().unwrap_or_default().zoom)
-    };
-    assert_eq!(zoom(cx), 1., "nothing applied");
-
-    cx.simulate_keystrokes("backspace");
-    cx.simulate_input("1.5");
-    cx.simulate_keystrokes("enter");
-    assert_eq!(zoom(cx), 1.5);
-    let back = editor.read_with(cx, |e, _| e.picker.as_ref().map(|p| p.editing.is_none()));
-    assert_eq!(back, Some(true), "back to the list");
-
-    // Escape in the field goes back to the list; Escape there closes it.
-    cx.simulate_keystrokes("enter escape");
-    assert!(editor.read_with(cx, |e, _| e.picker.as_ref().is_some_and(|p| p.editing.is_none())));
-    cx.simulate_keystrokes("escape");
-    assert!(editor.read_with(cx, |e, _| e.picker.is_none()));
-}
-
-#[gpui::test]
 fn reset_restores_defaults_after_asking_and_keeps_a_backup(cx: &mut TestAppContext) {
     let dir = backup_dir("preferences-reset");
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -2839,14 +2626,12 @@ fn reset_restores_defaults_after_asking_and_keeps_a_backup(cx: &mut TestAppConte
         cx.set_global(crate::Settings::parse("theme = \"dark\"\nzoom = 2\n").0);
         cx.set_global(crate::SettingsFile(file.clone()));
     });
-    let (_editor, cx) = open("text\n", cx);
+    let (editor, cx) = open("text\n", cx);
 
-    cx.simulate_keystrokes("secondary-,");
-    cx.simulate_input("Reset all");
-    cx.simulate_keystrokes("enter");
+    editor.update_in(cx, |e, w, cx| e.confirm_reset_settings(w, cx));
     cx.run_until_parked();
     assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Cancel");
+    cx.simulate_prompt_answer("取消");
     cx.run_until_parked();
     assert_eq!(
         cx.update(|_, cx| cx.global::<crate::Settings>().zoom),
@@ -2854,10 +2639,9 @@ fn reset_restores_defaults_after_asking_and_keeps_a_backup(cx: &mut TestAppConte
         "cancel changes nothing"
     );
 
-    // Cancel returns to the panel on the reset row, so Enter asks again.
-    cx.simulate_keystrokes("enter");
+    editor.update_in(cx, |e, w, cx| e.confirm_reset_settings(w, cx));
     cx.run_until_parked();
-    cx.simulate_prompt_answer("Reset");
+    cx.simulate_prompt_answer("恢复默认");
     cx.run_until_parked();
     assert_eq!(
         cx.update(|_, cx| cx.global::<crate::Settings>().clone()),
@@ -2888,40 +2672,19 @@ fn unsaved_scratch_and_undo_to_saved_title_follow_the_asterisk_rule(cx: &mut Tes
 }
 
 #[gpui::test]
-fn preferences_keep_the_changed_row_when_the_filter_matched_its_old_value(cx: &mut TestAppContext) {
-    let (editor, cx) = open("text\n", cx);
-    cx.simulate_keystrokes("secondary-,");
-    // "mermaid diagrams: on" matches only while the value is On.
-    cx.simulate_input("diagrams: on");
-    cx.simulate_keystrokes("enter");
-    let chosen = |cx: &mut VisualTestContext| {
-        editor.read_with(cx, |e, _| {
-            let p = e.picker.as_ref().expect("stays open");
-            p.items[p.matches[p.selected]].label.clone()
-        })
-    };
-    assert_eq!(chosen(cx), "Mermaid diagrams: Off");
-    // A second Enter acts on the same setting, not on whatever else the filter matches.
-    cx.simulate_keystrokes("enter");
-    assert_eq!(chosen(cx), "Mermaid diagrams: On");
-}
-
-#[gpui::test]
 fn a_reset_queued_after_a_change_leaves_the_file_at_the_defaults(cx: &mut TestAppContext) {
     let dir = backup_dir("preferences-order");
     std::fs::create_dir_all(&dir).expect("temp dir");
     let file = dir.join("settings.toml");
     std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
     cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
-    let (_editor, cx) = open("text\n", cx);
+    let (editor, cx) = open("text\n", cx);
     // A change and a reset in the same turn: their writes must land in that order.
-    cx.simulate_keystrokes("secondary-,");
-    cx.simulate_input("mermaid");
-    cx.simulate_keystrokes("enter");
-    cx.simulate_keystrokes("escape secondary-,");
-    cx.simulate_input("Reset all");
-    cx.simulate_keystrokes("enter");
-    cx.simulate_prompt_answer("Reset");
+    editor.update_in(cx, |e, w, cx| {
+        crate::settings::apply_setting(cx, "mermaid", "false", |s| s.mermaid = false);
+        e.confirm_reset_settings(w, cx);
+    });
+    cx.simulate_prompt_answer("恢复默认");
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(&file).expect("read"), crate::DEFAULT_SETTINGS);
     let backup = std::fs::read_to_string(crate::settings::backup_path(&file)).expect("backup");
@@ -2939,10 +2702,8 @@ fn a_reset_whose_backup_cannot_be_written_leaves_the_file_and_says_so(cx: &mut T
     std::fs::create_dir_all(crate::settings::backup_path(&file).join("blocker")).expect("dir");
     cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
     let (editor, cx) = open("text\n", cx);
-    cx.simulate_keystrokes("secondary-,");
-    cx.simulate_input("Reset all");
-    cx.simulate_keystrokes("enter");
-    cx.simulate_prompt_answer("Reset");
+    editor.update_in(cx, |e, w, cx| e.confirm_reset_settings(w, cx));
+    cx.simulate_prompt_answer("恢复默认");
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(&file).expect("read"), "zoom = 2\n", "file untouched");
     let notice = editor.read_with(cx, |e, _| e.notice.clone()).expect("a notice");
@@ -3012,7 +2773,7 @@ fn an_ordinary_save_keeps_a_manual_mode_choice(cx: &mut TestAppContext) {
     });
     // A `.md` file the user switched to plain text with Ctrl+Shift+M stays plain when saved
     // under its own name; only a rename re-derives the mode.
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     assert_eq!(mode_of(&editor, cx), tachyon_doc::DocMode::Plain);
     cx.simulate_keystrokes("secondary-s");
     cx.run_until_parked();
@@ -3312,30 +3073,6 @@ fn note_mode(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> tachyon_doc
 }
 
 #[gpui::test]
-fn preferences_step_the_new_note_mode_and_write_it(cx: &mut TestAppContext) {
-    let dir = backup_dir("preferences-note-mode");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("settings.toml");
-    std::fs::write(&file, "").expect("write");
-    cx.update(|cx| cx.set_global(crate::SettingsFile(file.clone())));
-    let (_editor, cx) = open("text\n", cx);
-
-    cx.simulate_keystrokes("secondary-,");
-    cx.simulate_input("New sticky note mode");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-
-    let settings = cx.update(|_, cx| cx.global::<crate::Settings>().clone());
-    assert!(settings.sticky_plain, "markdown -> plain");
-    let written = std::fs::read_to_string(&file).expect("read");
-    assert!(written.ends_with("sticky_default_mode = \"plain\"\n"), "{written}");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert!(!cx.update(|_, cx| cx.global::<crate::Settings>().clone()).sticky_plain, "and back");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[gpui::test]
 fn an_external_edit_keeps_a_plain_text_note_plain(cx: &mut TestAppContext) {
     let dir = notes_dir("reload-plain");
     std::fs::create_dir_all(&dir).unwrap();
@@ -3347,7 +3084,7 @@ fn an_external_edit_keeps_a_plain_text_note_plain(cx: &mut TestAppContext) {
         e.adopt_note_file(path.clone(), cx);
     });
     // The user switches the note to plain text with the keyboard, as they would.
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     assert_eq!(note_mode(&editor, cx), tachyon_doc::DocMode::Plain);
 
     // Another program rewrites the file; activating the window reloads it. The note's mode is
@@ -3417,14 +3154,14 @@ fn a_note_the_user_switched_to_plain_stays_plain_and_is_recorded(cx: &mut TestAp
     let dir = notes_dir("chosen-plain");
     let (editor, cx) = open_note(dir.clone(), cx);
     cx.simulate_input("# Title");
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.executor().advance_clock(AUTOSAVE_PAUSE);
     cx.run_until_parked();
     assert_eq!(note_mode(&editor, cx), tachyon_doc::DocMode::Plain);
     assert!(editor.read_with(cx, |e, _| e.note_window_state()).unwrap().plain, "recorded");
 
     // Switching back is a choice too: it is no longer recorded as plain.
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     assert_eq!(note_mode(&editor, cx), tachyon_doc::DocMode::Markdown);
     assert!(!editor.read_with(cx, |e, _| e.note_window_state()).unwrap().plain);
@@ -3890,7 +3627,7 @@ fn changing_a_locked_notes_mode_keeps_it_free_of_a_caret_and_raw_blocks(cx: &mut
     let (editor, cx) = open("# Title\n\ntext\n", cx);
     cx.simulate_keystrokes("ctrl-e");
     for _ in 0..2 {
-        cx.simulate_keystrokes("ctrl-shift-m");
+        cx.simulate_keystrokes("alt-/");
         assert!(editor.read_with(cx, |e, _| e.locked));
         assert!(!editor.read_with(cx, |e, _| e.editing), "no caret after the mode change");
         assert_eq!(editor.read_with(cx, |e, _| e.active_block()), None, "and no raw block");
@@ -3999,7 +3736,7 @@ fn a_notes_line_breaks_survive_a_reload_a_mode_toggle_and_a_restart(cx: &mut Tes
     cx.simulate_keystrokes("enter");
     cx.simulate_input("two");
     // Plain and back (retag_to rebuilds the document).
-    cx.simulate_keystrokes("ctrl-shift-m ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/ alt-/");
     assert_eq!(note_text_lines(&note, cx), 2, "still two lines after a mode round trip");
 
     // A document loaded into the note (a restore reading its file) gets the same treatment.
@@ -4029,7 +3766,7 @@ fn shift_enter_inserts_a_backslash_hard_break_that_renders_as_a_new_line(cx: &mu
 fn shift_enter_is_a_plain_newline_where_a_backslash_would_be_text(cx: &mut TestAppContext) {
     // Plain-text mode.
     let (editor, cx) = open("", cx);
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.simulate_input("a");
     cx.simulate_keystrokes("shift-enter");
     cx.simulate_input("b");
@@ -4309,11 +4046,11 @@ fn outline_sidebar_updates_on_edits_and_mode_switches(cx: &mut TestAppContext) {
     assert_eq!(editor.read_with(cx, |e, _| e.active_outline_index()), Some(1));
 
     // Switching to plain-text mode clears headings; switching back restores them.
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.outline_headings().is_empty()));
 
-    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.simulate_keystrokes("alt-/");
     cx.run_until_parked();
     assert_eq!(
         editor.read_with(cx, |e, _| e.outline_headings()),
