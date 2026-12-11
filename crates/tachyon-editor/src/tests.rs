@@ -3625,13 +3625,22 @@ fn view_mode_lets_a_query_be_pasted_into_the_find_bar_and_never_replaces(cx: &mu
 #[gpui::test]
 fn changing_a_locked_notes_mode_keeps_it_free_of_a_caret_and_raw_blocks(cx: &mut TestAppContext) {
     let (editor, cx) = open("# Title\n\ntext\n", cx);
+    // Preview (`ctrl-e`) and Source (`alt-/`) are mutually exclusive: switching to Source exits
+    // Preview, and switching back to Preview restores rendered Markdown with no caret or raw block.
     cx.simulate_keystrokes("ctrl-e");
-    for _ in 0..2 {
-        cx.simulate_keystrokes("alt-/");
-        assert!(editor.read_with(cx, |e, _| e.locked));
-        assert!(!editor.read_with(cx, |e, _| e.editing), "no caret after the mode change");
-        assert_eq!(editor.read_with(cx, |e, _| e.active_block()), None, "and no raw block");
-    }
+    assert!(editor.read_with(cx, |e, _| e.locked));
+    assert!(!editor.read_with(cx, |e, _| e.editing));
+    assert_eq!(editor.read_with(cx, |e, _| e.active_block()), None);
+
+    cx.simulate_keystrokes("alt-/");
+    assert!(!editor.read_with(cx, |e, _| e.locked));
+    assert_eq!(editor.read_with(cx, |e, _| e.doc.mode()), tachyon_doc::DocMode::Plain);
+
+    cx.simulate_keystrokes("ctrl-e");
+    assert!(editor.read_with(cx, |e, _| e.locked));
+    assert_eq!(editor.read_with(cx, |e, _| e.doc.mode()), tachyon_doc::DocMode::Markdown);
+    assert!(!editor.read_with(cx, |e, _| e.editing), "no caret in preview mode");
+    assert_eq!(editor.read_with(cx, |e, _| e.active_block()), None, "and no raw block");
 }
 
 #[gpui::test]
@@ -4190,7 +4199,7 @@ fn typing_markdown_delimiters_with_selection_wraps_selection(cx: &mut TestAppCon
 fn insert_table_picker_and_table_enter_continuation(cx: &mut TestAppContext) {
     let (editor, cx) = open("", cx);
     editor.update(cx, |e, cx| e.open_table_picker(cx));
-    cx.simulate_input("2x3");
+    cx.simulate_input("2,3");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n\n");
