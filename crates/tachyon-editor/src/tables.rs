@@ -39,10 +39,8 @@ pub(crate) fn parse_dimensions(input: &str) -> Result<(usize, usize), String> {
     if parts.len() != 2 {
         return Err(format!("请输入 行数,列数，例如 3,4（1-{MAX_ROWS} 行，1-{MAX_COLS} 列）"));
     }
-    let rows: usize =
-        parts[0].parse().map_err(|_| format!("行数必须是 1 到 {MAX_ROWS} 的数字"))?;
-    let cols: usize =
-        parts[1].parse().map_err(|_| format!("列数必须是 1 到 {MAX_COLS} 的数字"))?;
+    let rows: usize = parts[0].parse().map_err(|_| format!("行数必须是 1 到 {MAX_ROWS} 的数字"))?;
+    let cols: usize = parts[1].parse().map_err(|_| format!("列数必须是 1 到 {MAX_COLS} 的数字"))?;
     if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLS).contains(&cols) {
         return Err(format!("范围：1-{MAX_ROWS} 行，1-{MAX_COLS} 列（例如 3,4）"));
     }

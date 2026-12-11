@@ -773,7 +773,7 @@ impl Editor {
 
         let item = |id: &'static str,
                     label: &'static str,
-                    on_click: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
+                    on_click: fn(&mut Editor, &mut Window, &mut Context<Editor>),
                     cx: &mut Context<Self>| {
             let ed = cx.entity();
             div()
