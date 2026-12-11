@@ -232,6 +232,11 @@ impl Render for Editor {
                         cx.stop_propagation();
                         return;
                     }
+                    if editor.context_menu.take().is_some() {
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
                     window.focus(&editor.focus, cx);
                     editor.mouse_down_in_margin(
                         event.position,
@@ -244,9 +249,15 @@ impl Render for Editor {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|editor, _: &MouseDownEvent, _, cx| {
+                cx.listener(|editor, event: &MouseDownEvent, _, cx| {
                     if editor.stop_autoscroll(cx) {
                         cx.stop_propagation();
+                        return;
+                    }
+                    if editor.settings_panel.is_none() && editor.picker.is_none() {
+                        cx.stop_propagation();
+                        editor.context_menu = Some(event.position);
+                        cx.notify();
                     }
                 }),
             )
@@ -332,6 +343,29 @@ impl Render for Editor {
                             ElementInputHandler::new(bounds, editor.clone()),
                             cx,
                         );
+                        // Ctrl+scroll wheel zooms the document in/out without scrolling.
+                        let zoom_editor = editor.clone();
+                        window.on_mouse_event(
+                            move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
+                                if !phase.capture() || !event.modifiers.secondary() {
+                                    return;
+                                }
+                                zoom_editor.update(cx, |editor, cx| {
+                                    if editor.settings_panel.is_some() {
+                                        return;
+                                    }
+                                    let dy =
+                                        event.delta.pixel_delta(editor.theme.text_size).y.as_f32();
+                                    if dy > 0. {
+                                        editor.zoom_in(&crate::editor::ZoomIn, window, cx);
+                                        cx.stop_propagation();
+                                    } else if dy < 0. {
+                                        editor.zoom_out(&crate::editor::ZoomOut, window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                });
+                            },
+                        );
                         // Painted after the list: the editor's frame ends here.
                         editor.update(cx, |editor, _| {
                             editor.rendered = editor.rendering.take().unwrap_or(0..0);
@@ -355,6 +389,7 @@ impl Render for Editor {
             .children(self.autoscroll_layer(cx))
             .children(self.find_bar(viewport, cx))
             .children(self.picker_bar(viewport, cx))
+            .children(self.context_menu_layer(viewport, cx))
             .children(self.settings_panel_overlay(viewport, cx))
     }
 }
@@ -595,6 +630,7 @@ impl Editor {
             let detail = item.detail.clone();
             div()
                 .id(row)
+                .cursor_pointer()
                 .flex()
                 .gap_2()
                 .px_2()
@@ -602,6 +638,15 @@ impl Editor {
                 .pl(self.theme.scaled(px(8. + 14. * f32::from(item.indent))))
                 .overflow_hidden()
                 .when(selected, |d| d.bg(theme.accent).text_color(theme.text.on_accent))
+                .on_hover(cx.listener(move |editor, hovered: &bool, _, cx| {
+                    if *hovered
+                        && let Some(p) = &mut editor.picker
+                        && p.selected != row
+                    {
+                        p.selected = row;
+                        cx.notify();
+                    }
+                }))
                 .child(div().flex_none().child(if item.marked {
                     format!("\u{2713} {}", item.label)
                 } else {
@@ -627,9 +672,7 @@ impl Editor {
         let note = if picker.table_input {
             Some(match &picker.problem {
                 Some(problem) => problem.clone(),
-                None => {
-                    "Enter rows x cols (e.g. 3x4; press Enter for 3x3). Escape cancels.".to_owned()
-                }
+                None => "输入 行数,列数（如 3,4；直接回车默认 3,3），Esc 取消".to_owned(),
             })
         } else if picker.items.is_empty() {
             Some(picker.empty.to_owned())
@@ -665,6 +708,7 @@ impl Editor {
                 .child(
                     div().absolute().top(top).left_0().right_0().flex().justify_center().child(
                         div()
+                            .cursor_default()
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -692,15 +736,132 @@ impl Editor {
                                     .flex()
                                     .gap_3()
                                     .child(div().text_color(theme.text.muted).child(title))
-                                    .child(div().flex_1().min_w_0().child(field(
+                                    .child(div().flex_1().min_w_0().child(field_at(
                                         theme,
                                         &picker.query,
+                                        picker.cursor,
                                         true,
                                     ))),
                             )
                             .children(rows)
                             .children(note.map(|note| div().text_color(note_color).child(note))),
                     ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Compact right-click context menu anchored at the pointer position (e.g. for quick table
+    /// insertion at the caret). Absent while closed.
+    fn context_menu_layer(
+        &self,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let pos = self.context_menu?;
+        let theme = &self.theme;
+        let menu_w = px(156.);
+        let menu_h = px(136.);
+        let left = pos.x.min((viewport.width - menu_w - px(8.)).max(px(8.))).max(px(8.));
+        let top = pos.y.min((viewport.height - menu_h - px(8.)).max(px(8.))).max(px(8.));
+        let accent = theme.accent;
+        let on_accent = theme.text.on_accent;
+        let radius = theme.radius_small;
+        let font_sz = theme.scaled(px(13.));
+        let is_plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
+        let is_locked = self.locked;
+
+        let item = |id: &'static str,
+                    label: &'static str,
+                    on_click: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
+                    cx: &mut Context<Self>| {
+            let ed = cx.entity();
+            div()
+                .id(id)
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .rounded(radius)
+                .cursor_pointer()
+                .text_size(font_sz)
+                .text_color(theme.text.primary)
+                .hover(move |s| s.bg(accent).text_color(on_accent))
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    ed.update(cx, |editor, cx| {
+                        editor.context_menu = None;
+                        on_click(editor, window, cx);
+                        cx.notify();
+                    });
+                })
+        };
+
+        let ed_dismiss_l = cx.entity();
+        let ed_dismiss_r = cx.entity();
+        Some(
+            div()
+                .id("context-menu-backdrop")
+                .occlude()
+                .absolute()
+                .inset_0()
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    ed_dismiss_l.update(cx, |e, cx| {
+                        e.context_menu = None;
+                        cx.notify();
+                    });
+                })
+                .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    ed_dismiss_r.update(cx, |e, cx| {
+                        e.context_menu = Some(event.position);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .id("context-menu")
+                        .cursor_default()
+                        .absolute()
+                        .left(left)
+                        .top(top)
+                        .w(menu_w)
+                        .p_1()
+                        .rounded(theme.radius_medium)
+                        .bg(theme.surface.raised)
+                        .border_1()
+                        .border_color(theme.border.control)
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(item(
+                            "ctx-insert-table",
+                            "插入表格...",
+                            |e, _, cx| e.open_table_picker(cx),
+                            cx,
+                        ))
+                        .child(item(
+                            "ctx-copy-html",
+                            "复制为 HTML",
+                            |e, w, cx| e.copy_as_html(&crate::editor::CopyAsHtml, w, cx),
+                            cx,
+                        ))
+                        .child(item(
+                            "ctx-toggle-source",
+                            if is_plain { "切换 Markdown 模式" } else { "切换源码模式" },
+                            |e, w, cx| e.toggle_text_mode(&crate::editor::ToggleTextMode, w, cx),
+                            cx,
+                        ))
+                        .child(item(
+                            "ctx-toggle-view",
+                            if is_locked { "退出预览模式" } else { "切换预览模式" },
+                            |e, w, cx| e.toggle_view_mode(&crate::editor::ToggleViewMode, w, cx),
+                            cx,
+                        )),
                 )
                 .into_any_element(),
         )
@@ -1774,6 +1935,10 @@ impl Editor {
 /// Windows). The height is fixed to one text line so the border never changes it, and an empty
 /// active field still reserves a line box for the caret.
 fn field(theme: &Theme, text: &str, active: bool) -> AnyElement {
+    field_at(theme, text, text.len(), active)
+}
+
+fn field_at(theme: &Theme, text: &str, cursor: usize, active: bool) -> AnyElement {
     let border = if active { theme.border.focus } else { theme.border.control };
     let el = div()
         .w_full()
@@ -1791,7 +1956,7 @@ fn field(theme: &Theme, text: &str, active: bool) -> AnyElement {
     let shown = if text.is_empty() { " ".to_owned() } else { text.to_owned() };
     let styled = StyledText::new(shown);
     let layout = styled.layout().clone();
-    let caret_index = text.len();
+    let caret_index = cursor.min(text.len());
     let cursor_color = theme.editing.caret;
     el.relative()
         .child(styled)

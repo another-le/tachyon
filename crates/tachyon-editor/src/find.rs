@@ -234,6 +234,10 @@ impl Editor {
         if self.stop_autoscroll(cx) {
             return;
         }
+        if self.context_menu.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.cancel_settings_panel(cx) {
             return;
         }

@@ -138,7 +138,6 @@ pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec::new("editor::ZoomOut", "缩小", "视图与导航", "secondary--"),
     ShortcutSpec::new("editor::ZoomReset", "重置缩放", "视图与导航", "secondary-0"),
     ShortcutSpec::new("editor::ToggleFrameStats", "帧时间性能浮层", "视图与导航", "ctrl-alt-f"),
-    ShortcutSpec::new("editor::ToggleNotePin", "便签置顶开关", "视图与导航", "ctrl-shift-t"),
     ShortcutSpec::new("editor::OpenPreferences", "打开设置面板", "视图与导航", "secondary-,"),
 ];
 
@@ -540,6 +539,8 @@ pub struct Editor {
     pub(crate) scrollbar_hide: Option<Task<()>>,
     /// Active middle-mouse-button auto-scroll state (`scrollbar.rs`), `None` while inactive.
     pub(crate) autoscroll: Option<crate::scrollbar::AutoScroll>,
+    /// Open right-click context menu anchor (`None` while closed).
+    pub(crate) context_menu: Option<Point<Pixels>>,
     /// Pointer offset from the thumb's top, captured on mouse-down (`scrollbar_drag_started`)
     /// and held for the rest of the drag so the thumb does not jump to re-center under the
     /// pointer when it was grabbed off-center.
@@ -654,6 +655,7 @@ impl Editor {
             scrollbar_generation: 0,
             scrollbar_hide: None,
             autoscroll: None,
+            context_menu: None,
             scrollbar_drag_offset: px(0.),
         };
         editor.doc.take_splices();
@@ -1616,10 +1618,14 @@ impl Editor {
         self.delete_toward(cx, movement::next_word);
     }
     pub(crate) fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(false, cx, movement::prev_grapheme);
+        if !self.picker_move_left(cx) {
+            self.move_by(false, cx, movement::prev_grapheme);
+        }
     }
     pub(crate) fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(false, cx, movement::next_grapheme);
+        if !self.picker_move_right(cx) {
+            self.move_by(false, cx, movement::next_grapheme);
+        }
     }
     pub(crate) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
         if !self.picker_step(-1, cx) {
@@ -1672,10 +1678,14 @@ impl Editor {
     }
 
     pub(crate) fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.visual_line_edge(false, false, cx);
+        if !self.picker_move_home(cx) {
+            self.visual_line_edge(false, false, cx);
+        }
     }
     pub(crate) fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        self.visual_line_edge(true, false, cx);
+        if !self.picker_move_end(cx) {
+            self.visual_line_edge(true, false, cx);
+        }
     }
     pub(crate) fn document_start(
         &mut self,
@@ -2064,6 +2074,12 @@ impl Editor {
     ) {
         self.flush_pending_paste(cx);
         self.locked = !self.locked;
+        if self.locked
+            && self.doc.mode() == DocMode::Plain
+            && self.doc.len() as u64 <= tachyon_doc::MARKDOWN_SIZE_LIMIT
+        {
+            self.retag_to(DocMode::Markdown, cx);
+        }
         self.editing = !self.locked;
         if self.notice.as_deref() == Some(VIEW_MODE_NOTICE) {
             self.notice = None;
@@ -2097,6 +2113,13 @@ impl Editor {
             self.notice = Some(crate::disk::oversized_markdown_notice());
             cx.notify();
             return;
+        }
+        if target == DocMode::Plain && self.locked {
+            self.locked = false;
+            self.editing = true;
+            if self.notice.as_deref() == Some(VIEW_MODE_NOTICE) {
+                self.notice = None;
+            }
         }
         self.retag_to(target, cx);
         // A note's mode is the user's choice, kept across a reload and recorded in its state file

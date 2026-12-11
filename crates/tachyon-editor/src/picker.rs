@@ -54,7 +54,9 @@ pub(crate) struct Picker {
     /// Identity of an in-flight note-folder read. Replacing or closing the picker drops it.
     note_request: Option<Rc<()>>,
     pub(crate) query: String,
-    /// Bytes at the end of `query` that are an uncommitted IME composition.
+    /// Byte offset of the caret inside `query` (always on a UTF-8 char boundary).
+    pub(crate) cursor: usize,
+    /// Bytes immediately before `cursor` in `query` that are an uncommitted IME composition.
     composing: usize,
     pub(crate) items: Vec<Item>,
     /// Indices into `items` that match the query, in order.
@@ -80,6 +82,7 @@ impl Picker {
             empty,
             note_request: None,
             query: String::new(),
+            cursor: 0,
             composing: 0,
             items,
             matches: Vec::new(),
@@ -376,9 +379,11 @@ impl Editor {
 
     pub(crate) fn picker_input(&mut self, text: &str, composing: bool, cx: &mut Context<Self>) {
         let Some(picker) = &mut self.picker else { return };
-        picker.query.truncate(picker.query.len() - picker.composing);
+        let cursor = picker.cursor.min(picker.query.len());
+        let start = cursor.saturating_sub(picker.composing);
         let text = text.lines().next().unwrap_or("");
-        picker.query.push_str(text);
+        picker.query.replace_range(start..cursor, text);
+        picker.cursor = start + text.len();
         picker.composing = if composing { text.len() } else { 0 };
         picker.selected = 0;
         picker.filter();
@@ -388,9 +393,53 @@ impl Editor {
     pub(crate) fn picker_backspace(&mut self, cx: &mut Context<Self>) {
         let Some(picker) = &mut self.picker else { return };
         picker.composing = 0;
-        picker.query.pop();
-        picker.filter();
+        let cursor = picker.cursor.min(picker.query.len());
+        if cursor > 0
+            && let Some((prev, _)) = picker.query[..cursor].char_indices().next_back()
+        {
+            picker.query.replace_range(prev..cursor, "");
+            picker.cursor = prev;
+            picker.filter();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn picker_move_left(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(picker) = &mut self.picker else { return false };
+        picker.composing = 0;
+        let cursor = picker.cursor.min(picker.query.len());
+        if let Some((prev, _)) = picker.query[..cursor].char_indices().next_back() {
+            picker.cursor = prev;
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn picker_move_right(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(picker) = &mut self.picker else { return false };
+        picker.composing = 0;
+        let cursor = picker.cursor.min(picker.query.len());
+        if let Some(ch) = picker.query[cursor..].chars().next() {
+            picker.cursor = cursor + ch.len_utf8();
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn picker_move_home(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(picker) = &mut self.picker else { return false };
+        picker.composing = 0;
+        picker.cursor = 0;
         cx.notify();
+        true
+    }
+
+    pub(crate) fn picker_move_end(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(picker) = &mut self.picker else { return false };
+        picker.composing = 0;
+        picker.cursor = picker.query.len();
+        cx.notify();
+        true
     }
 
     pub(crate) fn picker_end_composition(&mut self) {

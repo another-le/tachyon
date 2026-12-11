@@ -17,7 +17,7 @@ use crate::movement;
 use crate::picker::Picker;
 
 /// Title of the "Insert table" input overlay.
-pub(crate) const TABLE_PICKER_TITLE: &str = "Insert table";
+pub(crate) const TABLE_PICKER_TITLE: &str = "插入表格";
 
 const DEFAULT_ROWS: usize = 3;
 const DEFAULT_COLS: usize = 3;
@@ -33,18 +33,18 @@ pub(crate) fn parse_dimensions(input: &str) -> Result<(usize, usize), String> {
         return Ok((DEFAULT_ROWS, DEFAULT_COLS));
     }
     let parts: Vec<&str> = trimmed
-        .split(['x', 'X', '*', '\u{00d7}', ',', ' ', '\t'])
+        .split([',', '\u{ff0c}', ' ', '\t', 'x', 'X', '*', '\u{00d7}'])
         .filter(|s| !s.is_empty())
         .collect();
     if parts.len() != 2 {
-        return Err(format!("Enter rows x cols, e.g. 3x4 (1-{MAX_ROWS} rows, 1-{MAX_COLS} cols)"));
+        return Err(format!("请输入 行数,列数，例如 3,4（1-{MAX_ROWS} 行，1-{MAX_COLS} 列）"));
     }
     let rows: usize =
-        parts[0].parse().map_err(|_| format!("Rows must be a number from 1 to {MAX_ROWS}"))?;
+        parts[0].parse().map_err(|_| format!("行数必须是 1 到 {MAX_ROWS} 的数字"))?;
     let cols: usize =
-        parts[1].parse().map_err(|_| format!("Columns must be a number from 1 to {MAX_COLS}"))?;
+        parts[1].parse().map_err(|_| format!("列数必须是 1 到 {MAX_COLS} 的数字"))?;
     if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLS).contains(&cols) {
-        return Err(format!("Use 1-{MAX_ROWS} rows and 1-{MAX_COLS} cols (e.g. 3x4)"));
+        return Err(format!("范围：1-{MAX_ROWS} 行，1-{MAX_COLS} 列（例如 3,4）"));
     }
     Ok((rows, cols))
 }
@@ -305,6 +305,7 @@ mod tests {
         assert_eq!(parse_dimensions("4X2"), Ok((4, 2)));
         assert_eq!(parse_dimensions("5 3"), Ok((5, 3)));
         assert_eq!(parse_dimensions("2, 6"), Ok((2, 6)));
+        assert_eq!(parse_dimensions("3，4"), Ok((3, 4)));
         assert_eq!(parse_dimensions("3*4"), Ok((3, 4)));
         assert!(parse_dimensions("0x3").is_err());
         assert!(parse_dimensions("3x0").is_err());

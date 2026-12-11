@@ -17,23 +17,21 @@ use crate::settings::{
     reset_settings, reset_shortcuts,
 };
 
-/// The 6 modules of the Settings panel.
+/// The 5 modules of the Settings panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsTab {
     Appearance,
     Editor,
     Files,
-    Notes,
     Shortcuts,
     System,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 6] = [
+    const ALL: [SettingsTab; 5] = [
         SettingsTab::Appearance,
         SettingsTab::Editor,
         SettingsTab::Files,
-        SettingsTab::Notes,
         SettingsTab::Shortcuts,
         SettingsTab::System,
     ];
@@ -43,9 +41,8 @@ impl SettingsTab {
             SettingsTab::Appearance => "外观与布局",
             SettingsTab::Editor => "编辑与 Markdown",
             SettingsTab::Files => "文件与会话",
-            SettingsTab::Notes => "便签",
             SettingsTab::Shortcuts => "快捷键",
-            SettingsTab::System => "系统与关于",
+            SettingsTab::System => "系统",
         }
     }
 }
@@ -393,17 +390,17 @@ impl Editor {
             .child(btn("tb-table", "表格", false, "editor::InsertTable", cx))
             .child(btn("tb-html", "复制HTML", false, "editor::CopyAsHtml", cx))
             .child(btn("tb-source", "源码", is_plain, "editor::ToggleTextMode", cx))
-            .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx))
-            .child(sep())
-            .child(btn("tb-note", "便签", false, "tachyon::NewNote", cx));
+            .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx));
 
-        let right = div().flex_none().child(btn(
-            "tb-settings",
-            "\u{2699}",
-            settings_open,
-            "editor::OpenPreferences",
-            cx,
-        ));
+        let right = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_0p5()
+            .child(btn("tb-whats-new", "更新日志", false, "tachyon::WhatsNew", cx))
+            .child(btn("tb-about", "关于", false, "about::About", cx))
+            .child(btn("tb-settings", "\u{2699}", settings_open, "editor::OpenPreferences", cx));
 
         Some(
             div()
@@ -538,10 +535,9 @@ impl Editor {
         );
 
         let body_content = match panel.tab {
-            SettingsTab::Appearance => self.render_appearance_tab(&settings, panel, cx),
+            SettingsTab::Appearance => self.render_appearance_tab(&settings, cx),
             SettingsTab::Editor => self.render_editor_tab(&settings, cx),
             SettingsTab::Files => self.render_files_tab(&settings, cx),
-            SettingsTab::Notes => self.render_notes_tab(&settings, panel, cx),
             SettingsTab::Shortcuts => self.render_shortcuts_tab(&settings, panel, cx),
             SettingsTab::System => self.render_system_tab(&settings, cx),
         };
@@ -882,126 +878,7 @@ impl Editor {
         row.into_any_element()
     }
 
-    fn value_editor_control(
-        &self,
-        key: &'static str,
-        current_display: String,
-        panel: &SettingsPanelState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = &self.theme;
-        let hover_bg = theme.surface.code;
-        if let Some(edit) = panel.editing.as_ref().filter(|e| e.key == key) {
-            let ed_ok = cx.entity();
-            let ed_cancel = cx.entity();
-            let mut col = div().flex().flex_col().items_end().gap_1();
-            col = col.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .min_w(px(120.))
-                            .px_2()
-                            .py_1()
-                            .rounded(theme.radius_small)
-                            .border_1()
-                            .border_color(theme.accent)
-                            .bg(theme.surface.canvas)
-                            .text_size(theme.scaled(px(12.)))
-                            .child(format!("{}|", edit.value)),
-                    )
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!("val-ok-{key}")))
-                            .px_2()
-                            .py_1()
-                            .rounded(theme.radius_small)
-                            .bg(theme.accent)
-                            .text_color(theme.text.on_accent)
-                            .text_size(theme.scaled(px(12.)))
-                            .cursor_pointer()
-                            .child("确定")
-                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                ed_ok.update(cx, |e, cx| e.commit_settings_panel_edit(cx));
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!("val-cancel-{key}")))
-                            .px_2()
-                            .py_1()
-                            .rounded(theme.radius_small)
-                            .border_1()
-                            .border_color(theme.border.control)
-                            .text_size(theme.scaled(px(12.)))
-                            .cursor_pointer()
-                            .child("取消")
-                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                ed_cancel.update(cx, |e, cx| {
-                                    if let Some(p) = &mut e.settings_panel {
-                                        p.editing = None;
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                    ),
-            );
-            if let Some(err) = &edit.error {
-                col = col.child(
-                    div()
-                        .max_w(px(280.))
-                        .text_size(theme.scaled(px(11.)))
-                        .text_color(theme.accent)
-                        .child(err.clone()),
-                );
-            }
-            return col.into_any_element();
-        }
-        let ed = cx.entity();
-        let initial = current_display.clone();
-        let shown = if current_display.is_empty() {
-            "(默认 / 未设置)".to_owned()
-        } else {
-            current_display
-        };
-        div()
-            .id(gpui::SharedString::from(format!("val-edit-{key}")))
-            .px_2p5()
-            .py_1()
-            .rounded(theme.radius_small)
-            .border_1()
-            .border_color(theme.border.control)
-            .bg(theme.surface.canvas)
-            .text_size(theme.scaled(px(12.)))
-            .text_color(theme.text.primary)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .child(shown)
-            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                let value = initial.clone();
-                ed.update(cx, |editor, cx| {
-                    if let Some(p) = &mut editor.settings_panel {
-                        p.recording_shortcut = None;
-                        p.editing = Some(ValueEditState { key, value, error: None });
-                    }
-                    cx.notify();
-                });
-            })
-            .into_any_element()
-    }
-
-    fn render_appearance_tab(
-        &self,
-        settings: &Settings,
-        panel: &SettingsPanelState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_appearance_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
         let theme_ctrl = self.segmented(
             "theme-choice",
             &[
@@ -1016,34 +893,6 @@ impl Editor {
             },
             cx,
         );
-
-        let zoom_ctrl = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .child(self.action_btn(
-                "zoom-out-btn",
-                "缩小",
-                |editor, window, cx| editor.run_panel_action("editor::ZoomOut", false, window, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "zoom-reset-btn",
-                "重置",
-                |editor, window, cx| {
-                    editor.run_panel_action("editor::ZoomReset", false, window, cx);
-                },
-                cx,
-            ))
-            .child(self.action_btn(
-                "zoom-in-btn",
-                "放大",
-                |editor, window, cx| editor.run_panel_action("editor::ZoomIn", false, window, cx),
-                cx,
-            ))
-            .child(self.value_editor_control("zoom", settings.zoom.to_string(), panel, cx))
-            .into_any_element();
 
         let scrollbar_ctrl = self.segmented(
             "scrollbar-choice",
@@ -1073,11 +922,6 @@ impl Editor {
             .flex_col()
             .gap_1()
             .child(self.setting_row("界面主题", "选择跟随系统或固定浅色 / 深色主题", theme_ctrl))
-            .child(self.setting_row(
-                "缩放比例",
-                "调整当前窗口缩放，或点击右侧数值修改新窗口默认缩放 (0.5 ~ 3.0)",
-                zoom_ctrl,
-            ))
             .child(self.setting_row("滚动条", "控制右侧浮层滚动条是否显示", scrollbar_ctrl))
             .child(self.setting_row(
                 "帧时间性能浮层",
@@ -1170,96 +1014,6 @@ impl Editor {
                     cx,
                 ),
             ))
-            .into_any_element()
-    }
-
-    fn render_notes_tab(
-        &self,
-        settings: &Settings,
-        panel: &SettingsPanelState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let on_top = settings.sticky_on_top;
-        let mode_ctrl = self.segmented(
-            "sticky-mode-choice",
-            &[
-                ("Markdown", !settings.sticky_plain, "\"markdown\""),
-                ("纯文本", settings.sticky_plain, "\"plain\""),
-            ],
-            |_, val, cx| {
-                apply_setting(cx, "sticky_default_mode", val, move |s| {
-                    let _ = s.set("sticky_default_mode", val);
-                });
-            },
-            cx,
-        );
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(self.section_title("便签配置"))
-            .child(self.setting_row(
-                "全局新建便签快捷键",
-                "Windows 全局热键（例如 win+shift+n，留空关闭）",
-                self.value_editor_control(
-                    "sticky_hotkey",
-                    settings.sticky_hotkey.clone(),
-                    panel,
-                    cx,
-                ),
-            ))
-            .child(self.setting_row(
-                "新建便签默认置顶",
-                "新创建的便签窗口是否始终位于其他窗口之上",
-                self.toggle_pill(
-                    "sticky-top-toggle",
-                    on_top,
-                    move |_, _, cx| {
-                        let next = !on_top;
-                        let val = if next { "true" } else { "false" };
-                        apply_setting(cx, "sticky_on_top", val, move |s| s.sticky_on_top = next);
-                    },
-                    cx,
-                ),
-            ))
-            .child(self.setting_row(
-                "失焦透明度",
-                "便签失去焦点时的不透明度 (0.3 ~ 1.0，1.0 为不透明)",
-                self.value_editor_control(
-                    "sticky_unfocused_opacity",
-                    settings.sticky_unfocused_opacity.to_string(),
-                    panel,
-                    cx,
-                ),
-            ))
-            .child(self.setting_row("新建便签默认模式", "选择新便签初始使用的文本模式", mode_ctrl))
-            .child(
-                self.setting_row(
-                    "便签保存目录",
-                    "留空则使用默认路径 <Documents>/tachyon/notes",
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .child(self.value_editor_control(
-                            "sticky_folder",
-                            settings.sticky_folder.clone(),
-                            panel,
-                            cx,
-                        ))
-                        .child(self.action_btn(
-                            "note-folder-btn",
-                            "打开目录",
-                            |e, _, cx| {
-                                e.open_notes_folder(cx);
-                            },
-                            cx,
-                        ))
-                        .into_any_element(),
-                ),
-            )
             .into_any_element()
     }
 
@@ -1487,27 +1241,7 @@ impl Editor {
                     |e, w, cx| e.confirm_reset_settings(w, cx),
                     cx,
                 ),
-            ))
-            .child(self.section_title("关于"))
-            .child(
-                div()
-                    .pt_1()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(self.action_btn(
-                        "whats-new-open-btn",
-                        "查看更新日志",
-                        |e, w, cx| e.run_panel_action("tachyon::WhatsNew", true, w, cx),
-                        cx,
-                    ))
-                    .child(self.action_btn(
-                        "about-open-btn",
-                        "关于 Tachyon",
-                        |e, w, cx| e.run_panel_action("about::About", true, w, cx),
-                        cx,
-                    )),
-            );
+            ));
 
         col.into_any_element()
     }
