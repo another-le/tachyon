@@ -139,9 +139,6 @@ pub struct Settings {
     pub outline_open: bool,
     /// Remembered outline sidebar width in logical pixels (persisted on drag-resize release).
     pub outline_width: f32,
-    /// Remembered outline expand/collapse preference (false on first open -> collapsed; true once
-    /// expanded so subsequent launches open expanded).
-    pub outline_expanded: bool,
 }
 
 impl Default for Settings {
@@ -165,7 +162,6 @@ impl Default for Settings {
             shortcuts: std::collections::BTreeMap::new(),
             outline_open: false,
             outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
-            outline_expanded: false,
         }
     }
 }
@@ -395,7 +391,10 @@ impl Settings {
             }
             "mermaid" => self.mermaid = flag(key)?,
             "outline_open" => self.outline_open = flag(key)?,
-            "outline_expanded" => self.outline_expanded = flag(key)?,
+            // Legacy key: kept accepted so existing settings.toml files do not warn on startup.
+            "outline_expanded" => {
+                let _ = flag(key)?;
+            }
             "outline_width" => match unquoted.parse::<f32>() {
                 Ok(w) if (160.0..=480.0).contains(&w) => self.outline_width = w,
                 _ => return Err("outline_width is a number from 160 to 480".into()),
@@ -450,7 +449,6 @@ impl Settings {
             }),
             "mermaid" => flag(self.mermaid),
             "outline_open" => flag(self.outline_open),
-            "outline_expanded" => flag(self.outline_expanded),
             "outline_width" => self.outline_width.to_string(),
             other => {
                 let action_id = other.strip_prefix("shortcut.")?;

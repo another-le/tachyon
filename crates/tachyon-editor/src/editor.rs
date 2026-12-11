@@ -624,7 +624,7 @@ impl Editor {
             picker: None,
             settings_panel: None,
             outline: if settings.outline_open {
-                Some(crate::outline::OutlineState::new(settings.zoom, settings.outline_expanded))
+                Some(crate::outline::OutlineState::new(settings.zoom))
             } else {
                 None
             },
@@ -705,7 +705,7 @@ impl Editor {
         self.editing = !self.locked;
         self.parse_task = None;
         self.list.reset(self.doc.blocks().len());
-        self.invalidate_outline();
+        self.reset_outline_fold();
         self.update_active();
         self.reparse(0, cx);
         cx.notify();
@@ -2257,7 +2257,7 @@ impl Editor {
         self.editing = !self.locked;
         self.notice = None;
         self.list.reset(self.doc.blocks().len());
-        self.invalidate_outline();
+        self.reset_outline_fold();
         self.update_active();
         self.reparse(0, cx);
         self.move_to(caret, false, cx);

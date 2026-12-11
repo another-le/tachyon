@@ -749,15 +749,8 @@ fn open_window(opening: Opening, cx: &mut App) -> Option<WindowHandle<Editor>> {
     let Opening { source, state, notice } = opening;
     let title = source.title();
     let window_bounds = match &state {
-        Some(state) => {
-            let bounds = clamp_to_work_area(state.bounds, cx);
-            if state.maximized {
-                WindowBounds::Maximized(bounds)
-            } else {
-                WindowBounds::Windowed(bounds)
-            }
-        }
-        None => WindowBounds::Windowed(initial_bounds(cx)),
+        Some(state) => WindowBounds::Maximized(clamp_to_work_area(state.bounds, cx)),
+        None => WindowBounds::Maximized(initial_bounds(cx)),
     };
     let view = state.map(|s| (s.caret, s.scroll, s.mode));
     let options = window_options(title.clone(), true, window_bounds);
@@ -939,7 +932,7 @@ fn prepare_ready_window(cx: &mut App) {
                 return;
             }
             let bounds = initial_bounds(cx);
-            let options = window_options("Tachyon".into(), false, WindowBounds::Windowed(bounds));
+            let options = window_options("Tachyon".into(), false, WindowBounds::Maximized(bounds));
             match cx.open_window(options, |window, cx| cx.new(|cx| Editor::new("", window, cx))) {
                 Ok(handle) => {
                     // A hidden window only gets its final size when shown,

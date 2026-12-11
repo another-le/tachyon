@@ -4129,6 +4129,24 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn outline_defaults_to_two_levels_after_async_document_load(cx: &mut TestAppContext) {
+    // Simulate launching with `outline_open = true` and a temporary placeholder before the file
+    // finishes loading on a background thread.
+    let (editor, cx) = open("Loading sample.md...\n", cx);
+    editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.outline_headings().is_empty()));
+
+    let loaded = "# H1\n\n## H2A\n\n### H3A\n\n#### H4A\n\n## H2B\n\n### H3B\n";
+    editor.update(cx, |e, cx| e.set_document(tachyon_doc::Document::new(loaded), cx));
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![(1, "H1".to_owned()), (2, "H2A".to_owned()), (2, "H2B".to_owned())]
+    );
+}
+
+#[gpui::test]
 fn typing_markdown_delimiters_with_selection_wraps_selection(cx: &mut TestAppContext) {
     let (editor, cx) = open("hello world\n", cx);
     // Select "world" (bytes 6..11) and type '`'.

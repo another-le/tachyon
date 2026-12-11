@@ -74,11 +74,8 @@ pub(crate) struct OutlineState {
     pub(crate) list: ListState,
     /// Set whenever the document's blocks change; cleared once `sync_outline` refreshes `entries`.
     pub(crate) dirty: bool,
-    /// Whether the initial fold pass has already run.
+    /// Whether the initial two-level fold pass has already run for the current document.
     initialized_fold: bool,
-    /// When `false` (first-ever open), parent headings start collapsed; when `true` (user
-    /// previously expanded headings), they start expanded.
-    start_expanded: bool,
     /// Active visible row index as last synced, so the sidebar scrolls to keep it in view only
     /// when it actually changes rather than fighting manual sidebar scrolling.
     last_active: Option<usize>,
@@ -91,7 +88,7 @@ pub(crate) struct OutlineState {
 }
 
 impl OutlineState {
-    pub(crate) fn new(zoom: f32, start_expanded: bool) -> Self {
+    pub(crate) fn new(zoom: f32) -> Self {
         OutlineState {
             entries: Vec::new(),
             visible: Vec::new(),
@@ -99,7 +96,6 @@ impl OutlineState {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             dirty: true,
             initialized_fold: false,
-            start_expanded,
             last_active: None,
             last_zoom: zoom,
             resizing: false,
@@ -159,9 +155,7 @@ impl Editor {
                 s.outline_open = false;
             });
         } else {
-            let start_expanded =
-                cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.outline_expanded);
-            let mut state = OutlineState::new(self.theme.zoom, start_expanded);
+            let mut state = OutlineState::new(self.theme.zoom);
             if let Some(saved) = self.outline_collapsed.clone() {
                 state.collapsed = saved;
                 state.initialized_fold = true;
@@ -178,6 +172,17 @@ impl Editor {
     /// Marks the cached outline stale after blocks change. Cheap no-op while the sidebar is closed.
     pub(crate) fn invalidate_outline(&mut self) {
         if let Some(outline) = &mut self.outline {
+            outline.dirty = true;
+        }
+    }
+
+    /// Resets per-window fold memory when a new document is loaded so the new document starts
+    /// with its default two-level expansion.
+    pub(crate) fn reset_outline_fold(&mut self) {
+        self.outline_collapsed = None;
+        if let Some(outline) = &mut self.outline {
+            outline.collapsed.clear();
+            outline.initialized_fold = false;
             outline.dirty = true;
         }
     }
@@ -224,21 +229,20 @@ impl Editor {
                 let live_parents: HashSet<BlockId> =
                     outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
                 if !outline.initialized_fold {
-                    // First-ever open shows down to two relative heading levels (min_level +
-                    // min_level+1 visible, deeper parents collapsed); once the user clicks Expand
-                    // All, subsequent opens remember that preference.
-                    let min_level = outline.entries.iter().map(|e| e.level).min().unwrap_or(1);
-                    outline.collapsed = if outline.start_expanded {
-                        HashSet::new()
-                    } else {
-                        outline
+                    // Wait until the document actually has headings (e.g. skip the temporary
+                    // "Loading ..." placeholder before an async file read finishes).
+                    if !outline.entries.is_empty() {
+                        // Default view shows down to two relative heading levels (min_level and
+                        // min_level + 1 visible; parents at min_level + 1 and deeper collapsed).
+                        let min_level = outline.entries.iter().map(|e| e.level).min().unwrap_or(1);
+                        outline.collapsed = outline
                             .entries
                             .iter()
                             .filter(|e| e.has_children && e.level >= min_level + 1)
                             .map(|e| e.block_id)
-                            .collect()
-                    };
-                    outline.initialized_fold = true;
+                            .collect();
+                        outline.initialized_fold = true;
+                    }
                 } else {
                     // Prune collapsed ids that no longer correspond to a parent heading.
                     outline.collapsed.retain(|id| live_parents.contains(id));
@@ -303,7 +307,6 @@ impl Editor {
             .entries
             .iter()
             .any(|e| e.has_children && outline.collapsed.contains(&e.block_id));
-        let expanded = any_collapsed;
         if any_collapsed {
             outline.collapsed.clear();
         } else {
@@ -311,10 +314,6 @@ impl Editor {
                 outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
         }
         outline.rebuild_visible();
-        let val = if expanded { "true" } else { "false" };
-        crate::settings::apply_setting(cx, "outline_expanded", val, move |s| {
-            s.outline_expanded = expanded;
-        });
         cx.notify();
     }
 

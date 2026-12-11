@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Editor windows now always open maximized by default.
+- Outline sidebar fold state is now strictly scoped to the current window lifecycle: opening a file
+  or launching Tachyon always defaults to showing the top two relative heading levels (fixing a race
+  where async file loading skipped the initial fold pass and left all heading levels expanded).
 - Replaced the Command Palette (`Ctrl+Shift+P` / `F1` / right-click) and list-only Preferences
   picker with a Chinese 6-module visual Settings panel (`⚙ 设置` button in the bottom-left corner
   or `Ctrl+,`), organizing all settings, actions, and customizable keyboard shortcuts (persisted
