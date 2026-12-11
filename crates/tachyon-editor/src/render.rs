@@ -254,7 +254,10 @@ impl Render for Editor {
                         cx.stop_propagation();
                         return;
                     }
-                    if editor.settings_panel.is_none() && editor.picker.is_none() {
+                    if editor.settings_panel.is_none()
+                        && editor.picker.is_none()
+                        && ((editor.editing && !editor.locked) || !editor.selection.is_empty())
+                    {
                         cx.stop_propagation();
                         editor.context_menu = Some(event.position);
                         cx.notify();
@@ -1010,10 +1013,15 @@ impl Editor {
     ) -> Option<AnyElement> {
         let pos = self.context_menu?;
         let theme = &self.theme;
-        let in_table = self.caret_in_table();
+        let can_insert = self.editing && !self.locked;
+        let in_table = can_insert && self.caret_in_table();
         let has_selection = !self.selection.is_empty();
+        if !can_insert && !has_selection {
+            return None;
+        }
         let menu_w = px(176.);
-        let menu_h = px(44.)
+        let menu_h = px(12.)
+            + if can_insert { px(32.) } else { px(0.) }
             + if in_table { px(38.) } else { px(0.) }
             + if has_selection { px(32.) } else { px(0.) };
         let left = pos.x.min((viewport.width - menu_w - px(8.)).max(px(8.))).max(px(8.));
@@ -1090,12 +1098,14 @@ impl Editor {
                         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                         })
-                        .child(item(
-                            "ctx-insert-table",
-                            "插入表格...",
-                            |e, _, cx| e.open_table_picker(cx),
-                            cx,
-                        ))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-insert-table",
+                                "插入表格...",
+                                |e, _, cx| e.open_table_picker(cx),
+                                cx,
+                            )
+                        }))
                         .children(in_table.then(|| {
                             use crate::tables::TableAlign;
                             let hover_bg = theme.surface.code;
