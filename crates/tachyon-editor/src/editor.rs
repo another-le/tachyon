@@ -543,6 +543,8 @@ pub struct Editor {
     pub(crate) autoscroll: Option<crate::scrollbar::AutoScroll>,
     /// Open right-click context menu anchor (`None` while closed).
     pub(crate) context_menu: Option<Point<Pixels>>,
+    /// Brief zoom percentage badge (e.g. `"125%"`) shown for 1.5 s after zooming.
+    pub(crate) zoom_badge: Option<(String, Task<()>)>,
     /// Pointer offset from the thumb's top, captured on mouse-down (`scrollbar_drag_started`)
     /// and held for the rest of the drag so the thumb does not jump to re-center under the
     /// pointer when it was grabbed off-center.
@@ -663,6 +665,7 @@ impl Editor {
             scrollbar_hide: None,
             autoscroll: None,
             context_menu: None,
+            zoom_badge: None,
             scrollbar_drag_offset: px(0.),
         };
         editor.doc.take_splices();
@@ -1729,6 +1732,15 @@ impl Editor {
         self.goal_x = None;
         self.list.remeasure();
         self.reveal_cursor();
+        let label = format!("{}%", (zoom * 100.).round() as u32);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |editor, cx| {
+                editor.zoom_badge = None;
+                cx.notify();
+            });
+        });
+        self.zoom_badge = Some((label, task));
         cx.notify();
     }
     pub(crate) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {

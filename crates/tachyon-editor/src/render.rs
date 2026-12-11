@@ -387,6 +387,7 @@ impl Render for Editor {
                 .size_full(),
             )
             .children(self.frame_stats_overlay())
+            .children(self.zoom_badge_overlay())
             .children(self.corner_toolbar(sidebar_width, cx))
             .children(self.doc_stats_badge())
             .children(self.scrollbar_layer(cx))
@@ -519,6 +520,32 @@ impl Editor {
         .into_any_element();
 
         vec![left_handle, right_handle, tracker]
+    }
+
+    /// Transient zoom percentage pill (e.g. `125%`) shown briefly when zooming with Ctrl+wheel
+    /// or zoom shortcuts.
+    fn zoom_badge_overlay(&self) -> Option<AnyElement> {
+        let (label, _) = self.zoom_badge.as_ref()?;
+        let theme = &self.theme;
+        let top = if self.is_note() { px(8.) } else { px(42.) };
+        Some(
+            div()
+                .id("zoom-badge")
+                .absolute()
+                .top(top)
+                .right_4()
+                .px_2p5()
+                .py_1()
+                .rounded(theme.radius_small)
+                .bg(theme.surface.raised)
+                .border_1()
+                .border_color(theme.border.control)
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text.primary)
+                .child(label.clone())
+                .into_any_element(),
+        )
     }
 
     /// Bottom-right O(1) document statistics badge (character & line count, plus selection count
