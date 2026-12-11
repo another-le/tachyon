@@ -427,6 +427,8 @@ pub struct Editor {
     pub(crate) settings_panel: Option<crate::settings_panel::SettingsPanelState>,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
+    /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
+    pub(crate) outline_collapsed: Option<std::collections::HashSet<BlockId>>,
     /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
     pub(crate) outline_width_px: f32,
     /// Whether the user is currently dragging the left or right edge of the Markdown content
@@ -614,8 +616,13 @@ impl Editor {
             find: None,
             picker: None,
             settings_panel: None,
-            outline: None,
-            outline_width_px: crate::outline::DEFAULT_OUTLINE_WIDTH,
+            outline: if settings.outline_open {
+                Some(crate::outline::OutlineState::new(theme.zoom, settings.outline_expanded))
+            } else {
+                None
+            },
+            outline_collapsed: None,
+            outline_width_px: settings.outline_width,
             content_resizing: false,
             content_resize_hover: false,
             last_edit: None,

@@ -74,8 +74,11 @@ pub(crate) struct OutlineState {
     pub(crate) list: ListState,
     /// Set whenever the document's blocks change; cleared once `sync_outline` refreshes `entries`.
     pub(crate) dirty: bool,
-    /// Whether the initial "collapse all parent headings by default" pass has already run.
+    /// Whether the initial fold pass has already run.
     initialized_fold: bool,
+    /// When `false` (first-ever open), parent headings start collapsed; when `true` (user
+    /// previously expanded headings), they start expanded.
+    start_expanded: bool,
     /// Active visible row index as last synced, so the sidebar scrolls to keep it in view only
     /// when it actually changes rather than fighting manual sidebar scrolling.
     last_active: Option<usize>,
@@ -88,7 +91,7 @@ pub(crate) struct OutlineState {
 }
 
 impl OutlineState {
-    pub(crate) fn new(zoom: f32) -> Self {
+    pub(crate) fn new(zoom: f32, start_expanded: bool) -> Self {
         OutlineState {
             entries: Vec::new(),
             visible: Vec::new(),
@@ -96,6 +99,7 @@ impl OutlineState {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             dirty: true,
             initialized_fold: false,
+            start_expanded,
             last_active: None,
             last_zoom: zoom,
             resizing: false,
@@ -133,26 +137,40 @@ fn outline_scrollbar_metrics(list: &ListState) -> Option<(f32, f32)> {
 }
 
 impl Editor {
-    /// Width the left outline sidebar occupies this frame (`0px` while closed).
+    /// Width the left outline sidebar occupies this frame (`0px` while closed or in a sticky note).
     pub(crate) fn outline_width(&self, viewport_width: Pixels) -> Pixels {
-        if self.outline.is_none() {
+        if self.outline.is_none() || self.is_note() {
             return px(0.);
         }
         self.theme.scaled(px(self.outline_width_px)).min(viewport_width * OUTLINE_MAX_SHARE)
     }
 
-    /// Opens or closes the left outline sidebar.
+    /// Opens or closes the left outline sidebar, remembering both per-window fold state and
+    /// cross-session open state in `settings.toml`.
     pub(crate) fn toggle_outline(
         &mut self,
         _: &ToggleOutline,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.outline.is_some() {
-            self.outline = None;
+        if let Some(prev) = self.outline.take() {
+            self.outline_collapsed = Some(prev.collapsed);
+            crate::settings::apply_setting(cx, "outline_open", "false", |s| {
+                s.outline_open = false;
+            });
         } else {
-            self.outline = Some(OutlineState::new(self.theme.zoom));
+            let start_expanded =
+                cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.outline_expanded);
+            let mut state = OutlineState::new(self.theme.zoom, start_expanded);
+            if let Some(saved) = self.outline_collapsed.clone() {
+                state.collapsed = saved;
+                state.initialized_fold = true;
+            }
+            self.outline = Some(state);
             self.sync_outline();
+            crate::settings::apply_setting(cx, "outline_open", "true", |s| {
+                s.outline_open = true;
+            });
         }
         cx.notify();
     }
@@ -206,8 +224,18 @@ impl Editor {
                 let live_parents: HashSet<BlockId> =
                     outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
                 if !outline.initialized_fold {
-                    // Default to all parent headings collapsed on first open.
-                    outline.collapsed = live_parents;
+                    // First-ever open shows down to level 2 (H1 expanded, H2+ parents collapsed);
+                    // once the user has expanded headings, subsequent opens remember that state.
+                    outline.collapsed = if outline.start_expanded {
+                        HashSet::new()
+                    } else {
+                        outline
+                            .entries
+                            .iter()
+                            .filter(|e| e.has_children && e.level >= 2)
+                            .map(|e| e.block_id)
+                            .collect()
+                    };
                     outline.initialized_fold = true;
                 } else {
                     // Prune collapsed ids that no longer correspond to a parent heading.
@@ -261,7 +289,15 @@ impl Editor {
         if !outline.collapsed.remove(&id) {
             outline.collapsed.insert(id);
         }
+        let expanded = outline
+            .entries
+            .iter()
+            .any(|e| e.has_children && !outline.collapsed.contains(&e.block_id));
         outline.rebuild_visible();
+        let val = if expanded { "true" } else { "false" };
+        crate::settings::apply_setting(cx, "outline_expanded", val, move |s| {
+            s.outline_expanded = expanded;
+        });
         cx.notify();
     }
 
@@ -273,6 +309,7 @@ impl Editor {
             .entries
             .iter()
             .any(|e| e.has_children && outline.collapsed.contains(&e.block_id));
+        let expanded = any_collapsed;
         if any_collapsed {
             outline.collapsed.clear();
         } else {
@@ -280,6 +317,10 @@ impl Editor {
                 outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
         }
         outline.rebuild_visible();
+        let val = if expanded { "true" } else { "false" };
+        crate::settings::apply_setting(cx, "outline_expanded", val, move |s| {
+            s.outline_expanded = expanded;
+        });
         cx.notify();
     }
 
@@ -312,7 +353,12 @@ impl Editor {
     pub(crate) fn outline_resize_to(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
         let raw_width = pointer_x.as_f32() / self.theme.zoom;
         if raw_width < OUTLINE_CLOSE_THRESHOLD {
-            self.outline = None;
+            if let Some(prev) = self.outline.take() {
+                self.outline_collapsed = Some(prev.collapsed);
+            }
+            crate::settings::apply_setting(cx, "outline_open", "false", |s| {
+                s.outline_open = false;
+            });
             cx.notify();
             return;
         }
@@ -351,10 +397,12 @@ impl Editor {
 
     /// Finishes any active outline sidebar resize or outline scrollbar drag on mouse-up.
     pub(crate) fn outline_drag_ended(&mut self, cx: &mut Context<Self>) {
+        let mut persist_width = None;
         if let Some(outline) = &mut self.outline {
             let mut changed = false;
             if outline.resizing {
                 outline.resizing = false;
+                persist_width = Some(self.outline_width_px);
                 changed = true;
             }
             if outline.list.is_scrollbar_dragging() {
@@ -365,6 +413,11 @@ impl Editor {
                 cx.notify();
             }
         }
+        if let Some(width) = persist_width {
+            crate::settings::apply_setting(cx, "outline_width", width.to_string(), move |s| {
+                s.outline_width = width;
+            });
+        }
     }
 
     /// The left outline sidebar element, or `None` while closed.
@@ -373,6 +426,9 @@ impl Editor {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.is_note() {
+            return None;
+        }
         self.outline.as_ref()?;
         self.sync_outline();
         let (outline_list, is_empty, resizing, has_any_parent, any_collapsed) = {

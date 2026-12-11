@@ -135,6 +135,13 @@ pub struct Settings {
     /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
     /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
     pub shortcuts: std::collections::BTreeMap<String, String>,
+    /// Remembered outline sidebar open state (false on first launch, persisted on toggle).
+    pub outline_open: bool,
+    /// Remembered outline sidebar width in logical pixels (persisted on drag-resize release).
+    pub outline_width: f32,
+    /// Remembered outline expand/collapse preference (false on first open -> collapsed; true once
+    /// expanded so subsequent launches open expanded).
+    pub outline_expanded: bool,
 }
 
 impl Default for Settings {
@@ -156,6 +163,9 @@ impl Default for Settings {
             scrollbar: ScrollbarMode::Auto,
             mermaid: true,
             shortcuts: std::collections::BTreeMap::new(),
+            outline_open: false,
+            outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
+            outline_expanded: false,
         }
     }
 }
@@ -384,6 +394,12 @@ impl Settings {
                 }
             }
             "mermaid" => self.mermaid = flag(key)?,
+            "outline_open" => self.outline_open = flag(key)?,
+            "outline_expanded" => self.outline_expanded = flag(key)?,
+            "outline_width" => match unquoted.parse::<f32>() {
+                Ok(w) if (160.0..=480.0).contains(&w) => self.outline_width = w,
+                _ => return Err("outline_width is a number from 160 to 480".into()),
+            },
             other => {
                 if let Some(action_id) = other.strip_prefix("shortcut.")
                     && crate::editor::CUSTOMIZABLE_SHORTCUTS.iter().any(|s| s.id == action_id)
@@ -433,6 +449,9 @@ impl Settings {
                 ScrollbarMode::Never => "never",
             }),
             "mermaid" => flag(self.mermaid),
+            "outline_open" => flag(self.outline_open),
+            "outline_expanded" => flag(self.outline_expanded),
+            "outline_width" => self.outline_width.to_string(),
             other => {
                 let action_id = other.strip_prefix("shortcut.")?;
                 let binding = self.effective_shortcut(action_id)?;

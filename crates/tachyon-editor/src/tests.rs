@@ -3999,8 +3999,11 @@ fn outline_sidebar_toggles_lists_headings_and_jumps(cx: &mut TestAppContext) {
     editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.outline_open()));
-    // Opens collapsed by default so only top-level headings are visible until expanded.
-    assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()), vec![(1, "Title".to_owned())]);
+    // First open shows down to level 2 (H1 + H2 visible, H3+ collapsed).
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![(1, "Title".to_owned()), (2, "Section A".to_owned()), (2, "Section B".to_owned())]
+    );
 
     editor.update(cx, |e, cx| e.toggle_outline_fold_all(cx));
     cx.run_until_parked();
@@ -4064,8 +4067,11 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
     let (editor, cx) = open(doc, cx);
     editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
     cx.run_until_parked();
-    // Default is all collapsed.
-    assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()), vec![(1, "Top".to_owned())]);
+    // First open shows down to level 2 (H1 + H2 visible, H3+ collapsed).
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![(1, "Top".to_owned()), (2, "A".to_owned()), (2, "B".to_owned())]
+    );
 
     // Expand all shows every heading; toggling again collapses all back to top level.
     editor.update(cx, |e, cx| e.toggle_outline_fold_all(cx));
