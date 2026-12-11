@@ -878,6 +878,57 @@ impl Editor {
             }
             row
         });
+        let export_toc_row = picker.export_picker.then(|| {
+            let on = picker.export_toc;
+            let hover_bg = theme.surface.code;
+            let accent = theme.accent;
+            let on_accent = theme.text.on_accent;
+            let border = theme.border.control;
+            let radius = theme.radius_small;
+            let font_sz = theme.scaled(px(12.));
+            let ed = cx.entity();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .py_1()
+                .px_1()
+                .border_b_1()
+                .border_color(theme.border.subtle)
+                .child(
+                    div()
+                        .text_size(font_sz)
+                        .text_color(theme.text.muted)
+                        .child("导出目录（仅 PDF / HTML，图片不含目录）"),
+                )
+                .child(
+                    div()
+                        .id("export-toc-toggle")
+                        .px_2p5()
+                        .py_0p5()
+                        .rounded(radius)
+                        .border_1()
+                        .cursor_pointer()
+                        .text_size(font_sz)
+                        .when(on, |d| d.bg(accent).border_color(accent).text_color(on_accent))
+                        .when(!on, |d| {
+                            d.border_color(border)
+                                .text_color(theme.text.primary)
+                                .hover(move |s| s.bg(hover_bg))
+                        })
+                        .child(if on { "包含目录" } else { "不含目录" })
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            ed.update(cx, |editor, cx| {
+                                if let Some(p) = &mut editor.picker {
+                                    p.export_toc = !p.export_toc;
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                )
+        });
         let title = picker.title;
         let note_color =
             if picker.problem.is_some() { theme.text.primary } else { theme.text.muted };
@@ -941,6 +992,7 @@ impl Editor {
                                     ))),
                             )
                             .children(align_row)
+                            .children(export_toc_row)
                             .children(rows)
                             .children(note.map(|note| div().text_color(note_color).child(note))),
                     ),

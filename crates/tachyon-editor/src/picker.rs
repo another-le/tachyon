@@ -68,6 +68,10 @@ pub(crate) struct Picker {
     pub(crate) table_input: bool,
     /// Selected column alignment in the "Insert table" overlay.
     pub(crate) table_align: crate::tables::TableAlign,
+    /// Set while the "Export document" picker is open.
+    pub(crate) export_picker: bool,
+    /// Whether PDF / HTML exports should include a generated Table of Contents.
+    pub(crate) export_toc: bool,
     /// Why the typed value was refused (table input).
     pub(crate) problem: Option<String>,
 }
@@ -91,6 +95,8 @@ impl Picker {
             selected,
             table_input: false,
             table_align: crate::tables::TableAlign::Left,
+            export_picker: false,
+            export_toc: false,
             problem: None,
         };
         picker.filter();
@@ -496,7 +502,7 @@ impl Editor {
                 });
             }
             Pick::Export(format) => {
-                self.export_as(*format, window, cx);
+                self.export_as(*format, picker.export_toc, window, cx);
             }
         }
         cx.notify();

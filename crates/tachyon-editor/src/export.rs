@@ -89,6 +89,21 @@ th, td { border: 1px solid #d0d7de; padding: 8px 12px; text-align: left; }
 th { background: #f6f8fa; font-weight: 600; }
 hr { border: 0; border-top: 1px solid #d0d7de; margin: 1.5em 0; }
 img { max-width: 100%; height: auto; }
+.toc {
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 14px 18px;
+  margin-bottom: 1.5em;
+}
+.toc-title { font-weight: 600; margin-bottom: 0.5em; font-size: 0.95em; color: #57606a; }
+.toc ul { list-style: none; margin: 0; padding-left: 0; }
+.toc li { margin: 0.22em 0; }
+.toc li.toc-l2 { padding-left: 1.1em; }
+.toc li.toc-l3 { padding-left: 2.2em; }
+.toc li.toc-l4 { padding-left: 3.3em; }
+.toc li.toc-l5 { padding-left: 4.4em; }
+.toc li.toc-l6 { padding-left: 5.5em; }
 @media print {
   body { max-width: none; padding: 0; }
   pre, blockquote, table { page-break-inside: avoid; }
@@ -109,9 +124,73 @@ fn escape_html(text: &str) -> String {
     out
 }
 
+/// Strips inline HTML tags (`<code>`, `<strong>`, etc.) to extract plain heading text for TOC.
+fn strip_html_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Injects `id="toc-N"` anchors onto `<h1>`..`<h6>` tags in `body` and prepends a `<nav class="toc">`
+/// table of contents when at least one heading is present.
+pub(crate) fn add_toc_and_heading_ids(body: &str) -> String {
+    let mut anchored = String::with_capacity(body.len() + 128);
+    let mut entries: Vec<(u8, usize, String)> = Vec::new();
+    let bytes = body.as_bytes();
+    let mut pos = 0;
+    while pos < bytes.len() {
+        if bytes[pos] == b'<'
+            && pos + 3 < bytes.len()
+            && bytes[pos + 1] == b'h'
+            && (b'1'..=b'6').contains(&bytes[pos + 2])
+            && bytes[pos + 3] == b'>'
+        {
+            let level = bytes[pos + 2] - b'0';
+            let close_tag = format!("</h{level}>");
+            if let Some(rel_end) = body[pos + 4..].find(&close_tag) {
+                let inner = &body[pos + 4..pos + 4 + rel_end];
+                let id_num = entries.len() + 1;
+                let text = strip_html_tags(inner).trim().to_owned();
+                if !text.is_empty() {
+                    entries.push((level, id_num, text));
+                }
+                anchored.push_str(&format!("<h{level} id=\"toc-{id_num}\">{inner}{close_tag}"));
+                pos = pos + 4 + rel_end + close_tag.len();
+                continue;
+            }
+        }
+        let ch = body[pos..].chars().next().unwrap();
+        anchored.push(ch);
+        pos += ch.len_utf8();
+    }
+    if entries.is_empty() {
+        return anchored;
+    }
+    let min_level = entries.iter().map(|&(l, _, _)| l).min().unwrap_or(1);
+    let mut toc = String::from("<nav class=\"toc\">\n<div class=\"toc-title\">目录</div>\n<ul>\n");
+    for (level, id_num, text) in entries {
+        let depth = (level.saturating_sub(min_level) + 1).min(6);
+        toc.push_str(&format!(
+            "<li class=\"toc-l{depth}\"><a href=\"#toc-{id_num}\">{text}</a></li>\n"
+        ));
+    }
+    toc.push_str("</ul>\n</nav>\n");
+    toc.push_str(&anchored);
+    toc
+}
+
 /// Builds a standalone UTF-8 HTML document with clean typography and print CSS.
-pub(crate) fn build_styled_html(title: &str, markdown: &str) -> String {
-    let body = tachyon_md::to_html(markdown);
+pub(crate) fn build_styled_html(title: &str, markdown: &str, include_toc: bool) -> String {
+    let raw_body = tachyon_md::to_html(markdown);
+    let body = if include_toc { add_toc_and_heading_ids(&raw_body) } else { raw_body };
     let title = escape_html(title);
     format!(
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -122,8 +201,9 @@ pub(crate) fn build_styled_html(title: &str, markdown: &str) -> String {
 }
 
 /// Builds a minimal semantic UTF-8 HTML document with no embedded stylesheet.
-pub(crate) fn build_plain_html(title: &str, markdown: &str) -> String {
-    let body = tachyon_md::to_html(markdown);
+pub(crate) fn build_plain_html(title: &str, markdown: &str, include_toc: bool) -> String {
+    let raw_body = tachyon_md::to_html(markdown);
+    let body = if include_toc { add_toc_and_heading_ids(&raw_body) } else { raw_body };
     let title = escape_html(title);
     format!(
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -147,19 +227,20 @@ fn perform_export(
     format: ExportFormat,
     title: &str,
     markdown: &str,
+    include_toc: bool,
     dest: &Path,
 ) -> std::io::Result<()> {
     match format {
         ExportFormat::HtmlStyled => {
-            let html = build_styled_html(title, markdown);
+            let html = build_styled_html(title, markdown, include_toc);
             crate::editor::write_atomically(dest, html.as_bytes())
         }
         ExportFormat::HtmlPlain => {
-            let html = build_plain_html(title, markdown);
+            let html = build_plain_html(title, markdown, include_toc);
             crate::editor::write_atomically(dest, html.as_bytes())
         }
         ExportFormat::Pdf => {
-            let html = build_styled_html(title, markdown);
+            let html = build_styled_html(title, markdown, include_toc);
             let tmp = temp_html_path();
             std::fs::write(&tmp, html.as_bytes())?;
             let result = tachyon_platform::export_html_to_pdf(&tmp, dest);
@@ -167,7 +248,8 @@ fn perform_export(
             result
         }
         ExportFormat::Png => {
-            let html = build_styled_html(title, markdown);
+            // PNG image export omits the TOC.
+            let html = build_styled_html(title, markdown, false);
             let tmp = temp_html_path();
             std::fs::write(&tmp, html.as_bytes())?;
             let height = estimate_png_height(markdown);
@@ -220,13 +302,16 @@ impl Editor {
                 pick: Pick::Export(ExportFormat::Png),
             },
         ];
-        self.open_picker(Picker::new("导出文档", "", items, 0), cx);
+        let mut picker = Picker::new("导出文档", "", items, 0);
+        picker.export_picker = true;
+        self.open_picker(picker, cx);
     }
 
     /// Prompts for the output path and exports the current document in `format` off the UI thread.
     pub(crate) fn export_as(
         &mut self,
         format: ExportFormat,
+        include_toc: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -256,7 +341,7 @@ impl Editor {
             });
             let dest = path.clone();
             let result = executor
-                .spawn(async move { perform_export(format, &title, &markdown, &dest) })
+                .spawn(async move { perform_export(format, &title, &markdown, include_toc, &dest) })
                 .await;
             let _ = this.update(cx, |editor, cx| match result {
                 Ok(()) => {
@@ -281,18 +366,29 @@ mod tests {
 
     #[test]
     fn styled_html_embeds_css_and_escapes_title() {
-        let html = build_styled_html("A <B> & C", "# Hello\n\n**bold**\n");
+        let html = build_styled_html("A <B> & C", "# Hello\n\n**bold**\n", false);
         assert!(html.contains("<title>A &lt;B&gt; &amp; C</title>"));
         assert!(html.contains("<style>"));
         assert!(html.contains("<h1>Hello</h1>"));
         assert!(html.contains("<strong>bold</strong>"));
+        assert!(!html.contains("<nav class=\"toc\">"));
     }
 
     #[test]
     fn plain_html_has_no_stylesheet() {
-        let html = build_plain_html("Doc", "- item\n");
+        let html = build_plain_html("Doc", "- item\n", false);
         assert!(!html.contains("<style>"));
         assert!(html.contains("<ul>"));
         assert!(html.contains("<li>item</li>"));
+    }
+
+    #[test]
+    fn toc_option_injects_nav_and_heading_anchors() {
+        let html = build_styled_html("Doc", "# Top\n\n## Sub\n\ntext\n", true);
+        assert!(html.contains("<nav class=\"toc\">"));
+        assert!(html.contains("<a href=\"#toc-1\">Top</a>"));
+        assert!(html.contains("<a href=\"#toc-2\">Sub</a>"));
+        assert!(html.contains("<h1 id=\"toc-1\">Top</h1>"));
+        assert!(html.contains("<h2 id=\"toc-2\">Sub</h2>"));
     }
 }
