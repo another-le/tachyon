@@ -349,7 +349,18 @@ impl Editor {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| path.display().to_string());
-                    editor.set_notice(format!("已导出: {name}").into(), cx);
+                    let msg: gpui::SharedString = format!("已导出: {name}").into();
+                    editor.set_notice(msg.clone(), cx);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+                        let _ = this.update(cx, |editor, cx| {
+                            if editor.notice.as_ref() == Some(&msg) {
+                                editor.notice = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
                 }
                 Err(error) => {
                     editor.set_notice(format!("导出失败: {error}").into(), cx);

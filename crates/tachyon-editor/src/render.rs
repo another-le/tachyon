@@ -303,7 +303,7 @@ impl Render for Editor {
             )
             .children(self.note_header(cx))
             .children(self.top_toolbar(cx))
-            .children(self.mode_notice())
+            .children(self.mode_notice(cx))
             .child(
                 div()
                     .flex()
@@ -1256,9 +1256,12 @@ impl Editor {
     /// A one-line notice at the top of the view (currently only the oversized-Markdown
     /// fallback: see `disk::oversized_markdown_notice`), a normal (not floating) row so it pushes
     /// the document down rather than covering its first line.
-    fn mode_notice(&self) -> Option<AnyElement> {
+    fn mode_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.notice.clone().or_else(|| self.app_notice.clone())?;
         let theme = &self.theme;
+        let hover_bg = theme.surface.code;
+        let hover_fg = theme.text.primary;
+        let ed = cx.entity();
         Some(
             div()
                 .w_full()
@@ -1270,7 +1273,32 @@ impl Editor {
                 .text_color(theme.text.muted)
                 .border_b_1()
                 .border_color(theme.border.subtle)
-                .child(notice)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(notice))
+                .child(
+                    div()
+                        .id("notice-close-btn")
+                        .flex_none()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(theme.radius_small)
+                        .cursor_pointer()
+                        .text_color(theme.text.muted)
+                        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                        .child("\u{2715}")
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            ed.update(cx, |editor, cx| {
+                                editor.notice = None;
+                                editor.app_notice = None;
+                                cx.notify();
+                            });
+                        }),
+                )
                 .into_any_element(),
         )
     }
