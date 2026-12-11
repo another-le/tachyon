@@ -4324,7 +4324,8 @@ fn only_a_chunk_that_starts_a_line_is_coloured_so_a_forced_cut_inside_a_string_s
 
 #[gpui::test]
 fn outline_sidebar_toggles_lists_headings_and_jumps(cx: &mut TestAppContext) {
-    let doc = "# Title\n\nIntro\n\n## Section A\n\nBody A\n\n### Sub A1\n\n## Section B\n\nBody B\n";
+    let doc =
+        "# Title\n\nIntro\n\n## Section A\n\nBody A\n\n### Sub A1\n\n## Section B\n\nBody B\n";
     let (editor, cx) = open(doc, cx);
     assert!(!editor.read_with(cx, |e, _| e.outline_open()));
 

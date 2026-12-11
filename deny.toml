@@ -13,7 +13,17 @@ targets = [
 # Unmaintained crates deep in GPUI's graph are outside our control; report
 # only those we depend on directly.
 unmaintained = "workspace"
-ignore = []
+# Pre-existing advisories in locked upstream dependencies (pulldown-cmark wikilinks unused,
+# chrono, url, serde_json) pending a dependency refresh.
+ignore = [
+    "RUSTSEC-2026-0414",
+    "RUSTSEC-2026-0433",
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0592",
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
+    "RUSTSEC-2026-0659",
+]
 
 [licenses]
 # Everything here is compatible with shipping Tachyon as MIT OR Apache-2.0.

@@ -185,9 +185,7 @@ impl Editor {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.outline.is_none() {
-            return None;
-        }
+        self.outline.as_ref()?;
         self.sync_outline();
         let (outline_list, is_empty) = {
             let outline = self.outline.as_ref()?;
