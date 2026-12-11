@@ -617,7 +617,7 @@ impl Editor {
             picker: None,
             settings_panel: None,
             outline: if settings.outline_open {
-                Some(crate::outline::OutlineState::new(theme.zoom, settings.outline_expanded))
+                Some(crate::outline::OutlineState::new(settings.zoom, settings.outline_expanded))
             } else {
                 None
             },

@@ -47,13 +47,42 @@ pub(crate) fn parse_dimensions(input: &str) -> Result<(usize, usize), String> {
     Ok((rows, cols))
 }
 
+/// Column alignment for Markdown pipe-table separator cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum TableAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl TableAlign {
+    pub(crate) fn separator_cell(self) -> &'static str {
+        match self {
+            TableAlign::Left => ":---",
+            TableAlign::Center => ":---:",
+            TableAlign::Right => "---:",
+        }
+    }
+}
+
 /// Builds a Markdown pipe table with `rows` visible rows (1 header + `max(rows - 1, 1)` data rows)
-/// and `cols` columns. Returns `(markdown, caret_offset)` where `caret_offset` lands inside the
-/// first header cell.
+/// and `cols` columns using the default `---` separator.
+#[cfg(test)]
 pub(crate) fn build_table(rows: usize, cols: usize) -> (String, usize) {
+    build_table_with_sep(rows, cols, "---")
+}
+
+/// Builds a Markdown pipe table with `rows` visible rows, `cols` columns, and `align` applied to
+/// every column's separator cell (`:---`, `:---:`, `---:`).
+pub(crate) fn build_table_aligned(rows: usize, cols: usize, align: TableAlign) -> (String, usize) {
+    build_table_with_sep(rows, cols, align.separator_cell())
+}
+
+fn build_table_with_sep(rows: usize, cols: usize, sep_cell: &str) -> (String, usize) {
     let data_rows = rows.saturating_sub(1).max(1);
     let empty_row = make_empty_row("", cols);
-    let sep_row = make_separator_row("", cols);
+    let sep_row = make_separator_row_with("", cols, sep_cell);
     let mut out = String::new();
     out.push_str(&empty_row);
     out.push('\n');
@@ -77,11 +106,17 @@ fn make_empty_row(indent: &str, cols: usize) -> String {
 }
 
 fn make_separator_row(indent: &str, cols: usize) -> String {
-    let mut row = String::with_capacity(indent.len() + cols * 6 + 1);
+    make_separator_row_with(indent, cols, "---")
+}
+
+fn make_separator_row_with(indent: &str, cols: usize, sep_cell: &str) -> String {
+    let mut row = String::with_capacity(indent.len() + cols * (sep_cell.len() + 3) + 1);
     row.push_str(indent);
     row.push('|');
     for _ in 0..cols {
-        row.push_str(" --- |");
+        row.push(' ');
+        row.push_str(sep_cell);
+        row.push_str(" |");
     }
     row
 }
@@ -153,8 +188,8 @@ impl Editor {
     /// and places the caret in the first header cell. Invalid input keeps the overlay open with
     /// the error shown.
     pub(crate) fn commit_table_picker(&mut self, cx: &mut Context<Self>) {
-        let query = match self.picker.as_ref() {
-            Some(picker) if picker.table_input => picker.query.clone(),
+        let (query, align) = match self.picker.as_ref() {
+            Some(picker) if picker.table_input => (picker.query.clone(), picker.table_align),
             _ => return,
         };
         let (rows, cols) = match parse_dimensions(&query) {
@@ -168,7 +203,7 @@ impl Editor {
             }
         };
         self.picker = None;
-        let (table, caret_in_table) = build_table(rows, cols);
+        let (table, caret_in_table) = build_table_aligned(rows, cols, align);
         let range = self.selection.clone();
         let start = range.start;
         let rope = self.doc.buffer().rope();
@@ -189,6 +224,89 @@ impl Editor {
         if !self.locked {
             self.move_to(caret, false, cx);
         }
+    }
+
+    /// Whether the caret is currently positioned on a Markdown pipe-table row.
+    pub(crate) fn caret_in_table(&self) -> bool {
+        if self.doc.mode() != DocMode::Markdown {
+            return false;
+        }
+        let rope = self.doc.buffer().rope();
+        let head = self.head();
+        let line_start = movement::home(rope, head);
+        let line_end = movement::end(rope, head);
+        let line = rope.byte_slice(line_start..line_end).to_string();
+        parse_pipe_row(&line).is_some()
+    }
+
+    /// Sets the alignment (`:---`, `:---:`, `---:`) of the current column in the Markdown pipe
+    /// table containing the caret by rewriting that column's cell in the separator row.
+    pub(crate) fn set_table_column_align(&mut self, align: TableAlign, cx: &mut Context<Self>) {
+        if self.doc.mode() != DocMode::Markdown || self.locked {
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let head = self.head();
+        let line_ix = rope.byte_to_line(head);
+        let line_start = movement::home(rope, head);
+        let line_end = movement::end(rope, head);
+        let line = rope.byte_slice(line_start..line_end).to_string();
+        let Some(row) = parse_pipe_row(&line) else { return };
+        let rel = head.saturating_sub(line_start).min(line.len());
+        let pipes_before = line[..rel].bytes().filter(|&b| b == b'|').count();
+        let col = pipes_before.saturating_sub(1).min(row.cols.saturating_sub(1));
+
+        // Find the table's separator row among contiguous pipe rows around `line_ix`.
+        let total_lines = rope.len_lines();
+        let mut sep_line = None;
+        for dir in [0isize, -1, 1] {
+            if dir == 0 {
+                if row.is_separator {
+                    sep_line = Some(line_ix);
+                    break;
+                }
+                continue;
+            }
+            let mut cur = line_ix as isize + dir;
+            while cur >= 0 && (cur as usize) < total_lines {
+                let idx = cur as usize;
+                let s = rope.line_to_byte(idx);
+                let e = movement::end(rope, s);
+                let text = rope.byte_slice(s..e).to_string();
+                let Some(parsed) = parse_pipe_row(&text) else { break };
+                if parsed.is_separator {
+                    sep_line = Some(idx);
+                    break;
+                }
+                cur += dir;
+            }
+            if sep_line.is_some() {
+                break;
+            }
+        }
+        let Some(sep_ix) = sep_line else { return };
+        let sep_start = rope.line_to_byte(sep_ix);
+        let sep_end = movement::end(rope, sep_start);
+        let sep_text = rope.byte_slice(sep_start..sep_end).to_string();
+        let pipes: Vec<usize> = sep_text
+            .bytes()
+            .enumerate()
+            .filter_map(|(i, b)| (b == b'|').then_some(i))
+            .collect();
+        if col + 1 >= pipes.len() {
+            return;
+        }
+        let cell_start = sep_start + pipes[col] + 1;
+        let cell_end = sep_start + pipes[col + 1];
+        let replacement = format!(" {} ", align.separator_cell());
+        let saved_sel = self.selection.clone();
+        self.replace_selection_with(cell_start..cell_end, &replacement, cx);
+        let delta = replacement.len() as isize - (cell_end - cell_start) as isize;
+        let adjust = |pos: usize| {
+            if pos > cell_end { (pos as isize + delta).max(0) as usize } else { pos }
+        };
+        let target = adjust(saved_sel.start).min(self.doc.len());
+        self.move_to(target, false, cx);
     }
 
     /// Enter inside a Markdown pipe table:

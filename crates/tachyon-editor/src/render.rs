@@ -629,15 +629,18 @@ impl Editor {
                             div()
                                 .id("find-query-box")
                                 .w(field_width(200.))
-                                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    ed_focus_q.update(cx, |e, cx| {
-                                        if let Some(f) = &mut e.find {
-                                            f.editing_replacement = false;
-                                            cx.notify();
-                                        }
-                                    });
-                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        ed_focus_q.update(cx, |e, cx| {
+                                            if let Some(f) = &mut e.find {
+                                                f.editing_replacement = false;
+                                                cx.notify();
+                                            }
+                                        });
+                                    },
+                                )
                                 .child(field(theme, &find.query, !find.editing_replacement)),
                         )
                         .child(
@@ -820,6 +823,61 @@ impl Editor {
         } else {
             None
         };
+        let align_row = picker.table_input.then(|| {
+            use crate::tables::TableAlign;
+            let current = picker.table_align;
+            let hover_bg = theme.surface.code;
+            let accent = theme.accent;
+            let on_accent = theme.text.on_accent;
+            let border = theme.border.control;
+            let radius = theme.radius_small;
+            let font_sz = theme.scaled(px(12.));
+            let options = [
+                ("左对齐 :---", TableAlign::Left),
+                ("居中 :---:", TableAlign::Center),
+                ("右对齐 ---:", TableAlign::Right),
+            ];
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pt_1()
+                .child(div().text_size(font_sz).text_color(theme.text.muted).child("对齐方式"));
+            for (i, &(label, align)) in options.iter().enumerate() {
+                let active = current == align;
+                let ed = cx.entity();
+                row = row.child(
+                    div()
+                        .id(("table-align", i))
+                        .px_2()
+                        .py_0p5()
+                        .rounded(radius)
+                        .border_1()
+                        .cursor_pointer()
+                        .text_size(font_sz)
+                        .when(active, |d| {
+                            d.bg(accent).border_color(accent).text_color(on_accent)
+                        })
+                        .when(!active, |d| {
+                            d.border_color(border)
+                                .text_color(theme.text.primary)
+                                .hover(move |s| s.bg(hover_bg))
+                        })
+                        .child(label)
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            ed.update(cx, |editor, cx| {
+                                if let Some(p) = &mut editor.picker {
+                                    p.table_align = align;
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                );
+            }
+            row
+        });
         let title = picker.title;
         let note_color =
             if picker.problem.is_some() { theme.text.primary } else { theme.text.muted };
@@ -882,6 +940,7 @@ impl Editor {
                                         true,
                                     ))),
                             )
+                            .children(align_row)
                             .children(rows)
                             .children(note.map(|note| div().text_color(note_color).child(note))),
                     ),
@@ -899,8 +958,9 @@ impl Editor {
     ) -> Option<AnyElement> {
         let pos = self.context_menu?;
         let theme = &self.theme;
-        let menu_w = px(156.);
-        let menu_h = px(136.);
+        let in_table = self.caret_in_table();
+        let menu_w = px(176.);
+        let menu_h = if in_table { px(196.) } else { px(136.) };
         let left = pos.x.min((viewport.width - menu_w - px(8.)).max(px(8.))).max(px(8.));
         let top = pos.y.min((viewport.height - menu_h - px(8.)).max(px(8.))).max(px(8.));
         let accent = theme.accent;
@@ -983,6 +1043,56 @@ impl Editor {
                             |e, _, cx| e.open_table_picker(cx),
                             cx,
                         ))
+                        .children(in_table.then(|| {
+                            use crate::tables::TableAlign;
+                            let hover_bg = theme.surface.code;
+                            let border = theme.border.control;
+                            let mut row = div()
+                                .w_full()
+                                .px_2()
+                                .py_1()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_1();
+                            for (i, &(label, align)) in [
+                                ("左对齐", TableAlign::Left),
+                                ("居中", TableAlign::Center),
+                                ("右对齐", TableAlign::Right),
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                let ed = cx.entity();
+                                row = row.child(
+                                    div()
+                                        .id(("ctx-align", i))
+                                        .flex_1()
+                                        .py_0p5()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(border)
+                                        .text_center()
+                                        .text_size(theme.scaled(px(11.)))
+                                        .text_color(theme.text.primary)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg))
+                                        .child(label)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                ed.update(cx, |editor, cx| {
+                                                    editor.context_menu = None;
+                                                    editor.set_table_column_align(align, cx);
+                                                });
+                                            },
+                                        ),
+                                );
+                            }
+                            row
+                        }))
                         .child(item(
                             "ctx-copy-html",
                             "复制为 HTML",

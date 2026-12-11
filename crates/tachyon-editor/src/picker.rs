@@ -63,9 +63,11 @@ pub(crate) struct Picker {
     pub(crate) matches: Vec<usize>,
     /// Index into `matches` of the chosen row.
     pub(crate) selected: usize,
-    /// Set while the "Insert table" input overlay is open: the query is `rows x cols` (e.g.
-    /// `3x4`, empty for `3x3`), not a list filter.
+    /// Set while the "Insert table" input overlay is open: the query is `rows, cols` (e.g.
+    /// `3,4`, empty for `3,3`), not a list filter.
     pub(crate) table_input: bool,
+    /// Selected column alignment in the "Insert table" overlay.
+    pub(crate) table_align: crate::tables::TableAlign,
     /// Why the typed value was refused (table input).
     pub(crate) problem: Option<String>,
 }
@@ -88,6 +90,7 @@ impl Picker {
             matches: Vec::new(),
             selected,
             table_input: false,
+            table_align: crate::tables::TableAlign::Left,
             problem: None,
         };
         picker.filter();
