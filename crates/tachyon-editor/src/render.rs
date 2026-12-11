@@ -385,6 +385,7 @@ impl Render for Editor {
             )
             .children(self.frame_stats_overlay())
             .children(self.corner_toolbar(sidebar_width, cx))
+            .children(self.doc_stats_badge())
             .children(self.scrollbar_layer(cx))
             .children(self.autoscroll_layer(cx))
             .children(self.find_bar(viewport, cx))
@@ -517,18 +518,89 @@ impl Editor {
         vec![left_handle, right_handle, tracker]
     }
 
-    /// The find bar: the query with a caret and the match count. At most the window's width
-    /// less the margins; with Replace open in a narrow window the fields wrap.
+    /// Bottom-right O(1) document statistics badge (character & line count, plus selection count
+    /// when text is selected). Absent in sticky notes.
+    fn doc_stats_badge(&self) -> Option<AnyElement> {
+        if self.is_note() {
+            return None;
+        }
+        let rope = self.doc.buffer().rope();
+        let chars = rope.len_chars();
+        let lines = rope.len_lines().max(1);
+        let label = if !self.selection.is_empty() {
+            let sel = rope.byte_slice(self.selection.clone()).len_chars();
+            format!("选中 {sel} / {chars} 字 \u{00b7} {lines} 行")
+        } else {
+            format!("{chars} 字 \u{00b7} {lines} 行")
+        };
+        let theme = &self.theme;
+        Some(
+            div()
+                .id("doc-stats-badge")
+                .absolute()
+                .bottom_3()
+                .right_4()
+                .px_2()
+                .py_1()
+                .rounded(theme.radius_small)
+                .bg(theme.surface.raised)
+                .border_1()
+                .border_color(theme.border.subtle)
+                .text_size(theme.scaled(px(11.)))
+                .text_color(theme.text.muted)
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
+    /// The find bar: query input, `a/b` match counter, clickable prev/next/close buttons, and
+    /// optional Replace controls. At most the window's width less the margins.
     fn find_bar(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let theme = &self.theme;
         let max_width = viewport.width - OVERLAY_MARGIN * 2.;
         let field_width = |width: f32| theme.scaled(px(width)).min(max_width - px(64.));
         let editor = cx.entity();
+        let hover_bg = theme.surface.code;
+        let primary = theme.text.primary;
+        let muted = theme.text.muted;
+        let border = theme.border.control;
+        let radius = theme.radius_small;
+        let btn_sz = theme.scaled(px(12.));
+        let top_offset = if self.is_note() { px(8.) } else { px(40.) };
+
+        let bar_btn = |id: &'static str,
+                       label: &'static str,
+                       on_click: fn(&mut Editor, &mut Window, &mut Context<Editor>),
+                       cx: &mut Context<Self>| {
+            let ed = cx.entity();
+            div()
+                .id(id)
+                .px_1p5()
+                .py_0p5()
+                .rounded(radius)
+                .border_1()
+                .border_color(border)
+                .text_size(btn_sz)
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).text_color(primary))
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    ed.update(cx, |editor, cx| on_click(editor, window, cx));
+                })
+        };
+
+        let status = find.status();
+        let status_text = if status.is_empty() { "0/0".to_owned() } else { status };
+        let ed_focus_q = cx.entity();
+        let ed_focus_r = cx.entity();
+
         Some(
             div()
                 .absolute()
-                .top_2()
+                .top(top_offset)
                 .left_0()
                 .right_0()
                 .flex()
@@ -536,42 +608,109 @@ impl Editor {
                 .child(
                     div()
                         .relative()
+                        .cursor_default()
                         .flex()
                         .flex_wrap()
-                        .gap_x_3()
+                        .items_center()
+                        .gap_2()
                         .px_3()
-                        .py_1()
+                        .py_1p5()
                         .max_w(max_width)
                         .rounded(theme.radius_medium)
                         .bg(theme.surface.raised)
                         .border_1()
                         .border_color(theme.border.control)
                         .text_color(theme.text.primary)
-                        .child(div().text_color(theme.text.muted).child("Find"))
-                        .child(div().w(field_width(200.)).child(field(
-                            theme,
-                            &find.query,
-                            !find.editing_replacement,
-                        )))
-                        // Reserves the width of "no matches" so the bar (centered) does not shift
-                        // when the status appears on the first query character.
+                        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(div().text_size(btn_sz).text_color(muted).child("查找"))
                         .child(
                             div()
-                                .min_w(theme.scaled(px(96.)))
-                                .text_color(theme.text.muted)
-                                .child(find.status()),
+                                .id("find-query-box")
+                                .w(field_width(200.))
+                                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    ed_focus_q.update(cx, |e, cx| {
+                                        if let Some(f) = &mut e.find {
+                                            f.editing_replacement = false;
+                                            cx.notify();
+                                        }
+                                    });
+                                })
+                                .child(field(theme, &find.query, !find.editing_replacement)),
                         )
+                        .child(
+                            div()
+                                .min_w(theme.scaled(px(56.)))
+                                .text_center()
+                                .text_size(btn_sz)
+                                .text_color(muted)
+                                .child(status_text),
+                        )
+                        .child(bar_btn(
+                            "find-prev-btn",
+                            "\u{2191}",
+                            |e, w, cx| e.find_previous(&crate::editor::FindPrevious, w, cx),
+                            cx,
+                        ))
+                        .child(bar_btn(
+                            "find-next-btn",
+                            "\u{2193}",
+                            |e, w, cx| e.find_next(&crate::editor::FindNext, w, cx),
+                            cx,
+                        ))
                         .children(find.replacement.as_ref().map(|replacement| {
                             div()
                                 .flex()
-                                .gap_3()
-                                .child(div().text_color(theme.text.muted).child("Replace"))
-                                .child(div().w(field_width(160.)).child(field(
-                                    theme,
-                                    replacement,
-                                    find.editing_replacement,
-                                )))
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_size(btn_sz).text_color(muted).child("替换"))
+                                .child(
+                                    div()
+                                        .id("find-replace-box")
+                                        .w(field_width(150.))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                ed_focus_r.update(cx, |e, cx| {
+                                                    if let Some(f) = &mut e.find {
+                                                        f.editing_replacement = true;
+                                                        cx.notify();
+                                                    }
+                                                });
+                                            },
+                                        )
+                                        .child(field(theme, replacement, find.editing_replacement)),
+                                )
+                                .child(bar_btn(
+                                    "find-replace-one-btn",
+                                    "替换",
+                                    |e, w, cx| {
+                                        if let Some(f) = &mut e.find {
+                                            f.editing_replacement = true;
+                                        }
+                                        e.find_enter(w, cx);
+                                    },
+                                    cx,
+                                ))
+                                .child(bar_btn(
+                                    "find-replace-all-btn",
+                                    "全部",
+                                    |e, w, cx| e.replace_all(&crate::editor::ReplaceAll, w, cx),
+                                    cx,
+                                ))
                         }))
+                        .child(bar_btn(
+                            "find-close-btn",
+                            "\u{2715}",
+                            |e, _, cx| {
+                                e.find = None;
+                                cx.notify();
+                            },
+                            cx,
+                        ))
                         .child(
                             // Measures the bar's rendered height, in window coordinates, without
                             // an extra layout pass: `reveal_caret_at` keeps revealed content below

@@ -31,6 +31,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Bottom-right O(1) document statistics badge showing character and line count (plus selected
+  character count when text is selected).
+- Clickable previous/next (`↑`/`↓`), replace/replace-all, and close (`✕`) buttons with `a/b` match
+  counter in the Find & Replace bar.
 - Middle-mouse-button auto-scrolling (click or hold-drag the middle button to display an anchor
   badge and scroll smoothly at a speed proportional to pointer distance; click or press Esc to
   exit).
