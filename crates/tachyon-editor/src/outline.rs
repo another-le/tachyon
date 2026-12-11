@@ -465,35 +465,30 @@ impl Editor {
                     .child(HEADER_LABEL),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(fold_all_button)
-                    .child(
-                        div()
-                            .id("outline-close")
-                            .flex_none()
-                            .size(theme.scaled(px(20.)))
-                            .rounded(theme.radius_small)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_size(theme.scaled(px(12.)))
-                            .text_color(theme.text.muted)
-                            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                            .child("\u{2715}")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                move |_event: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    close_editor.update(cx, |editor, cx| {
-                                        editor.toggle_outline(&ToggleOutline, window, cx);
-                                    });
-                                },
-                            ),
-                    ),
+                div().flex().items_center().gap_1().children(fold_all_button).child(
+                    div()
+                        .id("outline-close")
+                        .flex_none()
+                        .size(theme.scaled(px(20.)))
+                        .rounded(theme.radius_small)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_size(theme.scaled(px(12.)))
+                        .text_color(theme.text.muted)
+                        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                        .child("\u{2715}")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            move |_event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                close_editor.update(cx, |editor, cx| {
+                                    editor.toggle_outline(&ToggleOutline, window, cx);
+                                });
+                            },
+                        ),
+                ),
             );
 
         let scrollbar_layer = self.outline_scrollbar_layer(cx);
