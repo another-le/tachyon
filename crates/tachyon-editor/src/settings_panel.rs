@@ -387,7 +387,6 @@ impl Editor {
             .child(btn("tb-replace", "替换", false, "editor::Replace", cx))
             .child(btn("tb-heading", "标题", false, "editor::GoToHeading", cx))
             .child(sep())
-            .child(btn("tb-table", "表格", false, "editor::InsertTable", cx))
             .child(btn("tb-source", "源码", is_plain, "editor::ToggleTextMode", cx))
             .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx));
 
