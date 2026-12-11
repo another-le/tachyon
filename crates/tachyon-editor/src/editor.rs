@@ -2110,12 +2110,12 @@ impl Editor {
         }
         let blocks = self.doc.blocks();
         let my_level = match blocks.get(index).map(|b| &b.parsed().kind) {
-            Some(tachyon_md::BlockKind::Heading(level)) => *level,
+            Some(BlockKind::Heading(level)) => *level,
             _ => 7,
         };
         let mut min_level_seen = my_level;
         for i in (0..index).rev() {
-            if let tachyon_md::BlockKind::Heading(level) = blocks[i].parsed().kind
+            if let BlockKind::Heading(level) = blocks[i].parsed().kind
                 && level < min_level_seen
             {
                 if self.folded_headings.contains(&blocks[i].id()) {
@@ -2135,10 +2135,7 @@ impl Editor {
     pub(crate) fn heading_has_section_content(&self, index: usize, level: u8) -> bool {
         let blocks = self.doc.blocks();
         let Some(next) = blocks.get(index + 1) else { return false };
-        !matches!(
-            next.parsed().kind,
-            tachyon_md::BlockKind::Heading(next_level) if next_level <= level
-        )
+        !matches!(next.parsed().kind, BlockKind::Heading(next_level) if next_level <= level)
     }
 
     /// Unfolds any folded ancestor heading containing `offset` so the caret never lands in a
@@ -2150,13 +2147,13 @@ impl Editor {
         let Some(index) = self.doc.block_at(offset) else { return };
         let blocks = self.doc.blocks();
         let my_level = match blocks.get(index).map(|b| &b.parsed().kind) {
-            Some(tachyon_md::BlockKind::Heading(level)) => *level,
+            Some(BlockKind::Heading(level)) => *level,
             _ => 7,
         };
         let mut min_level_seen = my_level;
         let mut unfolded = false;
         for i in (0..index).rev() {
-            if let tachyon_md::BlockKind::Heading(level) = blocks[i].parsed().kind
+            if let BlockKind::Heading(level) = blocks[i].parsed().kind
                 && level < min_level_seen
             {
                 if self.folded_headings.remove(&blocks[i].id()) {

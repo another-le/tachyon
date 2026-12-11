@@ -268,9 +268,8 @@ impl Editor {
             let line_el = if let (true, Some(r)) = (is_folded, range) {
                 let hidden = r.end_line - r.start_line;
                 let close = r.close_char();
-                let trailing_comma = lines
-                    .get(r.end_line)
-                    .is_some_and(|l| l.trim_end().ends_with(','));
+                let trailing_comma =
+                    lines.get(r.end_line).is_some_and(|l| l.trim_end().ends_with(','));
                 let suffix = if trailing_comma {
                     format!(" ... {close},  ({hidden} 行)")
                 } else {

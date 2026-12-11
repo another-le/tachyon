@@ -288,11 +288,8 @@ impl Editor {
         let sep_start = rope.line_to_byte(sep_ix);
         let sep_end = movement::end(rope, sep_start);
         let sep_text = rope.byte_slice(sep_start..sep_end).to_string();
-        let pipes: Vec<usize> = sep_text
-            .bytes()
-            .enumerate()
-            .filter_map(|(i, b)| (b == b'|').then_some(i))
-            .collect();
+        let pipes: Vec<usize> =
+            sep_text.bytes().enumerate().filter_map(|(i, b)| (b == b'|').then_some(i)).collect();
         if col + 1 >= pipes.len() {
             return;
         }

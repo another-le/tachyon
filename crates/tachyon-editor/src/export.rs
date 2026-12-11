@@ -167,7 +167,7 @@ pub(crate) fn add_toc_and_heading_ids(body: &str) -> String {
                 continue;
             }
         }
-        let ch = body[pos..].chars().next().unwrap();
+        let Some(ch) = body[pos..].chars().next() else { break };
         anchored.push(ch);
         pos += ch.len_utf8();
     }

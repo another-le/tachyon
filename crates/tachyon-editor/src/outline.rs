@@ -238,7 +238,7 @@ impl Editor {
                         outline.collapsed = outline
                             .entries
                             .iter()
-                            .filter(|e| e.has_children && e.level >= min_level + 1)
+                            .filter(|e| e.has_children && e.level > min_level)
                             .map(|e| e.block_id)
                             .collect();
                         outline.initialized_fold = true;

@@ -886,9 +886,7 @@ impl Editor {
                         .border_1()
                         .cursor_pointer()
                         .text_size(font_sz)
-                        .when(active, |d| {
-                            d.bg(accent).border_color(accent).text_color(on_accent)
-                        })
+                        .when(active, |d| d.bg(accent).border_color(accent).text_color(on_accent))
                         .when(!active, |d| {
                             d.border_color(border)
                                 .text_color(theme.text.primary)

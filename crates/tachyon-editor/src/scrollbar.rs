@@ -291,12 +291,10 @@ impl Editor {
                                         .max(0.);
                                         let next = (cur + step).clamp(0., max);
                                         if (next - cur).abs() > 0.01 {
-                                            editor
-                                                .list
-                                                .set_offset_from_scrollbar(point(
-                                                    px(0.),
-                                                    px(-next),
-                                                ));
+                                            editor.list.set_offset_from_scrollbar(point(
+                                                px(0.),
+                                                px(-next),
+                                            ));
                                             editor.scrollbar_scrolled(window, cx);
                                             cx.notify();
                                         }
@@ -317,12 +315,10 @@ impl Editor {
                                         .max(0.);
                                         let next = (cur + step).clamp(0., max);
                                         if (next - cur).abs() > 0.01 {
-                                            outline
-                                                .list
-                                                .set_offset_from_scrollbar(point(
-                                                    px(0.),
-                                                    px(-next),
-                                                ));
+                                            outline.list.set_offset_from_scrollbar(point(
+                                                px(0.),
+                                                px(-next),
+                                            ));
                                             cx.notify();
                                         }
                                     }
