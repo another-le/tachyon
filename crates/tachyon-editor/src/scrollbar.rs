@@ -19,8 +19,16 @@ const AUTOSCROLL_DEADZONE: f32 = 10.;
 const THUMB_MIN: f32 = 24.;
 const EDGE: f32 = 12.;
 
+/// Which scrollable list middle-mouse auto-scroll is currently driving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutoScrollTarget {
+    Document,
+    Outline,
+}
+
 /// Active middle-mouse-button auto-scroll state (`None` while inactive, zero cost).
 pub(crate) struct AutoScroll {
+    pub(crate) target: AutoScrollTarget,
     pub(crate) anchor: Point<Pixels>,
     pub(crate) pointer: Point<Pixels>,
     /// True once the pointer moved away from `anchor` while the middle button was held down
@@ -229,9 +237,29 @@ impl Editor {
         )
     }
 
-    /// Toggles middle-mouse-button auto-scroll at `position`. Ignored while a modal/picker is open.
+    /// Toggles middle-mouse-button auto-scroll on the main document at `position`.
     pub(crate) fn toggle_autoscroll(
         &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_autoscroll_for(AutoScrollTarget::Document, position, window, cx);
+    }
+
+    /// Toggles middle-mouse-button auto-scroll on the left outline sidebar at `position`.
+    pub(crate) fn toggle_outline_autoscroll(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_autoscroll_for(AutoScrollTarget::Outline, position, window, cx);
+    }
+
+    fn toggle_autoscroll_for(
+        &mut self,
+        target: AutoScrollTarget,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -249,17 +277,55 @@ impl Editor {
                     .update_in(cx, |editor, window, cx| {
                         let Some(state) = &editor.autoscroll else { return false };
                         let step = autoscroll_step((state.pointer.y - state.anchor.y).as_f32());
+                        let target = state.target;
                         if step.abs() > 0.01 {
-                            let max = editor.list.max_offset_for_scrollbar().y.as_f32();
-                            if max > 0. {
-                                let cur =
-                                    (-editor.list.scroll_px_offset_for_scrollbar().y.as_f32())
+                            match target {
+                                AutoScrollTarget::Document => {
+                                    let max = editor.list.max_offset_for_scrollbar().y.as_f32();
+                                    if max > 0. {
+                                        let cur = (-editor
+                                            .list
+                                            .scroll_px_offset_for_scrollbar()
+                                            .y
+                                            .as_f32())
                                         .max(0.);
-                                let next = (cur + step).clamp(0., max);
-                                if (next - cur).abs() > 0.01 {
-                                    editor.list.set_offset_from_scrollbar(point(px(0.), px(-next)));
-                                    editor.scrollbar_scrolled(window, cx);
-                                    cx.notify();
+                                        let next = (cur + step).clamp(0., max);
+                                        if (next - cur).abs() > 0.01 {
+                                            editor
+                                                .list
+                                                .set_offset_from_scrollbar(point(
+                                                    px(0.),
+                                                    px(-next),
+                                                ));
+                                            editor.scrollbar_scrolled(window, cx);
+                                            cx.notify();
+                                        }
+                                    }
+                                }
+                                AutoScrollTarget::Outline => {
+                                    let Some(outline) = &mut editor.outline else {
+                                        editor.autoscroll = None;
+                                        return false;
+                                    };
+                                    let max = outline.list.max_offset_for_scrollbar().y.as_f32();
+                                    if max > 0. {
+                                        let cur = (-outline
+                                            .list
+                                            .scroll_px_offset_for_scrollbar()
+                                            .y
+                                            .as_f32())
+                                        .max(0.);
+                                        let next = (cur + step).clamp(0., max);
+                                        if (next - cur).abs() > 0.01 {
+                                            outline
+                                                .list
+                                                .set_offset_from_scrollbar(point(
+                                                    px(0.),
+                                                    px(-next),
+                                                ));
+                                            cx.notify();
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -271,8 +337,13 @@ impl Editor {
                 }
             }
         });
-        self.autoscroll =
-            Some(AutoScroll { anchor: position, pointer: position, dragged: false, _task: task });
+        self.autoscroll = Some(AutoScroll {
+            target,
+            anchor: position,
+            pointer: position,
+            dragged: false,
+            _task: task,
+        });
         cx.notify();
     }
 

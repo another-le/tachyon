@@ -224,15 +224,17 @@ impl Editor {
                 let live_parents: HashSet<BlockId> =
                     outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
                 if !outline.initialized_fold {
-                    // First-ever open shows down to level 2 (H1 expanded, H2+ parents collapsed);
-                    // once the user has expanded headings, subsequent opens remember that state.
+                    // First-ever open shows down to two relative heading levels (min_level +
+                    // min_level+1 visible, deeper parents collapsed); once the user clicks Expand
+                    // All, subsequent opens remember that preference.
+                    let min_level = outline.entries.iter().map(|e| e.level).min().unwrap_or(1);
                     outline.collapsed = if outline.start_expanded {
                         HashSet::new()
                     } else {
                         outline
                             .entries
                             .iter()
-                            .filter(|e| e.has_children && e.level >= 2)
+                            .filter(|e| e.has_children && e.level >= min_level + 1)
                             .map(|e| e.block_id)
                             .collect()
                     };
@@ -289,15 +291,7 @@ impl Editor {
         if !outline.collapsed.remove(&id) {
             outline.collapsed.insert(id);
         }
-        let expanded = outline
-            .entries
-            .iter()
-            .any(|e| e.has_children && !outline.collapsed.contains(&e.block_id));
         outline.rebuild_visible();
-        let val = if expanded { "true" } else { "false" };
-        crate::settings::apply_setting(cx, "outline_expanded", val, move |s| {
-            s.outline_expanded = expanded;
-        });
         cx.notify();
     }
 
@@ -623,6 +617,13 @@ impl Editor {
                 .on_mouse_down(MouseButton::Right, |_: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                 })
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|editor, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        editor.toggle_outline_autoscroll(event.position, window, cx);
+                    }),
+                )
                 .child(header)
                 .child(body)
                 .child(resize_handle)
