@@ -31,6 +31,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Document export (`导出` button in the top toolbar) supporting styled HTML (`.html`), unstyled
+  semantic HTML (`.html`), PDF (`.pdf`), and PNG image (`.png`) via the system's headless
+  Edge/Chrome with zero added installer size.
+- Compact top toolbar for common file, search, Markdown, view-mode, and sticky-note actions, keeping
+  the Settings panel focused on persistent preferences and shortcuts.
 - Quick Markdown table generation and editing: "Insert table..." in the command palette /
   right-click menu lets you type `rows x cols` (e.g. `3x4`, or press Enter for `3x3`), Enter
   after a header row adds the separator and first data row, Enter continues new rows, Enter on an

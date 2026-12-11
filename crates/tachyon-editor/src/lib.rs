@@ -6,6 +6,7 @@ mod about;
 mod backup;
 mod disk;
 mod editor;
+mod export;
 mod find;
 mod frame_log;
 mod frame_stats;

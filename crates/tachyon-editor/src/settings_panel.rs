@@ -385,6 +385,7 @@ impl Editor {
             .child(btn("tb-recent", "最近", false, "editor::OpenRecent", cx))
             .child(btn("tb-save", "保存", false, "editor::Save", cx))
             .child(btn("tb-save-as", "另存为", false, "editor::SaveAs", cx))
+            .child(btn("tb-export", "导出", false, "editor::Export", cx))
             .child(sep())
             .child(btn("tb-find", "查找", self.find.is_some(), "editor::Find", cx))
             .child(btn("tb-replace", "替换", false, "editor::Replace", cx))

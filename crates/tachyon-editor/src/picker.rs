@@ -25,6 +25,8 @@ pub(crate) enum Pick {
     File(PathBuf),
     /// Reopens this sticky note (or focuses it), through [`crate::editor::OpenNote`].
     Note(PathBuf),
+    /// Exports the current document (`export.rs`).
+    Export(crate::export::ExportFormat),
 }
 
 pub(crate) struct Item {
@@ -412,7 +414,7 @@ impl Editor {
     pub(crate) fn picker_pick(
         &mut self,
         row: Option<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(picker) = self.picker.take() else { return };
@@ -440,6 +442,9 @@ impl Editor {
                         open(path, cx);
                     }
                 });
+            }
+            Pick::Export(format) => {
+                self.export_as(*format, window, cx);
             }
         }
         cx.notify();

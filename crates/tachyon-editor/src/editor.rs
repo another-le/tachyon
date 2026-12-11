@@ -45,6 +45,7 @@ actions!(
         OpenRecent,
         OpenPreferences,
         InsertTable,
+        Export,
         Replace,
         ReplaceAll,
         FindNext,
@@ -115,6 +116,7 @@ pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec::new("editor::OpenRecent", "打开最近文件", "文件", "secondary-r"),
     ShortcutSpec::new("editor::Save", "保存", "文件", "secondary-s"),
     ShortcutSpec::new("editor::SaveAs", "另存为", "文件", "secondary-shift-s"),
+    ShortcutSpec::new("editor::Export", "导出文档", "文件", ""),
     ShortcutSpec::new("editor::CloseWindow", "关闭窗口", "文件", "secondary-w"),
     ShortcutSpec::new("tachyon::Quit", "退出", "文件", "secondary-q"),
     ShortcutSpec::new("editor::Undo", "撤销", "编辑与查找", "secondary-z"),
@@ -314,6 +316,7 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
         KeyBinding::new(k, OpenPreferences, c)
     });
     bind("editor::InsertTable", &[], |k, c| KeyBinding::new(k, InsertTable, c));
+    bind("editor::Export", &[], |k, c| KeyBinding::new(k, Export, c));
     bind("editor::ToggleOutline", &[], |k, c| KeyBinding::new(k, ToggleOutline, c));
     bind("editor::Replace", &["ctrl-h", "cmd-alt-f"], |k, c| KeyBinding::new(k, Replace, c));
     bind("editor::FindNext", &["f3", "secondary-g"], |k, c| KeyBinding::new(k, FindNext, c));

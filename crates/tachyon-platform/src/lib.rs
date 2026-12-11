@@ -586,6 +586,141 @@ impl Client {
     }
 }
 
+/// Locates a system Chromium-based browser (Microsoft Edge or Google Chrome) for headless
+/// HTML-to-PDF and HTML-to-PNG export without bundling any browser engine.
+fn find_headless_browser() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut candidates = Vec::new();
+        for env_var in ["PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"] {
+            if let Ok(base) = std::env::var(env_var) {
+                let p = std::path::PathBuf::from(&base);
+                candidates.push(
+                    p.join("Microsoft").join("Edge").join("Application").join("msedge.exe"),
+                );
+                candidates
+                    .push(p.join("Google").join("Chrome").join("Application").join("chrome.exe"));
+            }
+        }
+        candidates.into_iter().find(|p| p.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let candidates = [
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ];
+        candidates.iter().map(std::path::PathBuf::from).find(|p| p.is_file())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let names = ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"];
+        if let Ok(path_var) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                for name in names {
+                    let candidate = dir.join(name);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Converts a local filesystem path into a `file:///` URL safe for headless browser CLI args.
+fn file_url(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let trimmed = raw.strip_prefix("//?/").unwrap_or(&raw);
+    let mut encoded = String::with_capacity(trimmed.len() + 16);
+    if trimmed.starts_with('/') {
+        encoded.push_str("file://");
+    } else {
+        encoded.push_str("file:///");
+    }
+    for byte in trimmed.bytes() {
+        match byte {
+            b' ' => encoded.push_str("%20"),
+            b'#' => encoded.push_str("%23"),
+            b'%' => encoded.push_str("%25"),
+            b'?' => encoded.push_str("%3F"),
+            0x80..=0xFF => encoded.push_str(&format!("%{byte:02X}")),
+            _ => encoded.push(byte as char),
+        }
+    }
+    encoded
+}
+
+fn run_headless(args: &[String]) -> io::Result<()> {
+    let browser = find_headless_browser().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "未找到 Microsoft Edge 或 Google Chrome，无法导出 PDF/图片",
+        )
+    })?;
+    let mut cmd = std::process::Command::new(browser);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let msg = stderr.lines().last().unwrap_or("headless export failed").trim();
+        return Err(io::Error::other(msg.to_owned()));
+    }
+    Ok(())
+}
+
+/// Renders a local HTML file to a PDF at `pdf_path` via the system's headless Edge/Chrome.
+pub fn export_html_to_pdf(
+    html_path: &std::path::Path,
+    pdf_path: &std::path::Path,
+) -> io::Result<()> {
+    let args = vec![
+        "--headless".to_owned(),
+        "--disable-gpu".to_owned(),
+        "--no-pdf-header-footer".to_owned(),
+        format!("--print-to-pdf={}", pdf_path.display()),
+        file_url(html_path),
+    ];
+    run_headless(&args)?;
+    if !pdf_path.is_file() {
+        return Err(io::Error::other("PDF 文件未生成"));
+    }
+    Ok(())
+}
+
+/// Renders a local HTML file to a PNG image at `png_path` via the system's headless Edge/Chrome.
+pub fn export_html_to_png(
+    html_path: &std::path::Path,
+    png_path: &std::path::Path,
+    height_px: u32,
+) -> io::Result<()> {
+    let height = height_px.clamp(900, 16000);
+    let args = vec![
+        "--headless".to_owned(),
+        "--disable-gpu".to_owned(),
+        "--hide-scrollbars".to_owned(),
+        format!("--window-size=980,{height}"),
+        format!("--screenshot={}", png_path.display()),
+        file_url(html_path),
+    ];
+    run_headless(&args)?;
+    if !png_path.is_file() {
+        return Err(io::Error::other("PNG 图片未生成"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -684,5 +819,11 @@ mod tests {
         assert_eq!(windows_virtual_key('9'), VK_9);
         assert_eq!(windows_virtual_key('A'), VK_A);
         assert_eq!(windows_virtual_key('Z'), VK_Z);
+    }
+
+    #[test]
+    fn file_url_encodes_spaces_and_windows_separators() {
+        let url = file_url(std::path::Path::new(r"C:\Users\me\my note #1.html"));
+        assert_eq!(url, "file:///C:/Users/me/my%20note%20%231.html");
     }
 }

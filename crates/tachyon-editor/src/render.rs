@@ -186,6 +186,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::open_recent))
             .on_action(cx.listener(Self::open_preferences))
             .on_action(cx.listener(Self::insert_table))
+            .on_action(cx.listener(Self::export_action))
             .on_action(cx.listener(Self::replace_bar))
             .on_action(cx.listener(Self::replace_all))
             .on_action(cx.listener(Self::find_next))
