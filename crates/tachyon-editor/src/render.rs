@@ -1011,16 +1011,17 @@ impl Editor {
         let pos = self.context_menu?;
         let theme = &self.theme;
         let in_table = self.caret_in_table();
+        let has_selection = !self.selection.is_empty();
         let menu_w = px(176.);
-        let menu_h = if in_table { px(196.) } else { px(136.) };
+        let menu_h = px(44.)
+            + if in_table { px(38.) } else { px(0.) }
+            + if has_selection { px(32.) } else { px(0.) };
         let left = pos.x.min((viewport.width - menu_w - px(8.)).max(px(8.))).max(px(8.));
         let top = pos.y.min((viewport.height - menu_h - px(8.)).max(px(8.))).max(px(8.));
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
         let radius = theme.radius_small;
         let font_sz = theme.scaled(px(13.));
-        let is_plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
-        let is_locked = self.locked;
 
         let item = |id: &'static str,
                     label: &'static str,
@@ -1145,24 +1146,14 @@ impl Editor {
                             }
                             row
                         }))
-                        .child(item(
-                            "ctx-copy-html",
-                            "复制为 HTML",
-                            |e, w, cx| e.copy_as_html(&crate::editor::CopyAsHtml, w, cx),
-                            cx,
-                        ))
-                        .child(item(
-                            "ctx-toggle-source",
-                            if is_plain { "切换 Markdown 模式" } else { "切换源码模式" },
-                            |e, w, cx| e.toggle_text_mode(&crate::editor::ToggleTextMode, w, cx),
-                            cx,
-                        ))
-                        .child(item(
-                            "ctx-toggle-view",
-                            if is_locked { "退出预览模式" } else { "切换预览模式" },
-                            |e, w, cx| e.toggle_view_mode(&crate::editor::ToggleViewMode, w, cx),
-                            cx,
-                        )),
+                        .children(has_selection.then(|| {
+                            item(
+                                "ctx-copy-html",
+                                "复制为 HTML",
+                                |e, w, cx| e.copy_as_html(&crate::editor::CopyAsHtml, w, cx),
+                                cx,
+                            )
+                        })),
                 )
                 .into_any_element(),
         )
