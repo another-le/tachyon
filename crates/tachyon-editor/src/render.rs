@@ -259,6 +259,7 @@ impl Render for Editor {
                 }),
             )
             .children(self.note_header(cx))
+            .children(self.top_toolbar(cx))
             .children(self.mode_notice())
             .child(
                 div()

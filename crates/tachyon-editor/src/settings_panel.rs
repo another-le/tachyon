@@ -328,84 +328,142 @@ impl Editor {
         .detach();
     }
 
-    /// Bottom-left floating toolbar containing the `☰ 目录` (when closed) and `⚙ 设置` buttons.
-    /// Absent in sticky notes.
-    pub(crate) fn corner_toolbar(
-        &self,
-        sidebar_width: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// Compact top toolbar for common file, search, and Markdown actions, plus the Settings button.
+    /// Absent in sticky notes (which have their own compact header).
+    pub(crate) fn top_toolbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.is_note() {
             return None;
         }
         let theme = &self.theme;
         let hover_bg = theme.surface.code;
-        let hover_fg = theme.text.primary;
-        let raised = theme.surface.raised;
-        let border = theme.border.control;
+        let primary = theme.text.primary;
         let muted = theme.text.muted;
+        let accent = theme.accent;
+        let on_accent = theme.text.on_accent;
         let radius = theme.radius_small;
         let font_sz = theme.scaled(px(12.));
-        let editor_outline = cx.entity();
-        let editor_settings = cx.entity();
+        let is_plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
+        let is_locked = self.locked;
+        let settings_open = self.settings_panel.is_some();
 
-        let mut bar = div()
-            .id("corner-toolbar")
-            .absolute()
-            .bottom_3()
-            .left(sidebar_width + px(12.))
+        let btn = |id: &'static str,
+                   label: &'static str,
+                   active: bool,
+                   action: &'static str,
+                   cx: &mut Context<Self>| {
+            let ed = cx.entity();
+            div()
+                .id(id)
+                .px_2()
+                .py_0p5()
+                .rounded(radius)
+                .cursor_pointer()
+                .text_size(font_sz)
+                .when(active, |d| {
+                    d.bg(accent).text_color(on_accent).font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!active, |d| {
+                    d.text_color(muted).hover(move |s| s.bg(hover_bg).text_color(primary))
+                })
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    ed.update(cx, |editor, cx| editor.run_panel_action(action, false, window, cx));
+                })
+        };
+
+        let sep = || div().w(px(1.)).h(px(14.)).mx_1().bg(theme.border.subtle);
+
+        let left = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_2();
+            .gap_0p5()
+            .overflow_hidden()
+            .child(btn("tb-new", "新建", false, "tachyon::NewWindow", cx))
+            .child(btn("tb-open", "打开", false, "tachyon::Open", cx))
+            .child(btn("tb-recent", "最近", false, "editor::OpenRecent", cx))
+            .child(btn("tb-save", "保存", false, "editor::Save", cx))
+            .child(btn("tb-save-as", "另存为", false, "editor::SaveAs", cx))
+            .child(sep())
+            .child(btn("tb-find", "查找", self.find.is_some(), "editor::Find", cx))
+            .child(btn("tb-replace", "替换", false, "editor::Replace", cx))
+            .child(sep())
+            .child(btn("tb-table", "表格", false, "editor::InsertTable", cx))
+            .child(btn("tb-html", "复制HTML", false, "editor::CopyAsHtml", cx))
+            .child(btn("tb-source", "源码", is_plain, "editor::ToggleTextMode", cx))
+            .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx));
 
-        if self.outline.is_none() {
-            bar = bar.child(
-                div()
-                    .id("outline-open-button")
-                    .px_2()
-                    .py_1()
-                    .rounded(radius)
-                    .bg(raised)
-                    .border_1()
-                    .border_color(border)
-                    .text_size(font_sz)
-                    .text_color(muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                    .child("\u{2630} Outline")
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        editor_outline.update(cx, |editor, cx| {
-                            editor.toggle_outline(&crate::editor::ToggleOutline, window, cx);
-                        });
-                    }),
-            );
-        }
+        let right = div().flex_none().child(btn(
+            "tb-settings",
+            "\u{2699} 设置",
+            settings_open,
+            "editor::OpenPreferences",
+            cx,
+        ));
 
-        bar = bar.child(
+        Some(
             div()
-                .id("settings-open-button")
+                .id("top-toolbar")
+                .w_full()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .bg(theme.surface.raised)
+                .border_b_1()
+                .border_color(theme.border.subtle)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(left)
+                .child(right)
+                .into_any_element(),
+        )
+    }
+
+    /// Bottom-left floating button to open the outline sidebar when closed. Absent in sticky notes.
+    pub(crate) fn corner_toolbar(
+        &self,
+        sidebar_width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.is_note() || self.outline.is_some() {
+            return None;
+        }
+        let theme = &self.theme;
+        let hover_bg = theme.surface.code;
+        let hover_fg = theme.text.primary;
+        let editor_outline = cx.entity();
+        Some(
+            div()
+                .id("outline-open-button")
+                .absolute()
+                .bottom_3()
+                .left(sidebar_width + px(12.))
                 .px_2()
                 .py_1()
-                .rounded(radius)
-                .bg(raised)
+                .rounded(theme.radius_small)
+                .bg(theme.surface.raised)
                 .border_1()
-                .border_color(border)
-                .text_size(font_sz)
-                .text_color(muted)
+                .border_color(theme.border.control)
+                .text_size(theme.scaled(px(12.)))
+                .text_color(theme.text.muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child("\u{2699} 设置")
+                .child("\u{2630} Outline")
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    editor_settings.update(cx, |editor, cx| {
-                        editor.open_preferences(&OpenPreferences, window, cx);
+                    editor_outline.update(cx, |editor, cx| {
+                        editor.toggle_outline(&crate::editor::ToggleOutline, window, cx);
                     });
-                }),
-        );
-
-        Some(bar.into_any_element())
+                })
+                .into_any_element(),
+        )
     }
 
     /// Renders the centered Chinese 6-module Settings modal when open.
@@ -1182,60 +1240,6 @@ impl Editor {
         let hot_exit = settings.hot_exit;
         let restore_session = settings.restore_session;
 
-        let file_actions = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_2()
-            .child(self.action_btn(
-                "act-new-win",
-                "新建窗口",
-                |e, w, cx| e.run_panel_action("tachyon::NewWindow", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-open",
-                "打开文件...",
-                |e, w, cx| e.run_panel_action("tachyon::Open", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-recent",
-                "打开最近文件...",
-                |e, w, cx| e.run_panel_action("editor::OpenRecent", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-save",
-                "保存",
-                |e, w, cx| e.run_panel_action("editor::Save", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-save-as",
-                "另存为...",
-                |e, w, cx| e.run_panel_action("editor::SaveAs", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-find",
-                "查找",
-                |e, w, cx| e.run_panel_action("editor::Find", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-replace",
-                "替换",
-                |e, w, cx| e.run_panel_action("editor::Replace", true, w, cx),
-                cx,
-            ))
-            .child(self.action_btn(
-                "act-close",
-                "关闭窗口",
-                |e, w, cx| e.run_panel_action("editor::CloseWindow", true, w, cx),
-                cx,
-            ));
-
         div()
             .flex()
             .flex_col()
@@ -1271,8 +1275,6 @@ impl Editor {
                     cx,
                 ),
             ))
-            .child(self.section_title("常用操作"))
-            .child(div().pt_1().child(file_actions))
             .into_any_element()
     }
 
