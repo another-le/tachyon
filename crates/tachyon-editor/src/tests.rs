@@ -4427,13 +4427,20 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()), vec![(1, "Top".to_owned())]);
 
-    // Drag-resizing clamps within [160, 480] logical pixels.
+    // Drag-resizing clamps within [160, 480] logical pixels; dragging past 80px closes it.
     editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(310.), cx));
     assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 310.);
-    editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(80.), cx));
+    editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(100.), cx));
     assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 160.);
     editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(900.), cx));
     assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 480.);
+    editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(60.), cx));
+    assert!(!editor.read_with(cx, |e, _| e.outline_open()), "dragging far left closes outline");
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_width_px),
+        480.,
+        "previous width is preserved for the next open"
+    );
 
     // Dragging the Markdown content column edge resizes `content_width` symmetrically.
     editor.update(cx, |e, cx| {

@@ -24,8 +24,8 @@ All notable user-visible changes are recorded here. The format follows
   outline" in the command palette) listing the document's headings indented by level, defaulting to
   all collapsed with a header `Expand`/`Collapse` all button and per-heading subtree folding
   (`▾`/`▸`), highlighting the current section, jumping to any heading on click, scrolling with a
-  draggable scrollbar thumb, and dragging its right edge to resize width. Closed by default so
-  start-up and distraction-free editing are unaffected.
+  draggable scrollbar thumb, and dragging its right edge to resize width (or dragging far left to
+  close it). Closed by default so start-up and distraction-free editing are unaffected.
 - Draggable left and right edges on the centered Markdown content column so you can adjust
   `content_width` directly by dragging, automatically saved to `settings.toml`.
 - Typing Markdown syntax delimiters (`` ` ``, `*`, `_`, `~`, `=`, `$`, `[`, `(`, `{`, `"`, `'`)

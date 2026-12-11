@@ -29,6 +29,9 @@ pub(crate) const DEFAULT_OUTLINE_WIDTH: f32 = 240.;
 const OUTLINE_WIDTH_MIN: f32 = 160.;
 const OUTLINE_WIDTH_MAX: f32 = 480.;
 
+/// Dragging the sidebar's right edge left past this logical width closes the sidebar.
+const OUTLINE_CLOSE_THRESHOLD: f32 = 80.;
+
 /// Maximum fraction of the window width the sidebar may take in a narrow window.
 const OUTLINE_MAX_SHARE: f32 = 0.4;
 
@@ -304,10 +307,16 @@ impl Editor {
     }
 
     /// Updates `outline_width_px` while the user drags the right border of the sidebar.
+    /// Dragging left past [`OUTLINE_CLOSE_THRESHOLD`] closes the sidebar while preserving its
+    /// previous width for the next time it opens.
     pub(crate) fn outline_resize_to(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
-        let width = (pointer_x.as_f32() / self.theme.zoom)
-            .clamp(OUTLINE_WIDTH_MIN, OUTLINE_WIDTH_MAX)
-            .round();
+        let raw_width = pointer_x.as_f32() / self.theme.zoom;
+        if raw_width < OUTLINE_CLOSE_THRESHOLD {
+            self.outline = None;
+            cx.notify();
+            return;
+        }
+        let width = raw_width.clamp(OUTLINE_WIDTH_MIN, OUTLINE_WIDTH_MAX).round();
         if (width - self.outline_width_px).abs() > f32::EPSILON {
             self.outline_width_px = width;
             cx.notify();
