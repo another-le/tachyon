@@ -3,8 +3,9 @@
 //! Nothing here runs until the panel opens, and its state is dropped when it closes.
 
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, Pixels, PromptLevel, Size,
-    Window, div, prelude::*, px, rgba,
+    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    PromptLevel, ScrollHandle, ScrollWheelEvent, Size, Window, canvas, div, point, prelude::*, px,
+    rgba,
 };
 
 use crate::editor::{
@@ -58,13 +59,17 @@ pub(crate) struct ValueEditState {
 }
 
 /// Live state of the open Settings panel; `None` on `Editor` while closed.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct SettingsPanelState {
     pub(crate) tab: SettingsTab,
     pub(crate) editing: Option<ValueEditState>,
     /// Action ID currently listening for a keystroke in the Shortcuts tab.
     pub(crate) recording_shortcut: Option<&'static str>,
     pub(crate) shortcut_error: Option<String>,
+    /// Independent scroll state for the right-hand settings body and its draggable thumb.
+    pub(crate) scroll: ScrollHandle,
+    pub(crate) scrollbar_dragging: bool,
+    pub(crate) scrollbar_drag_offset: Pixels,
 }
 
 impl SettingsPanelState {
@@ -74,6 +79,9 @@ impl SettingsPanelState {
             editing: None,
             recording_shortcut: None,
             shortcut_error: None,
+            scroll: ScrollHandle::new(),
+            scrollbar_dragging: false,
+            scrollbar_drag_offset: px(0.),
         }
     }
 }
@@ -110,6 +118,59 @@ impl Editor {
     /// Closes the Settings panel (if open).
     pub(crate) fn close_settings_panel(&mut self, cx: &mut Context<Self>) {
         if self.settings_panel.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn settings_scrollbar_drag_started(&mut self, pointer_y: Pixels, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.settings_panel else { return };
+        let bounds = panel.scroll.bounds();
+        let viewport_h = bounds.size.height.as_f32();
+        let max_y = panel.scroll.max_offset().y.as_f32();
+        if max_y <= 1. || viewport_h <= 0. {
+            return;
+        }
+        let scroll_y = (-panel.scroll.offset().y.as_f32()).max(0.);
+        let Some((thumb_y, thumb_h)) =
+            crate::scrollbar::thumb_geom(viewport_h, viewport_h + max_y, scroll_y)
+        else {
+            return;
+        };
+        let thumb_top = bounds.origin.y.as_f32() + thumb_y;
+        panel.scrollbar_drag_offset =
+            px(crate::scrollbar::grab_offset(pointer_y.as_f32(), thumb_top, thumb_h));
+        panel.scrollbar_dragging = true;
+        self.settings_scrollbar_drag_to(pointer_y, cx);
+    }
+
+    fn settings_scrollbar_drag_to(&mut self, pointer_y: Pixels, cx: &mut Context<Self>) {
+        let Some(panel) = &self.settings_panel else { return };
+        let bounds = panel.scroll.bounds();
+        let viewport_h = bounds.size.height.as_f32();
+        let max_y = panel.scroll.max_offset().y.as_f32();
+        if max_y <= 1. || viewport_h <= 0. {
+            return;
+        }
+        let scroll_y = (-panel.scroll.offset().y.as_f32()).max(0.);
+        let Some((_, thumb_h)) =
+            crate::scrollbar::thumb_geom(viewport_h, viewport_h + max_y, scroll_y)
+        else {
+            return;
+        };
+        let track = (viewport_h - thumb_h).max(1.);
+        let rel = (pointer_y - bounds.origin.y - panel.scrollbar_drag_offset)
+            .as_f32()
+            .clamp(0., track);
+        let new_scroll = (rel / track) * max_y;
+        panel.scroll.set_offset(point(px(0.), px(-new_scroll)));
+        cx.notify();
+    }
+
+    pub(crate) fn settings_scrollbar_drag_ended(&mut self, cx: &mut Context<Self>) {
+        if let Some(panel) = &mut self.settings_panel
+            && panel.scrollbar_dragging
+        {
+            panel.scrollbar_dragging = false;
             cx.notify();
         }
     }
@@ -360,14 +421,14 @@ impl Editor {
         let editor_close_bg = editor.clone();
         let editor_close_btn = editor.clone();
 
-        let modal_w = px(740.).min((viewport.width - px(32.)).max(px(360.)));
-        let modal_h = px(540.).min((viewport.height - px(48.)).max(px(300.)));
+        let modal_w = px(880.).min((viewport.width - px(24.)).max(px(360.)));
+        let modal_h = px(620.).min((viewport.height - px(32.)).max(px(300.)));
         let hover_bg = theme.surface.code;
         let hover_fg = theme.text.primary;
 
         let nav = SettingsTab::ALL.iter().fold(
             div()
-                .w(px(164.))
+                .w(px(156.))
                 .flex_none()
                 .h_full()
                 .bg(theme.surface.canvas)
@@ -405,6 +466,8 @@ impl Editor {
                                     p.editing = None;
                                     p.recording_shortcut = None;
                                     p.shortcut_error = None;
+                                    p.scrollbar_dragging = false;
+                                    p.scroll.set_offset(point(px(0.), px(0.)));
                                 }
                                 cx.notify();
                             });
@@ -468,6 +531,67 @@ impl Editor {
                     }),
             );
 
+        let scroll_handle = panel.scroll.clone();
+        let scroll_bounds = scroll_handle.bounds();
+        let viewport_h = scroll_bounds.size.height.as_f32();
+        let max_y = scroll_handle.max_offset().y.as_f32();
+        let scroll_y = (-scroll_handle.offset().y.as_f32()).max(0.);
+        let scrollbar_dragging = panel.scrollbar_dragging;
+        let ed_sb = editor.clone();
+        let ed_sb_move = editor.clone();
+        let thumb_color = if scrollbar_dragging { theme.accent } else { theme.border.control };
+        let thumb_hover = theme.text.muted;
+        let scrollbar_layer = (max_y > 1. && viewport_h > 0.)
+            .then(|| crate::scrollbar::thumb_geom(viewport_h, viewport_h + max_y, scroll_y))
+            .flatten()
+            .map(|(thumb_y, thumb_h)| {
+                div()
+                    .id("settings-scrollbar")
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .w(px(12.))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        ed_sb.update(cx, |editor, cx| {
+                            editor.settings_scrollbar_drag_started(event.position.y, cx);
+                        });
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(3.))
+                            .top(px(thumb_y))
+                            .w(px(6.))
+                            .h(px(thumb_h))
+                            .rounded(px(3.))
+                            .bg(thumb_color)
+                            .hover(move |s| s.bg(thumb_hover)),
+                    )
+            });
+
+        let drag_tracker = canvas(
+            |_, _, _| (),
+            move |_, _, window, _cx| {
+                let ed_sb_move = ed_sb_move.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.bubble() || event.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    ed_sb_move.update(cx, |editor, cx| {
+                        if editor.settings_panel.as_ref().is_some_and(|p| p.scrollbar_dragging) {
+                            cx.stop_propagation();
+                            editor.settings_scrollbar_drag_to(event.position.y, cx);
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+
         let modal = div()
             .id("settings-modal")
             .w(modal_w)
@@ -491,32 +615,49 @@ impl Editor {
             .child(
                 div().flex_1().min_h_0().w_full().flex().flex_row().child(nav).child(
                     div()
-                        .id("settings-panel-body")
+                        .relative()
                         .flex_1()
+                        .min_w_0()
                         .min_h_0()
                         .h_full()
-                        .overflow_y_scroll()
-                        .p_4()
                         .flex()
                         .flex_col()
-                        .gap_3()
-                        .child(body_content),
+                        .child(
+                            div()
+                                .id("settings-panel-body")
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .w_full()
+                                .h_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll_handle)
+                                .p_4()
+                                .pr_5()
+                                .child(div().w_full().min_w_0().child(body_content)),
+                        )
+                        .children(scrollbar_layer),
                 ),
             );
 
         Some(
             div()
                 .id("settings-backdrop")
+                .occlude()
                 .absolute()
                 .inset_0()
                 .bg(rgba(0x00000048))
                 .flex()
                 .items_center()
                 .justify_center()
+                .on_scroll_wheel(|_: &ScrollWheelEvent, _, cx| {
+                    cx.stop_propagation();
+                })
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     editor_close_bg.update(cx, |editor, cx| editor.close_settings_panel(cx));
                 })
+                .child(drag_tracker)
                 .child(modal)
                 .into_any_element(),
         )
@@ -545,13 +686,14 @@ impl Editor {
             .border_color(self.theme.border.subtle)
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_3()
+            .gap_2()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(180.))
                     .flex()
                     .flex_col()
                     .gap_0p5()

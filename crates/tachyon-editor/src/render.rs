@@ -244,6 +244,7 @@ impl Render for Editor {
                     editor.scrollbar_drag_ended(window, cx);
                     editor.outline_drag_ended(cx);
                     editor.content_resize_ended(cx);
+                    editor.settings_scrollbar_drag_ended(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -254,6 +255,7 @@ impl Render for Editor {
                     editor.scrollbar_drag_ended(window, cx);
                     editor.outline_drag_ended(cx);
                     editor.content_resize_ended(cx);
+                    editor.settings_scrollbar_drag_ended(cx);
                 }),
             )
             .children(self.note_header(cx))
