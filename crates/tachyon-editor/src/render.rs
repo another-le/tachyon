@@ -611,8 +611,9 @@ impl Editor {
         } else if picker.table_input {
             Some(match &picker.problem {
                 Some(problem) => problem.clone(),
-                None => "Enter rows x cols (e.g. 3x4; press Enter for 3x3). Escape cancels."
-                    .to_owned(),
+                None => {
+                    "Enter rows x cols (e.g. 3x4; press Enter for 3x3). Escape cancels.".to_owned()
+                }
             })
         } else if picker.items.is_empty() {
             Some(picker.empty.to_owned())

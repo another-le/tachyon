@@ -33,18 +33,16 @@ pub(crate) fn parse_dimensions(input: &str) -> Result<(usize, usize), String> {
         return Ok((DEFAULT_ROWS, DEFAULT_COLS));
     }
     let parts: Vec<&str> = trimmed
-        .split(|c: char| matches!(c, 'x' | 'X' | '*' | '\u{00d7}' | ',' | ' ' | '\t'))
+        .split(['x', 'X', '*', '\u{00d7}', ',', ' ', '\t'])
         .filter(|s| !s.is_empty())
         .collect();
     if parts.len() != 2 {
         return Err(format!("Enter rows x cols, e.g. 3x4 (1-{MAX_ROWS} rows, 1-{MAX_COLS} cols)"));
     }
-    let rows: usize = parts[0]
-        .parse()
-        .map_err(|_| format!("Rows must be a number from 1 to {MAX_ROWS}"))?;
-    let cols: usize = parts[1]
-        .parse()
-        .map_err(|_| format!("Columns must be a number from 1 to {MAX_COLS}"))?;
+    let rows: usize =
+        parts[0].parse().map_err(|_| format!("Rows must be a number from 1 to {MAX_ROWS}"))?;
+    let cols: usize =
+        parts[1].parse().map_err(|_| format!("Columns must be a number from 1 to {MAX_COLS}"))?;
     if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLS).contains(&cols) {
         return Err(format!("Use 1-{MAX_ROWS} rows and 1-{MAX_COLS} cols (e.g. 3x4)"));
     }
@@ -175,11 +173,8 @@ impl Editor {
         } else {
             "\n\n"
         };
-        let suffix = if range.end < self.doc.len() && rope.byte(range.end) == b'\n' {
-            "\n"
-        } else {
-            "\n\n"
-        };
+        let suffix =
+            if range.end < self.doc.len() && rope.byte(range.end) == b'\n' { "\n" } else { "\n\n" };
         let inserted = format!("{prefix}{table}{suffix}");
         let caret = start + prefix.len() + caret_in_table;
         self.replace_selection_with(range, &inserted, cx);
