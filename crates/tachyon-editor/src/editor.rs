@@ -1287,6 +1287,18 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // In Markdown mode, clicking blank space (margins, gaps, or below the document) never
+        // switches a block into raw source mode; if a block is currently raw, leave editing so
+        // the document renders cleanly. Only clicking actual text activates raw mode.
+        if self.doc.mode() == DocMode::Markdown {
+            if self.editing {
+                self.editing = false;
+                self.marked = None;
+                self.update_active();
+                cx.notify();
+            }
+            return;
+        }
         if self.doc.blocks().is_empty() {
             return self.mouse_down(0, modifiers, click_count, window, cx);
         }

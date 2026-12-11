@@ -11,6 +11,9 @@ All notable user-visible changes are recorded here. The format follows
 - Each launch now opens as an independent process by default (no background resident single-instance
   daemon unless explicitly requested with `--resident` / `--background`), so multiple Markdown files
   can be opened independently and closing the window exits cleanly.
+- Clicking blank space (margins, gaps, below the document, or past the end of a rendered line) in
+  Markdown mode no longer switches a block into raw source mode and instead leaves editing so the
+  document stays rendered; only clicking directly on text opens the raw editing card.
 - Clicking a Markdown block to edit it raw no longer shows an extra blank line below the block's
   content from its trailing block-separator newline; pressing Enter or moving the caret onto a
   blank line or the end of the file still shows that line as before.

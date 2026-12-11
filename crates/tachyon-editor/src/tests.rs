@@ -522,11 +522,11 @@ fn double_click_selects_a_word(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn clicking_below_the_last_block_puts_the_caret_at_the_end(cx: &mut TestAppContext) {
+fn clicking_below_the_last_block_puts_the_caret_at_the_end_in_plain_mode(cx: &mut TestAppContext) {
     let (editor, cx) = open(THREE_PARAGRAPHS, cx);
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
     let last = editor.read_with(cx, |e, _| e.document().blocks().len() - 1);
-    // `window_item_bounds` is one-frame-stale (see its own doc comment): paint a second frame
-    // so it reflects the blocks this frame actually drew, not the empty range from the first.
     editor.update(cx, |e, cx| e.move_to(0, false, cx));
     cx.run_until_parked();
     let bounds = editor
@@ -542,14 +542,14 @@ fn clicking_below_the_last_block_puts_the_caret_at_the_end(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn clicking_in_the_left_margin_activates_the_nearest_rendered_block(cx: &mut TestAppContext) {
+fn clicking_in_blank_margin_exits_raw_mode_in_markdown(cx: &mut TestAppContext) {
     let (editor, cx) = open(THREE_PARAGRAPHS, cx);
     editor.update(cx, |e, cx| e.move_to(find("alpha"), false, cx));
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.active_block()), Some(0));
 
-    // Block 1 ("gamma delta") is rendered, not active: a click in its row's left margin, well
-    // outside the centered content column, should land on it at its (only) line.
+    // Clicking in the left margin beside block 1 does not switch block 1 to raw mode; instead
+    // it leaves raw mode so the whole document renders cleanly.
     let bounds = editor
         .read_with(cx, |e, _| e.window_item_bounds.get(&1).copied())
         .expect("second block rendered");
@@ -557,20 +557,21 @@ fn clicking_in_the_left_margin_activates_the_nearest_rendered_block(cx: &mut Tes
     cx.simulate_click(point, gpui::Modifiers::none());
     cx.run_until_parked();
 
-    assert_eq!(editor.read_with(cx, |e, _| e.active_block()), Some(1));
-    assert_eq!(selection(&editor, cx), find("gamma")..find("gamma"));
+    assert_eq!(editor.read_with(cx, |e, _| e.active_block()), None);
 }
 
 #[gpui::test]
-fn clicking_beside_a_wrapped_row_lands_near_that_row(cx: &mut TestAppContext) {
+fn clicking_beside_a_wrapped_row_lands_near_that_row_in_plain_mode(cx: &mut TestAppContext) {
     // One long single-line paragraph: wide enough windows wrap it into many visual rows.
     let doc = "word ".repeat(400);
     let (editor, cx) = open(&doc, cx);
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
     editor.update(cx, |e, cx| e.move_to(0, false, cx));
     cx.run_until_parked();
     let bounds =
         editor.read_with(cx, |e, _| e.window_item_bounds.get(&0).copied()).expect("block rendered");
-    let line_height = editor.read_with(cx, |e, _| e.theme.text_size * 1.6);
+    let line_height = editor.read_with(cx, |e, _| e.theme.code_size * 1.45);
 
     // Both clicks are in the left margin (well left of the centered content column), so the
     // horizontal column is 0 for each; only the row differs.
@@ -592,24 +593,20 @@ fn clicking_beside_a_wrapped_row_lands_near_that_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn clicking_just_left_of_the_text_in_a_wide_window_lands_at_the_line_start(
-    cx: &mut TestAppContext,
-) {
+fn clicking_just_left_of_the_text_in_plain_mode_lands_at_the_line_start(cx: &mut TestAppContext) {
     let doc = "one two three\n";
     let (editor, cx) = open(doc, cx);
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
     editor.update(cx, |e, cx| e.move_to(0, false, cx));
     cx.run_until_parked();
     let bounds =
         editor.read_with(cx, |e, _| e.window_item_bounds.get(&0).copied()).expect("block rendered");
     let content_width = editor.read_with(cx, |e, _| e.theme.content_width);
 
-    // The same insets `render_block`'s centered content column (`px_4`, at the test window's
-    // default zoom `rem` of `BASE_REM_SIZE`) and the active block's raw card
-    // (`crate::render::RAW_INSET`, less its 1 px border) add around the text.
     let rem = gpui::px(16.);
-    let raw_inset = crate::render::RAW_INSET - gpui::px(1.);
     let column_left = bounds.left() + (bounds.size.width - content_width) / 2.;
-    let text_start_x = column_left + rem + raw_inset;
+    let text_start_x = column_left + rem;
     assert!(
         text_start_x - bounds.left() > gpui::px(50.),
         "the window is wide enough to actually center the column: {text_start_x:?}"

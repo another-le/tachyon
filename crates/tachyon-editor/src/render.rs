@@ -1866,7 +1866,24 @@ fn with_mouse(
     let editor: Entity<Editor> = cx.entity();
     let (down_layout, down_target, down_editor) = (layout.clone(), target.clone(), editor.clone());
     el.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-        let (Ok(index) | Err(index)) = down_layout.index_for_position(event.position);
+        let hit = down_layout.index_for_position(event.position);
+        // On rendered Markdown text, clicking blank space past the end of a line (`Err`) does
+        // not switch the block into raw source mode; only clicking actual text (`Ok`) does.
+        let index = match (&down_target, hit) {
+            (TextTarget::Rendered { .. }, Err(_)) => {
+                down_editor.update(cx, |editor, cx| {
+                    if editor.editing {
+                        editor.editing = false;
+                        editor.marked = None;
+                        editor.update_active();
+                        cx.notify();
+                    }
+                });
+                cx.stop_propagation();
+                return;
+            }
+            (_, Ok(index) | Err(index)) => index,
+        };
         let index = index.min(down_layout.len());
         let offset = down_target.offset(index);
         down_editor.update(cx, |editor, cx| {
