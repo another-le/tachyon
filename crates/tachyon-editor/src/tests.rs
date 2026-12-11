@@ -634,8 +634,8 @@ fn a_100_percent_content_width_still_leaves_a_frame_gap(cx: &mut TestAppContext)
         })
     });
     let (editor, cx) = open("hello\n", cx);
-    let (content_width, window_width) =
-        editor.read_with(cx, |e, _| (e.theme.content_width, e.window_viewport.size.width));
+    let content_width = editor.read_with(cx, |e, _| e.theme.content_width);
+    let window_width = cx.update(|window, _| window.viewport_size().width);
     // The gap is `CONTENT_WIDTH_GAP_REMS` (3) rems at this window's default zoom of 1
     // (`BASE_REM_SIZE` is 16px).
     let gap = gpui::px(16.) * 3.;
