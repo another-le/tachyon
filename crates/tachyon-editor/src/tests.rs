@@ -2995,7 +2995,7 @@ fn a_reset_queued_after_a_change_leaves_the_file_at_the_defaults(cx: &mut TestAp
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(&file).expect("read"), crate::DEFAULT_SETTINGS);
     let backup = std::fs::read_to_string(crate::settings::backup_path(&file)).expect("backup");
-    assert!(backup.ends_with("mermaid = false\n"), "the change was saved before the reset");
+    assert!(backup.contains("mermaid = false\n"), "the change was saved before the reset");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

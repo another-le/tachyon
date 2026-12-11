@@ -28,6 +28,8 @@ const HEADER_LABEL: &str = "O\u{2009}U\u{2009}T\u{2009}L\u{2009}I\u{2009}N\u{200
 pub(crate) struct OutlineEntry {
     /// Index into `Document::blocks()`.
     pub(crate) block_index: usize,
+    /// Document byte offset of the heading block's start (`#` prefix included).
+    pub(crate) block_start: usize,
     /// Document byte offset of the heading's first visible character (matching `Go to heading`).
     pub(crate) offset: usize,
     /// Heading level, 1..=6.
@@ -120,6 +122,7 @@ impl Editor {
                 let title = ir.text.lines().next().unwrap_or("").trim().to_owned();
                 entries.push(OutlineEntry {
                     block_index: index,
+                    block_start: start,
                     offset: start + ir.visible_to_source(0),
                     level,
                     title: SharedString::from(title),
@@ -149,11 +152,12 @@ impl Editor {
     }
 
     /// Index into `outline.entries` of the heading the caret is currently under (the last heading
-    /// at or before `self.selection.start`), matching `Go to heading`'s initial selection.
+    /// whose block starts at or before `self.selection.start`), so placing the caret anywhere on a
+    /// heading line — including its leading `#` — highlights that heading.
     pub(crate) fn active_outline_index(&self) -> Option<usize> {
         let outline = self.outline.as_ref()?;
         let caret = self.selection.start;
-        outline.entries.iter().rposition(|entry| entry.offset <= caret)
+        outline.entries.iter().rposition(|entry| entry.block_start <= caret)
     }
 
     /// Jumps the editor to `outline.entries[index]`, scrolling the heading block to the top of the
