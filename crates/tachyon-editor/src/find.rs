@@ -320,6 +320,9 @@ impl Editor {
         if self.picker.as_ref().is_some_and(|p| p.editing.is_some()) {
             return self.commit_preference_value(cx);
         }
+        if self.picker.as_ref().is_some_and(|p| p.table_input) {
+            return self.commit_table_picker(cx);
+        }
         if self.picker.is_some() {
             return self.picker_pick(None, window, cx);
         }

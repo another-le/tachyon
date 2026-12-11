@@ -284,7 +284,6 @@ impl Render for Editor {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .children(self.tip_overlay())
                             .child(
                                 list(
                                     self.list.clone(),
@@ -609,6 +608,12 @@ impl Editor {
                     crate::settings::description(crate::settings::KEYS[edit.index].0)
                 ),
             })
+        } else if picker.table_input {
+            Some(match &picker.problem {
+                Some(problem) => problem.clone(),
+                None => "Enter rows x cols (e.g. 3x4; press Enter for 3x3). Escape cancels."
+                    .to_owned(),
+            })
         } else if picker.items.is_empty() {
             Some(picker.empty.to_owned())
         } else if picker.matches.is_empty() {
@@ -799,42 +804,6 @@ impl Editor {
                 .border_b_1()
                 .border_color(theme.border.subtle)
                 .child(notice)
-                .into_any_element(),
-        )
-    }
-
-    /// The rotating tip (`Settings::tips`; picked once per window, see `Editor::refresh_tip`),
-    /// in `theme.text.tip`, centered in the content column near the bottom of the window. Added
-    /// to `render`'s tree before the list below, so the list's own blocks paint over it wherever
-    /// the document has content there, and it only shows through the empty space around and
-    /// below them - it stays visible whether the document is empty or not, since it is never the
-    /// only thing in that space. Decorative: no id and no mouse handler, so it is neither
-    /// hit-tested nor selectable.
-    fn tip_overlay(&self) -> Option<AnyElement> {
-        // No Pro Tip in a sticky note's compact layout.
-        if self.is_note() {
-            return None;
-        }
-        let tip = self.tip.clone()?;
-        let theme = &self.theme;
-        Some(
-            div()
-                .absolute()
-                .bottom_6()
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(theme.content_width)
-                        .px_4()
-                        .text_center()
-                        .text_size(theme.text_size)
-                        .text_color(theme.text.tip)
-                        .child(tip),
-                )
                 .into_any_element(),
         )
     }

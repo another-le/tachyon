@@ -341,11 +341,6 @@ pub struct Editor {
     /// hotkey that another app already holds). Shown when `notice` is empty, and kept when the
     /// document is replaced, unlike `notice`: it is often set while a file is still loading.
     pub(crate) app_notice: Option<SharedString>,
-    /// This window's rotating tip (`Settings::tips`; `tips::next_tip`), drawn faintly behind the
-    /// document (`render::tip_overlay`). `None` before `refresh_tip` first runs (deferred past
-    /// the first frame, see `with_document`) or while tips are turned off; picked once and kept
-    /// for the rest of the window's life otherwise.
-    pub(crate) tip: Option<SharedString>,
     /// The window's placement (normal rectangle, maximized) as last seen while it was on screen,
     /// kept current by bounds and visibility observers (`with_document`). The session file saves
     /// this rather than the window's state at save time, so a window that is minimized when the
@@ -389,15 +384,6 @@ impl Editor {
             editor.update(cx, |editor, cx| editor.should_close(window, cx)).unwrap_or(true)
         });
         cx.on_next_frame(window, |editor, window, cx| editor.resolve_code_font(window, cx));
-        // Deferred past construction like `resolve_code_font` above, but through a spawned task
-        // rather than `on_next_frame`: unlike a font warm-up tied to an actual paint, nothing
-        // here needs a frame to have been drawn, and a task the executor runs at its next turn
-        // keeps this reliably observable in tests (`run_until_parked`) instead of depending on
-        // a redraw the test harness has no other reason to schedule.
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |editor, cx| editor.refresh_tip(cx));
-        })
-        .detach();
         cx.observe_window_appearance(window, |editor, window, cx| {
             editor.follow_appearance(window, cx);
         })
@@ -480,7 +466,6 @@ impl Editor {
             lossy: false,
             notice: None,
             app_notice: None,
-            tip: None,
             last_placement: None,
             title_override: None,
             note: None,
@@ -751,37 +736,12 @@ impl Editor {
             // notifying is enough to get that next render.
             cx.notify();
         }
-        self.set_tips_shown(settings.tips, cx);
         if settings.mermaid != self.mermaid_shown {
             // On: blocks render their diagrams again; off: they go back to code. Either way
             // their heights change.
             self.mermaid_shown = settings.mermaid;
             self.clear_diagrams();
             self.list.remeasure();
-            cx.notify();
-        }
-    }
-
-    /// Picks this window's tip the first time it runs (deferred past construction, see
-    /// `with_document`), reading whether `Settings::tips` allows it directly since nothing has
-    /// fetched settings yet at that point. `apply_settings` handles the same on/off switch again
-    /// on every settings save, through `set_tips_shown` directly with the settings it already
-    /// read, rather than calling back into this.
-    pub(crate) fn refresh_tip(&mut self, cx: &mut Context<Self>) {
-        let show = cx.try_global::<crate::Settings>().is_none_or(|s| s.tips);
-        self.set_tips_shown(show, cx);
-    }
-
-    /// Turns the rotating tip on or off (`Settings::tips`): a tip already picked
-    /// (`tips::next_tip`) keeps its text for the rest of the window's life - this never re-rolls
-    /// it, only shows or hides whichever one this window already has.
-    fn set_tips_shown(&mut self, show: bool, cx: &mut Context<Self>) {
-        if !show {
-            if self.tip.take().is_some() {
-                cx.notify();
-            }
-        } else if self.tip.is_none() {
-            self.tip = crate::tips::next_tip();
             cx.notify();
         }
     }
@@ -1608,7 +1568,7 @@ impl Editor {
         if self.bar_open() {
             return self.find_enter(window, cx);
         }
-        if self.list_newline(cx) {
+        if self.list_newline(cx) || self.table_newline(cx) {
             return;
         }
         self.replace(self.selection.clone(), "\n", cx);
@@ -1634,7 +1594,7 @@ impl Editor {
         // intercept already flushes for it), but it also indents list items and switches
         // find-bar fields below, neither of which is simple to queue: flush explicitly too.
         self.flush_pending_paste(cx);
-        if self.find_switch_field(cx) || self.list_indent(false, cx) {
+        if self.find_switch_field(cx) || self.list_indent(false, cx) || self.table_tab(false, cx) {
             return;
         }
         self.replace(self.selection.clone(), "    ", cx);
@@ -1642,8 +1602,8 @@ impl Editor {
     /// Shift+Tab: outdents list items (and switches find-bar fields).
     pub(crate) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         self.flush_pending_paste(cx);
-        if !self.find_switch_field(cx) {
-            self.list_indent(true, cx);
+        if !self.find_switch_field(cx) && !self.list_indent(true, cx) {
+            self.table_tab(true, cx);
         }
     }
     pub(crate) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {

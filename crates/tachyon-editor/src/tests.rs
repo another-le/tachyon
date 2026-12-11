@@ -2455,73 +2455,6 @@ fn the_environment_details_include_the_version_and_settings_path(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn a_pro_tip_shows_by_default_after_the_first_frame(cx: &mut TestAppContext) {
-    let (editor, cx) = open("", cx);
-    let tip = editor.read_with(cx, |e, _| e.tip.clone());
-    assert!(tip.as_deref().is_some_and(|t| t.starts_with("Pro Tip: ")), "{tip:?}");
-}
-
-#[gpui::test]
-fn tips_false_in_settings_keeps_the_tip_hidden(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(crate::Settings {
-            theme: crate::ThemeChoice::System,
-            zoom: 1.,
-            hot_exit: true,
-            tips: false,
-            whats_new: true,
-            restore_session: true,
-            content_width: crate::ContentWidth::default(),
-            ..Default::default()
-        })
-    });
-    let (editor, cx) = open("", cx);
-    assert_eq!(editor.read_with(cx, |e, _| e.tip.clone()), None);
-}
-
-#[gpui::test]
-fn the_tip_does_not_change_while_editing(cx: &mut TestAppContext) {
-    let (editor, cx) = open("hello\n", cx);
-    let before = editor.read_with(cx, |e, _| e.tip.clone());
-    cx.simulate_keystrokes("end");
-    cx.simulate_input(" world");
-    cx.run_until_parked();
-    let after = editor.read_with(cx, |e, _| e.tip.clone());
-    assert_eq!(before, after, "one tip per window, not re-picked on every edit");
-}
-
-#[gpui::test]
-fn saving_tips_false_hides_an_already_shown_tip(cx: &mut TestAppContext) {
-    let dir = backup_dir("tips-setting");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("settings.toml");
-    std::fs::write(&file, crate::DEFAULT_SETTINGS).expect("write");
-    cx.update(|cx| {
-        cx.set_global(crate::Settings {
-            theme: crate::ThemeChoice::System,
-            zoom: 1.,
-            hot_exit: true,
-            tips: true,
-            whats_new: true,
-            restore_session: true,
-            content_width: crate::ContentWidth::default(),
-            ..Default::default()
-        });
-        cx.set_global(crate::SettingsFile(file.clone()));
-    });
-    let (editor, cx) = open_file(&file, cx);
-    let tip = |cx: &mut VisualTestContext| editor.read_with(cx, |e, _| e.tip.clone());
-    assert!(tip(cx).is_some_and(|t| t.starts_with("Pro Tip: ")), "tips on by default");
-
-    cx.simulate_keystrokes("secondary-a");
-    cx.simulate_input("tips = false\n");
-    cx.simulate_keystrokes("secondary-s");
-    cx.run_until_parked();
-    assert_eq!(tip(cx), None, "saved tips = false hides an already-shown tip, live");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[gpui::test]
 fn restore_view_reapplies_caret_and_scroll_then_clamps_when_the_document_is_shorter(
     cx: &mut TestAppContext,
 ) {
@@ -4490,4 +4423,37 @@ fn typing_markdown_delimiters_with_selection_wraps_selection(cx: &mut TestAppCon
     cx.simulate_input("x");
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "hello **==x==**\n");
+}
+
+#[gpui::test]
+fn insert_table_picker_and_table_enter_continuation(cx: &mut TestAppContext) {
+    let (editor, cx) = open("", cx);
+    editor.update(cx, |e, cx| e.open_table_picker(cx));
+    cx.simulate_input("2x3");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n\n");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 2, "caret in first header cell");
+
+    // Tab moves to the next header cell.
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 5);
+
+    // Header row + Enter generates separator + first data row; Enter on data row adds a row;
+    // second Enter on the empty row deletes it and exits the table.
+    let (editor, cx) = open("| A | B |", cx);
+    cx.simulate_keystrokes("end enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "| A | B |\n| --- | --- |\n|  |  |");
+
+    cx.simulate_input("1");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "| A | B |\n| --- | --- |\n| 1 |  |\n|  |  |");
+
+    // Empty row + Enter exits the table cleanly.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "| A | B |\n| --- | --- |\n| 1 |  |\n\n");
 }

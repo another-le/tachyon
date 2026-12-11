@@ -46,6 +46,8 @@ pub(crate) enum CommandEffect {
     ToggleMermaid,
     /// Restores every default after asking (the Preferences panel's reset row).
     ResetSettings,
+    /// Opens the "Insert table" rows x cols overlay (`tables.rs`).
+    InsertTable,
 }
 
 /// One row's name and what it does.
@@ -72,6 +74,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "Find previous", effect: CommandEffect::Action("editor::FindPrevious") },
     Command { name: "Go to heading", effect: CommandEffect::Action("editor::GoToHeading") },
     Command { name: "Toggle outline", effect: CommandEffect::Action("editor::ToggleOutline") },
+    Command { name: "Insert table...", effect: CommandEffect::InsertTable },
     Command { name: "Open recent", effect: CommandEffect::Action("editor::OpenRecent") },
     Command { name: "Copy as HTML", effect: CommandEffect::Action("editor::CopyAsHtml") },
     Command {
@@ -260,7 +263,8 @@ fn command_items(cx: &App) -> Vec<Item> {
                 CommandEffect::ReopenNote
                 | CommandEffect::OpenNotesFolder
                 | CommandEffect::OpenDefaultApps
-                | CommandEffect::ResetSettings => (command.name.to_owned(), false, None),
+                | CommandEffect::ResetSettings
+                | CommandEffect::InsertTable => (command.name.to_owned(), false, None),
                 CommandEffect::ContentWidth(width) => {
                     (command.name.to_owned(), settings.content_width == width, None)
                 }
@@ -362,6 +366,7 @@ impl Editor {
             CommandEffect::ResetSettings => {
                 self.pick_preference(crate::preferences::PreferencePick::Reset, window, cx);
             }
+            CommandEffect::InsertTable => self.open_table_picker(cx),
 
             CommandEffect::ContentWidth(width) => {
                 crate::settings::apply_setting(

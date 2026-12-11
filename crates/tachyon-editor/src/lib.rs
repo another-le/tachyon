@@ -23,8 +23,8 @@ mod render;
 mod scrollbar;
 mod session;
 mod settings;
+mod tables;
 mod theme;
-mod tips;
 
 pub use crate::about::{About, AboutView, AppInfo, open_about};
 pub use crate::backup::{Backups, HotExit, Restored};

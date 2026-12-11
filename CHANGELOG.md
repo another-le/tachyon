@@ -8,6 +8,7 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Removed the rotating "Pro Tip" watermark overlay behind the document.
 - Each launch now opens as an independent process by default (no background resident single-instance
   daemon unless explicitly requested with `--resident` / `--background`), so multiple Markdown files
   can be opened independently and closing the window exits cleanly. Launching Tachyon directly with
@@ -22,6 +23,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Quick Markdown table generation and editing: "Insert table..." in the command palette /
+  right-click menu lets you type `rows x cols` (e.g. `3x4`, or press Enter for `3x3`), Enter
+  after a header row adds the separator and first data row, Enter continues new rows, Enter on an
+  empty row exits the table, and Tab / Shift+Tab moves between cells.
 - A collapsible left outline sidebar (opened from the bottom-left `Outline` button or "Toggle
   outline" in the command palette) listing the document's headings indented by level, defaulting to
   all collapsed with a header `Expand`/`Collapse` all button and per-heading subtree folding

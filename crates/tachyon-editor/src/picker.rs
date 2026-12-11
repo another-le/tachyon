@@ -76,7 +76,10 @@ pub(crate) struct Picker {
     /// Set while the Preferences panel's value field is open: the query is then the value being
     /// typed, not a filter, and there are no rows.
     pub(crate) editing: Option<ValueEdit>,
-    /// Why the typed value was refused (the value field only).
+    /// Set while the "Insert table" input overlay is open: the query is `rows x cols` (e.g.
+    /// `3x4`, empty for `3x3`), not a list filter.
+    pub(crate) table_input: bool,
+    /// Why the typed value was refused (the value field or table input).
     pub(crate) problem: Option<String>,
 }
 
@@ -97,6 +100,7 @@ impl Picker {
             matches: Vec::new(),
             selected,
             editing: None,
+            table_input: false,
             problem: None,
         };
         picker.filter();
@@ -104,7 +108,7 @@ impl Picker {
     }
 
     fn filter(&mut self) {
-        if self.editing.is_some() {
+        if self.editing.is_some() || self.table_input {
             self.problem = None;
             return;
         }
