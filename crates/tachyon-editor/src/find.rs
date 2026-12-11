@@ -231,6 +231,9 @@ impl Editor {
     /// every block renders and the caret is not painted, until the next click, keystroke, caret
     /// movement or edit turns editing back on (`Editor::move_to`/`Editor::after_edit`).
     pub(crate) fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.stop_autoscroll(cx) {
+            return;
+        }
         if self.cancel_settings_panel(cx) {
             return;
         }

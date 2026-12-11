@@ -31,6 +31,9 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Middle-mouse-button auto-scrolling (click or hold-drag the middle button to display an anchor
+  badge and scroll smoothly at a speed proportional to pointer distance; click or press Esc to
+  exit).
 - Document export (`导出` button in the top toolbar) supporting styled HTML (`.html`), unstyled
   semantic HTML (`.html`), PDF (`.pdf`), and PNG image (`.png`) via the system's headless
   Edge/Chrome with zero added installer size.

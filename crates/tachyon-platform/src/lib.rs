@@ -595,9 +595,8 @@ fn find_headless_browser() -> Option<std::path::PathBuf> {
         for env_var in ["PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"] {
             if let Ok(base) = std::env::var(env_var) {
                 let p = std::path::PathBuf::from(&base);
-                candidates.push(
-                    p.join("Microsoft").join("Edge").join("Application").join("msedge.exe"),
-                );
+                candidates
+                    .push(p.join("Microsoft").join("Edge").join("Application").join("msedge.exe"));
                 candidates
                     .push(p.join("Google").join("Chrome").join("Application").join("chrome.exe"));
             }

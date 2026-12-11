@@ -158,9 +158,8 @@ impl Editor {
             return;
         };
         let track = (viewport_h - thumb_h).max(1.);
-        let rel = (pointer_y - bounds.origin.y - panel.scrollbar_drag_offset)
-            .as_f32()
-            .clamp(0., track);
+        let rel =
+            (pointer_y - bounds.origin.y - panel.scrollbar_drag_offset).as_f32().clamp(0., track);
         let new_scroll = (rel / track) * max_y;
         panel.scroll.set_offset(point(px(0.), px(-new_scroll)));
         cx.notify();
@@ -1235,30 +1234,32 @@ impl Editor {
                 ),
             ))
             .child(self.setting_row("新建便签默认模式", "选择新便签初始使用的文本模式", mode_ctrl))
-            .child(self.setting_row(
-                "便签保存目录",
-                "留空则使用默认路径 <Documents>/tachyon/notes",
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(self.value_editor_control(
-                        "sticky_folder",
-                        settings.sticky_folder.clone(),
-                        panel,
-                        cx,
-                    ))
-                    .child(self.action_btn(
-                        "note-folder-btn",
-                        "打开目录",
-                        |e, _, cx| {
-                            e.open_notes_folder(cx);
-                        },
-                        cx,
-                    ))
-                    .into_any_element(),
-            ))
+            .child(
+                self.setting_row(
+                    "便签保存目录",
+                    "留空则使用默认路径 <Documents>/tachyon/notes",
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(self.value_editor_control(
+                            "sticky_folder",
+                            settings.sticky_folder.clone(),
+                            panel,
+                            cx,
+                        ))
+                        .child(self.action_btn(
+                            "note-folder-btn",
+                            "打开目录",
+                            |e, _, cx| {
+                                e.open_notes_folder(cx);
+                            },
+                            cx,
+                        ))
+                        .into_any_element(),
+                ),
+            )
             .into_any_element()
     }
 

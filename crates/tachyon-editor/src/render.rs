@@ -228,6 +228,10 @@ impl Render for Editor {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|editor, event: &MouseDownEvent, window, cx| {
+                    if editor.stop_autoscroll(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     window.focus(&editor.focus, cx);
                     editor.mouse_down_in_margin(
                         event.position,
@@ -236,6 +240,33 @@ impl Render for Editor {
                         window,
                         cx,
                     );
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|editor, _: &MouseDownEvent, _, cx| {
+                    if editor.stop_autoscroll(cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|editor, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    editor.toggle_autoscroll(event.position, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|editor, _: &gpui::MouseUpEvent, _, cx| {
+                    editor.autoscroll_middle_up(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|editor, _, _, cx| {
+                    editor.autoscroll_middle_up(cx);
                 }),
             )
             .on_mouse_up(
@@ -321,6 +352,7 @@ impl Render for Editor {
             .children(self.frame_stats_overlay())
             .children(self.corner_toolbar(sidebar_width, cx))
             .children(self.scrollbar_layer(cx))
+            .children(self.autoscroll_layer(cx))
             .children(self.find_bar(viewport, cx))
             .children(self.picker_bar(viewport, cx))
             .children(self.settings_panel_overlay(viewport, cx))

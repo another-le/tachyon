@@ -6,16 +6,41 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Context, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Window, canvas,
-    div, point, prelude::*, px,
+    App, Context, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Task,
+    Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::editor::Editor;
 use crate::settings::{ScrollbarMode, Settings};
 
 const HIDE_AFTER: Duration = Duration::from_secs(1);
+const AUTOSCROLL_TICK: Duration = Duration::from_millis(16);
+const AUTOSCROLL_DEADZONE: f32 = 10.;
 const THUMB_MIN: f32 = 24.;
 const EDGE: f32 = 12.;
+
+/// Active middle-mouse-button auto-scroll state (`None` while inactive, zero cost).
+pub(crate) struct AutoScroll {
+    pub(crate) anchor: Point<Pixels>,
+    pub(crate) pointer: Point<Pixels>,
+    /// True once the pointer moved away from `anchor` while the middle button was held down
+    /// (releasing the middle button then exits auto-scroll; a plain click stays active until
+    /// another click or Escape).
+    pub(crate) dragged: bool,
+    pub(crate) _task: Task<()>,
+}
+
+/// Vertical scroll delta (pixels per 16 ms tick) for a pointer `delta_y` pixels away from the
+/// middle-click anchor. Zero inside the deadzone, smooth quadratic acceleration outside.
+pub(crate) fn autoscroll_step(delta_y: f32) -> f32 {
+    let abs = delta_y.abs();
+    if abs < AUTOSCROLL_DEADZONE {
+        return 0.;
+    }
+    let excess = abs - AUTOSCROLL_DEADZONE;
+    let speed = (excess * 0.18 + excess * excess * 0.0022).min(120.);
+    speed.copysign(delta_y)
+}
 
 /// Thumb top and height, in pixels from the top of a viewport `viewport` tall, for content
 /// `content` tall scrolled by `scroll` (both >= 0). `None` when the content fits or there is
@@ -203,6 +228,130 @@ impl Editor {
                 .into_any_element(),
         )
     }
+
+    /// Toggles middle-mouse-button auto-scroll at `position`. Ignored while a modal/picker is open.
+    pub(crate) fn toggle_autoscroll(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.stop_autoscroll(cx) {
+            return;
+        }
+        if self.settings_panel.is_some() || self.picker.is_some() {
+            return;
+        }
+        let task = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AUTOSCROLL_TICK).await;
+                let keep_going = this
+                    .update_in(cx, |editor, window, cx| {
+                        let Some(state) = &editor.autoscroll else { return false };
+                        let step = autoscroll_step((state.pointer.y - state.anchor.y).as_f32());
+                        if step.abs() > 0.01 {
+                            let max = editor.list.max_offset_for_scrollbar().y.as_f32();
+                            if max > 0. {
+                                let cur =
+                                    (-editor.list.scroll_px_offset_for_scrollbar().y.as_f32())
+                                        .max(0.);
+                                let next = (cur + step).clamp(0., max);
+                                if (next - cur).abs() > 0.01 {
+                                    editor
+                                        .list
+                                        .set_offset_from_scrollbar(point(px(0.), px(-next)));
+                                    editor.scrollbar_scrolled(window, cx);
+                                    cx.notify();
+                                }
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        self.autoscroll =
+            Some(AutoScroll { anchor: position, pointer: position, dragged: false, _task: task });
+        cx.notify();
+    }
+
+    /// Exits middle-mouse-button auto-scroll if active; returns whether it was active.
+    pub(crate) fn stop_autoscroll(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.autoscroll.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ends hold-and-drag auto-scroll when the middle button is released after dragging.
+    pub(crate) fn autoscroll_middle_up(&mut self, cx: &mut Context<Self>) {
+        if self.autoscroll.as_ref().is_some_and(|s| s.dragged) {
+            self.stop_autoscroll(cx);
+        }
+    }
+
+    /// Anchor badge and pointer-move tracker while middle-mouse auto-scroll is active.
+    pub(crate) fn autoscroll_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let state = self.autoscroll.as_ref()?;
+        let anchor = state.anchor;
+        let theme = &self.theme;
+        let editor = cx.entity();
+        let tracker = canvas(
+            |_, _, _| (),
+            move |_, _, window, _cx| {
+                let editor = editor.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.bubble() {
+                        return;
+                    }
+                    editor.update(cx, |editor, _| {
+                        if let Some(state) = &mut editor.autoscroll {
+                            state.pointer = event.position;
+                            if event.pressed_button == Some(MouseButton::Middle)
+                                && (event.position.y - state.anchor.y).abs() > px(12.)
+                            {
+                                state.dragged = true;
+                            }
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+
+        Some(
+            div()
+                .id("autoscroll-overlay")
+                .absolute()
+                .inset_0()
+                .child(tracker)
+                .child(
+                    div()
+                        .absolute()
+                        .left(anchor.x - px(12.))
+                        .top(anchor.y - px(12.))
+                        .w(px(24.))
+                        .h(px(24.))
+                        .rounded(px(12.))
+                        .bg(theme.surface.raised)
+                        .border_1()
+                        .border_color(theme.border.control)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(theme.text.muted)
+                        .child("\u{2195}"),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 fn scrollbar_on(cx: &App) -> bool {
@@ -221,7 +370,17 @@ fn scrollbar_metrics(list: &ListState) -> Option<(f32, f32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{grab_offset, thumb_geom};
+    use super::{autoscroll_step, grab_offset, thumb_geom};
+
+    #[test]
+    fn autoscroll_step_has_deadzone_and_scales_with_distance() {
+        assert_eq!(autoscroll_step(0.), 0.);
+        assert_eq!(autoscroll_step(9.5), 0.);
+        assert_eq!(autoscroll_step(-9.5), 0.);
+        assert!(autoscroll_step(40.) > 0.);
+        assert!(autoscroll_step(120.) > autoscroll_step(40.));
+        assert!((autoscroll_step(-40.) + autoscroll_step(40.)).abs() < 1e-4);
+    }
 
     #[test]
     fn a_document_that_fits_has_no_thumb() {
