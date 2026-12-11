@@ -4202,7 +4202,7 @@ fn insert_table_picker_and_table_enter_continuation(cx: &mut TestAppContext) {
     cx.simulate_input("2,3");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(text(&editor, cx), "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n\n");
+    assert_eq!(text(&editor, cx), "|  |  |  |\n| :--- | :--- | :--- |\n|  |  |  |\n\n");
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 2, "caret in first header cell");
 
     // Tab moves to the next header cell.
