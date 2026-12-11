@@ -13,8 +13,8 @@ use crate::editor::{
     keystroke_to_binding_str,
 };
 use crate::settings::{
-    ContentWidth, ScrollbarMode, Settings, ThemeChoice, apply_setting, apply_setting_key,
-    remove_setting_key, reset_settings, reset_shortcuts,
+    ScrollbarMode, Settings, ThemeChoice, apply_setting, apply_setting_key, remove_setting_key,
+    reset_settings, reset_shortcuts,
 };
 
 /// The 6 modules of the Settings panel.
@@ -1017,34 +1017,6 @@ impl Editor {
             cx,
         );
 
-        let width_display = match settings.content_width {
-            ContentWidth::Px(v) => format!("{v}px"),
-            ContentWidth::Percent(p) => format!("{p}%"),
-        };
-        let width_presets = self.segmented(
-            "width-preset",
-            &[
-                ("680px", settings.content_width == ContentWidth::Px(680.), "\"680px\""),
-                ("820px", settings.content_width == ContentWidth::Px(820.), "\"820px\""),
-                ("1100px", settings.content_width == ContentWidth::Px(1100.), "\"1100px\""),
-                ("100%", settings.content_width == ContentWidth::Percent(100.), "\"100%\""),
-            ],
-            |_, val, cx| {
-                apply_setting(cx, "content_width", val, move |s| {
-                    let _ = s.set("content_width", val);
-                });
-            },
-            cx,
-        );
-        let width_ctrl = div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap_1()
-            .child(width_presets)
-            .child(self.value_editor_control("content_width", width_display, panel, cx))
-            .into_any_element();
-
         let zoom_ctrl = div()
             .flex()
             .flex_row()
@@ -1105,11 +1077,6 @@ impl Editor {
                 "缩放比例",
                 "调整当前窗口缩放，或点击右侧数值修改新窗口默认缩放 (0.5 ~ 3.0)",
                 zoom_ctrl,
-            ))
-            .child(self.setting_row(
-                "正文列宽",
-                "选择预设列宽或自定义像素/百分比（也可在正文左右边缘直接拖拽）",
-                width_ctrl,
             ))
             .child(self.setting_row("滚动条", "控制右侧浮层滚动条是否显示", scrollbar_ctrl))
             .child(self.setting_row(
