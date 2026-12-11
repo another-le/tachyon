@@ -19,7 +19,9 @@ All notable user-visible changes are recorded here. The format follows
 - Changed the default shortcut for toggling between Markdown and plain-text / source mode from
   `Ctrl+Shift+M` to `Alt+/`.
 - `Home` / `End` (and `Shift+Home` / `Shift+End`) now move to the start/end of the current wrapped
-  visual line instead of jumping to the start/end of the entire paragraph.
+  visual line instead of jumping to the start/end of the entire paragraph, and the caret at a
+  soft-wrap boundary is strictly placed at the visual start of the wrapped line instead of the end
+  of the preceding line.
 - Removed the rotating "Pro Tip" watermark overlay behind the document.
 - Each launch now opens as an independent process by default (no background resident single-instance
   daemon unless explicitly requested with `--resident` / `--background`), so multiple Markdown files

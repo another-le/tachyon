@@ -1004,7 +1004,11 @@ impl Editor {
         if let Some((layout, base)) = self.active_layout.clone()
             && head >= base
             && head - base <= layout.len()
-            && let Some(position) = layout.position_for_index(head - base)
+            && let Some(position) = visual_caret_position(
+                &layout,
+                head - base,
+                next_char_at(self.doc.buffer().rope(), head),
+            )
         {
             let line_height = layout.line_height();
             let x = self.goal_x.unwrap_or(position.x);
@@ -1671,7 +1675,11 @@ impl Editor {
         if let Some((layout, base)) = self.active_layout.clone()
             && head >= base
             && head - base <= layout.len()
-            && let Some(position) = layout.position_for_index(head - base)
+            && let Some(position) = visual_caret_position(
+                &layout,
+                head - base,
+                next_char_at(self.doc.buffer().rope(), head),
+            )
         {
             let line_height = layout.line_height();
             let bounds = layout.bounds();
@@ -1679,11 +1687,19 @@ impl Editor {
             let target = point(target_x, position.y + line_height / 2.);
             let (Ok(index) | Err(index)) = layout.index_for_position(target);
             let mut offset = base + index;
+            let rope = self.doc.buffer().rope();
             if to_end
                 && index > 0
-                && layout.position_for_index(index).is_some_and(|p| p.y > position.y + px(1.))
+                && visual_caret_position(&layout, index, next_char_at(rope, offset))
+                    .is_some_and(|p| p.y > position.y + px(1.))
             {
-                offset = movement::prev_grapheme(self.doc.buffer().rope(), offset);
+                offset = movement::prev_grapheme(rope, offset);
+            } else if !to_end
+                && offset < rope.len_bytes()
+                && visual_caret_position(&layout, index, next_char_at(rope, offset))
+                    .is_some_and(|p| p.y + px(1.) < position.y)
+            {
+                offset = movement::next_grapheme(rope, offset);
             }
             return self.move_to(offset, select, cx);
         }
@@ -2498,8 +2514,40 @@ impl Editor {
     pub(crate) fn position_for_offset(&self, offset: usize) -> Option<Point<Pixels>> {
         let (layout, base) = self.active_layout.as_ref()?;
         let local = offset.checked_sub(*base).filter(|&l| l <= layout.len())?;
-        layout.position_for_index(local)
+        visual_caret_position(layout, local, next_char_at(self.doc.buffer().rope(), offset))
     }
+}
+
+/// First Unicode scalar value starting at byte `offset` in `rope`, if any.
+fn next_char_at(rope: &ropey::Rope, offset: usize) -> Option<char> {
+    if offset >= rope.len_bytes() {
+        return None;
+    }
+    rope.byte_slice(offset..rope.len_bytes()).chars().next()
+}
+
+/// Visual caret position for `local` inside `layout`, resolving soft-wrap boundaries downstream.
+///
+/// GPUI's `TextLayout::position_for_index` maps a soft-wrap boundary index (the byte right before
+/// the first character of a wrapped visual line) to the end of the preceding visual line. When
+/// `next_char` is not a hard newline and the next character sits on a lower visual line, place
+/// the caret at the left edge of that wrapped line so `Home`, clicks, and arrow movement match
+/// what the user sees.
+pub(crate) fn visual_caret_position(
+    layout: &TextLayout,
+    local: usize,
+    next_char: Option<char>,
+) -> Option<Point<Pixels>> {
+    let pos = layout.position_for_index(local)?;
+    if let Some(ch) = next_char
+        && ch != '\n'
+        && ch != '\r'
+        && let Some(next_pos) = layout.position_for_index(local + ch.len_utf8())
+        && next_pos.y > pos.y + px(1.)
+    {
+        return Some(point(layout.bounds().left(), next_pos.y));
+    }
+    Some(pos)
 }
 
 /// Lays out a sample line in every face the editor draws with, once per

@@ -1897,10 +1897,11 @@ impl Editor {
                 },
             );
         }
-        let styled = StyledText::new(text).with_highlights(highlights);
-        let layout = styled.layout().clone();
         let head = self.head();
         let caret = (head >= base && head <= base + len).then(|| head - base);
+        let caret_next_char = caret.and_then(|c| text.get(c..)?.chars().next());
+        let styled = StyledText::new(text).with_highlights(highlights);
+        let layout = styled.layout().clone();
         let editor = cx.entity();
         // Only one caret is ever visible: while the bar holds typing (see `bar_open`) the field
         // it belongs to draws its own, and the document's stays hidden even if it is focused.
@@ -1912,8 +1913,9 @@ impl Editor {
             canvas(
                 |_, _, _| {},
                 move |_, _, window, cx| {
-                    let caret_position =
-                        caret.and_then(|caret| paint_layout.position_for_index(caret));
+                    let caret_position = caret.and_then(|caret| {
+                        crate::editor::visual_caret_position(&paint_layout, caret, caret_next_char)
+                    });
                     let line_height = paint_layout.line_height();
                     let scrolled = editor.update(cx, |editor, _| {
                         // In `DocMode::Plain` every block renders raw (see `render_block`),
