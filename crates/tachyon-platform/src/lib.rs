@@ -45,13 +45,11 @@ pub fn set_popup_menu_dark(dark: bool) {
     imp::set_popup_menu_dark(dark);
 }
 
-/// Whether the primary instance stays running after its last window closes unless told otherwise
-/// (docs/adr/0004). On by default where resident launches have been measured and a terminal is
-/// not tied to the process: Windows release builds are GUI-subsystem executables. On Linux and
-/// macOS a resident process started from a shell would keep that shell busy; there it is opt-in
-/// (`--resident`, or autostart with `--background`).
+/// Whether the primary instance stays running after its last window closes unless told otherwise.
+/// Off by default so each launch runs as a normal independent process and exits when its windows
+/// close; opt in explicitly with `--resident` or `--background`.
 pub fn resident_by_default() -> bool {
-    cfg!(target_os = "windows")
+    false
 }
 
 /// A function that reads the clipboard's text and may run on any thread (Windows), so a paste does

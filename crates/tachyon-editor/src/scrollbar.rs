@@ -36,7 +36,7 @@ pub fn thumb_geom(viewport: f32, content: f32, scroll: f32) -> Option<(f32, f32)
 /// the thumb (`thumb_top ..= thumb_top + thumb_h`), so the rest of the drag keeps that same grab
 /// point under the pointer instead of re-centering the thumb on it. A press on the bare track
 /// instead centers the thumb on the pointer, since a track click already means "go here".
-fn grab_offset(y: f32, thumb_top: f32, thumb_h: f32) -> f32 {
+pub(crate) fn grab_offset(y: f32, thumb_top: f32, thumb_h: f32) -> f32 {
     if y >= thumb_top && y <= thumb_top + thumb_h { y - thumb_top } else { thumb_h / 2. }
 }
 

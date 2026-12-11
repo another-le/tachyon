@@ -163,7 +163,6 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-s", Save, c),
         KeyBinding::new("secondary-shift-s", SaveAs, c),
         KeyBinding::new("ctrl-alt-f", ToggleFrameStats, c),
-        KeyBinding::new("secondary-b", ToggleOutline, c),
         KeyBinding::new("ctrl-shift-m", ToggleTextMode, c),
         KeyBinding::new("ctrl-e", ToggleViewMode, c),
         KeyBinding::new("secondary-w", CloseWindow, c),

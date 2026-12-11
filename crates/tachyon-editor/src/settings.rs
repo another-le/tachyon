@@ -75,8 +75,8 @@ impl ContentWidth {
 pub const DEFAULT_OUTLINE_WIDTH: f32 = 240.;
 
 /// Accepted range for `Settings::outline_width` in logical pixels at 100 % zoom.
-const OUTLINE_WIDTH_MIN: f32 = 160.;
-const OUTLINE_WIDTH_MAX: f32 = 480.;
+pub(crate) const OUTLINE_WIDTH_MIN: f32 = 160.;
+pub(crate) const OUTLINE_WIDTH_MAX: f32 = 480.;
 
 /// `Settings::sticky_hotkey`'s own default: see the setting's doc comment.
 const DEFAULT_STICKY_HOTKEY: &str = "win+shift+n";

@@ -4329,7 +4329,7 @@ fn outline_sidebar_toggles_lists_headings_and_jumps(cx: &mut TestAppContext) {
     let (editor, cx) = open(doc, cx);
     assert!(!editor.read_with(cx, |e, _| e.outline_open()));
 
-    cx.simulate_keystrokes("secondary-b");
+    editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.outline_open()));
     assert_eq!(
@@ -4351,7 +4351,7 @@ fn outline_sidebar_toggles_lists_headings_and_jumps(cx: &mut TestAppContext) {
     assert_eq!(editor.read_with(cx, |e, _| e.head()), expected_offset);
 
     // Toggling again closes the sidebar.
-    cx.simulate_keystrokes("secondary-b");
+    editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
     cx.run_until_parked();
     assert!(!editor.read_with(cx, |e, _| e.outline_open()));
 }
@@ -4359,7 +4359,7 @@ fn outline_sidebar_toggles_lists_headings_and_jumps(cx: &mut TestAppContext) {
 #[gpui::test]
 fn outline_sidebar_updates_on_edits_and_mode_switches(cx: &mut TestAppContext) {
     let (editor, cx) = open("# First\n\nbody\n", cx);
-    cx.simulate_keystrokes("secondary-b");
+    editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()), vec![(1, "First".to_owned())]);
 
@@ -4384,4 +4384,43 @@ fn outline_sidebar_updates_on_edits_and_mode_switches(cx: &mut TestAppContext) {
         editor.read_with(cx, |e, _| e.outline_headings()),
         vec![(1, "First".to_owned()), (2, "Second".to_owned())]
     );
+}
+
+#[gpui::test]
+fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
+    let doc = "# Top\n\n## A\n\n### A1\n\n## B\n\n### B1\n";
+    let (editor, cx) = open(doc, cx);
+    editor.update_in(cx, |e, w, cx| e.toggle_outline(&crate::editor::ToggleOutline, w, cx));
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()).len(), 5);
+
+    // Folding `## A` (entry 1) hides `### A1` while keeping `## B` and `### B1`.
+    editor.update(cx, |e, cx| e.toggle_outline_fold(1, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.outline_headings()),
+        vec![
+            (1, "Top".to_owned()),
+            (2, "A".to_owned()),
+            (2, "B".to_owned()),
+            (3, "B1".to_owned()),
+        ]
+    );
+
+    // Folding `# Top` (entry 0) hides all nested headings; unfolding restores `## A` still folded.
+    editor.update(cx, |e, cx| e.toggle_outline_fold(0, cx));
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()), vec![(1, "Top".to_owned())]);
+
+    editor.update(cx, |e, cx| e.toggle_outline_fold(0, cx));
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_headings()).len(), 4);
+
+    // Drag-resizing clamps within [160, 480] logical pixels.
+    editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(310.), cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 310.);
+    editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(80.), cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 160.);
+    editor.update(cx, |e, cx| e.outline_resize_to(gpui::px(900.), cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.outline_width_px), 480.);
 }

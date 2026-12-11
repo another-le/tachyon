@@ -252,6 +252,7 @@ impl Render for Editor {
                 cx.listener(|editor, event: &gpui::MouseUpEvent, window, cx| {
                     editor.mouse_released(event.position, cx);
                     editor.scrollbar_drag_ended(window, cx);
+                    editor.outline_drag_ended(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -260,6 +261,7 @@ impl Render for Editor {
                     editor.selecting = false;
                     editor.press_on_link = None;
                     editor.scrollbar_drag_ended(window, cx);
+                    editor.outline_drag_ended(cx);
                 }),
             )
             .children(self.note_header(cx))
@@ -321,6 +323,7 @@ impl Render for Editor {
                 .size_full(),
             )
             .children(self.frame_stats_overlay())
+            .children(self.outline_toggle_button(cx))
             .children(self.scrollbar_layer(cx))
             .children(self.find_bar(viewport, cx))
             .children(self.picker_bar(viewport, cx))
