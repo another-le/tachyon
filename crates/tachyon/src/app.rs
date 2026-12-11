@@ -470,6 +470,15 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
             session_openings
         } else if had_session_openings && cli.opens_nothing() {
             session_openings
+        } else if !had_session_openings
+            && restore_session
+            && cli.opens_nothing()
+            && !cli.startup_report
+            && let Some(last_file) = cx
+                .try_global::<tachyon_editor::RecentFiles>()
+                .and_then(tachyon_editor::RecentFiles::latest)
+        {
+            vec![Opening::plain(Source::File(last_file))]
         } else {
             session_openings
                 .into_iter()

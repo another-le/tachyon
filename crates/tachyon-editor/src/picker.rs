@@ -222,6 +222,11 @@ impl RecentFiles {
         RecentFiles { path, lock: Arc::new(Mutex::new(())) }
     }
 
+    /// The most recently opened or saved file that still exists on disk, if any.
+    pub fn latest(&self) -> Option<PathBuf> {
+        Self::read(&self.path).into_iter().find(|path| path.is_file())
+    }
+
     fn read(path: &Path) -> Vec<PathBuf> {
         std::fs::read_to_string(path)
             .map(|text| text.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
