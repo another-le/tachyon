@@ -1653,7 +1653,7 @@ impl Editor {
                 && index > 0
                 && layout.position_for_index(index).is_some_and(|p| p.y > position.y + px(1.))
             {
-                offset = movement::prev_char(self.doc.buffer().rope(), offset);
+                offset = movement::prev_grapheme(self.doc.buffer().rope(), offset);
             }
             return self.move_to(offset, select, cx);
         }
