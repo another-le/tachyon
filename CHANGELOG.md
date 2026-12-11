@@ -24,6 +24,8 @@ All notable user-visible changes are recorded here. The format follows
   by default so start-up and distraction-free editing are unaffected.
 - Draggable left and right edges on the centered Markdown content column so you can adjust
   `content_width` directly by dragging, automatically saved to `settings.toml`.
+- Typing `` ` `` while text is selected in Markdown mode wraps the selection with backticks
+  (`` `selected` ``) instead of replacing it.
 - A Chocolatey package: `choco install tachyon` installs the signed Windows build with a Start
   menu shortcut and `tachyon` on the PATH, and `choco upgrade tachyon` updates it. Upgrading or
   uninstalling closes a Tachyon running from the package first; uninstalling also removes the

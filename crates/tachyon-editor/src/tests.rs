@@ -4433,3 +4433,28 @@ fn outline_sidebar_folds_subtrees_and_resizes_width(cx: &mut TestAppContext) {
         crate::settings::ContentWidth::Px(800.)
     );
 }
+
+#[gpui::test]
+fn typing_backtick_with_selection_wraps_selection_in_markdown_mode(cx: &mut TestAppContext) {
+    let (editor, cx) = open("hello world\n", cx);
+    // Select "world" (bytes 6..11) and type '`'.
+    editor.update(cx, |e, cx| {
+        e.selection = 6..11;
+        cx.notify();
+    });
+    cx.simulate_input("`");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "hello `world`\n");
+    assert_eq!(selection(&editor, cx), 7..12, "inner text stays selected");
+
+    // Undo restores the unwrapped text in one step.
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "hello world\n");
+
+    // Without a selection, typing '`' inserts a single backtick normally.
+    editor.update(cx, |e, cx| e.move_to(0, false, cx));
+    cx.simulate_input("`");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "`hello world\n");
+}

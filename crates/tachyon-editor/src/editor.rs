@@ -2491,6 +2491,28 @@ impl EntityInputHandler for Editor {
             return;
         }
         self.flush_pending_paste(cx);
+        // Pressing `` ` `` with a non-empty selection in Markdown mode wraps the selection
+        // (`` `selected` ``) instead of replacing it, keeping the inner text selected.
+        if text == "`"
+            && range_utf16.is_none()
+            && self.marked.is_none()
+            && !self.selection.is_empty()
+            && self.doc.mode() == DocMode::Markdown
+        {
+            let range = self.selection.clone();
+            let start = range.start;
+            let inner_len = range.len();
+            let wrapped = format!("`{}`", self.selected_text());
+            self.replace(range, &wrapped, cx);
+            if !self.locked {
+                self.selection = (start + 1)..(start + 1 + inner_len);
+                self.reversed = false;
+                self.doc.seal_undo_group();
+                self.update_active();
+                cx.notify();
+            }
+            return;
+        }
         let range = range_utf16
             .map(|r| self.range_from_utf16(&r))
             .or_else(|| self.marked.clone())
