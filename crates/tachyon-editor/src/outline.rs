@@ -71,6 +71,8 @@ pub(crate) struct OutlineState {
     pub(crate) list: ListState,
     /// Set whenever the document's blocks change; cleared once `sync_outline` refreshes `entries`.
     pub(crate) dirty: bool,
+    /// Whether the initial "collapse all parent headings by default" pass has already run.
+    initialized_fold: bool,
     /// Active visible row index as last synced, so the sidebar scrolls to keep it in view only
     /// when it actually changes rather than fighting manual sidebar scrolling.
     last_active: Option<usize>,
@@ -90,6 +92,7 @@ impl OutlineState {
             collapsed: HashSet::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             dirty: true,
+            initialized_fold: false,
             last_active: None,
             last_zoom: zoom,
             resizing: false,
@@ -197,10 +200,16 @@ impl Editor {
             }
             if let Some(outline) = &mut self.outline {
                 outline.entries = entries;
-                // Prune collapsed ids that no longer correspond to a parent heading.
                 let live_parents: HashSet<BlockId> =
                     outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
-                outline.collapsed.retain(|id| live_parents.contains(id));
+                if !outline.initialized_fold {
+                    // Default to all parent headings collapsed on first open.
+                    outline.collapsed = live_parents;
+                    outline.initialized_fold = true;
+                } else {
+                    // Prune collapsed ids that no longer correspond to a parent heading.
+                    outline.collapsed.retain(|id| live_parents.contains(id));
+                }
                 outline.rebuild_visible();
                 outline.dirty = false;
                 outline.last_zoom = self.theme.zoom;
@@ -248,6 +257,24 @@ impl Editor {
         let id = entry.block_id;
         if !outline.collapsed.remove(&id) {
             outline.collapsed.insert(id);
+        }
+        outline.rebuild_visible();
+        cx.notify();
+    }
+
+    /// Expands all headings if any parent heading is collapsed; otherwise collapses all parent
+    /// headings.
+    pub(crate) fn toggle_outline_fold_all(&mut self, cx: &mut Context<Self>) {
+        let Some(outline) = &mut self.outline else { return };
+        let any_collapsed = outline
+            .entries
+            .iter()
+            .any(|e| e.has_children && outline.collapsed.contains(&e.block_id));
+        if any_collapsed {
+            outline.collapsed.clear();
+        } else {
+            outline.collapsed =
+                outline.entries.iter().filter(|e| e.has_children).map(|e| e.block_id).collect();
         }
         outline.rebuild_visible();
         cx.notify();
@@ -376,17 +403,50 @@ impl Editor {
     ) -> Option<AnyElement> {
         self.outline.as_ref()?;
         self.sync_outline();
-        let (outline_list, is_empty, resizing) = {
+        let (outline_list, is_empty, resizing, has_any_parent, any_collapsed) = {
             let outline = self.outline.as_ref()?;
-            (outline.list.clone(), outline.entries.is_empty(), outline.resizing)
+            let has_any_parent = outline.entries.iter().any(|e| e.has_children);
+            let any_collapsed = outline
+                .entries
+                .iter()
+                .any(|e| e.has_children && outline.collapsed.contains(&e.block_id));
+            (
+                outline.list.clone(),
+                outline.entries.is_empty(),
+                outline.resizing,
+                has_any_parent,
+                any_collapsed,
+            )
         };
         let theme = &self.theme;
         let close_editor = cx.entity();
+        let fold_all_editor = cx.entity();
         let resize_editor = cx.entity();
         let drag_editor = cx.entity();
         let hover_bg = theme.surface.code;
         let hover_fg = theme.text.primary;
         let accent = theme.accent;
+
+        let fold_all_button = has_any_parent.then(|| {
+            div()
+                .id("outline-fold-all")
+                .flex_none()
+                .h(theme.scaled(px(20.)))
+                .px_1()
+                .rounded(theme.radius_small)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(theme.scaled(px(11.)))
+                .text_color(theme.text.muted)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child(if any_collapsed { "Expand" } else { "Collapse" })
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    fold_all_editor.update(cx, |editor, cx| editor.toggle_outline_fold_all(cx));
+                })
+        });
 
         let header = div()
             .flex()
@@ -406,26 +466,33 @@ impl Editor {
             )
             .child(
                 div()
-                    .id("outline-close")
-                    .flex_none()
-                    .size(theme.scaled(px(20.)))
-                    .rounded(theme.radius_small)
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_size(theme.scaled(px(12.)))
-                    .text_color(theme.text.muted)
-                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                    .child("\u{2715}")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        move |_event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            close_editor.update(cx, |editor, cx| {
-                                editor.toggle_outline(&ToggleOutline, window, cx);
-                            });
-                        },
+                    .gap_1()
+                    .children(fold_all_button)
+                    .child(
+                        div()
+                            .id("outline-close")
+                            .flex_none()
+                            .size(theme.scaled(px(20.)))
+                            .rounded(theme.radius_small)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_size(theme.scaled(px(12.)))
+                            .text_color(theme.text.muted)
+                            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                            .child("\u{2715}")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_event: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    close_editor.update(cx, |editor, cx| {
+                                        editor.toggle_outline(&ToggleOutline, window, cx);
+                                    });
+                                },
+                            ),
                     ),
             );
 
