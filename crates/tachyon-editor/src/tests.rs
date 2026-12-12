@@ -803,12 +803,16 @@ fn find_types_into_the_bar_and_steps_through_matches(cx: &mut TestAppContext) {
     assert_eq!(selected(cx).1, doc.rfind("fish").expect("fixture"), "wraps backward");
     assert_eq!(status(cx).as_deref(), Some("4/4"));
 
-    // Backspace edits the query; an uppercase letter makes it case-sensitive.
+    // Backspace edits the query; toggling Case-Sensitive (`Aa`) distinguishes `Fish` from `fish`.
     cx.simulate_keystrokes("backspace backspace backspace backspace");
     cx.simulate_input("Fish");
     cx.run_until_parked();
+    assert_eq!(status(cx).as_deref(), Some("1/4"), "case-insensitive by default");
+    editor.update(cx, |e, cx| e.toggle_find_case(cx));
+    cx.run_until_parked();
     assert_eq!(status(cx).as_deref(), Some("1/1"));
     assert_eq!(selected(cx), ("Fish".to_owned(), doc.find("Fish").expect("fixture")));
+    editor.update(cx, |e, cx| e.toggle_find_case(cx));
     cx.simulate_input("x");
     assert_eq!(status(cx).as_deref(), Some("no matches"));
 

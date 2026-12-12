@@ -12,6 +12,7 @@ mod autolink;
 mod defs;
 mod highlight;
 mod ir;
+mod mark;
 mod presegment;
 
 use std::borrow::Cow;
@@ -46,7 +47,7 @@ pub fn options() -> Options {
 pub fn to_html(markdown: &str) -> String {
     let mut html = String::with_capacity(markdown.len() * 3 / 2);
     pulldown_cmark::html::push_html(&mut html, Parser::new_ext(markdown, options()));
-    html
+    mark::html_highlights(&html)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -768,6 +769,7 @@ impl<'a> Builder<'a> {
             self.open_line(LineKind::Text);
         }
         autolink::autolink(&mut self.ir);
+        mark::apply_highlights(&mut self.ir);
         Pending {
             kind: self.kind,
             content: range,

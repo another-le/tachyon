@@ -37,6 +37,12 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Inline `==highlighted==` Markdown mark rendering (hides the `==` delimiters in rendered view and
+  highlights the enclosed text; also exports as `<mark>` in HTML/PDF).
+- Live outline sidebar synchronization while scrolling the document body (tracks the viewport's top
+  visible section in addition to caret movement).
+- Multi-mode Find/Replace toggles in the find bar: Case Sensitive (`Aa`), Whole Word (`整词`), and
+  Regular Expression (`.*`).
 - Interactive folding for Markdown heading sections (`▾`/`▸` beside each heading) and ```json /
   ```jsonc fenced code blocks (per-node `{...}`/`[...]` folding plus Expand/Collapse all).
 - Transient zoom percentage badge (e.g. `125%`) when zooming with `Ctrl+wheel` or zoom shortcuts.

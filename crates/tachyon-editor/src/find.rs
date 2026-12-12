@@ -82,6 +82,14 @@ pub(crate) struct FindState {
     /// The match count Replace All last replaced, shown as "Replaced <count>" until the query
     /// changes (`dispatch_search` clears it back to `None`).
     pub(crate) replaced: Option<usize>,
+    /// Case-sensitive matching (`Aa`).
+    pub(crate) case_sensitive: bool,
+    /// Whole-word matching (`整词`).
+    pub(crate) whole_word: bool,
+    /// Regular expression matching (`.*`).
+    pub(crate) regex: bool,
+    /// Set when `regex` is enabled and `query` failed to compile.
+    pub(crate) regex_error: Option<String>,
 }
 
 /// An action that needs matches for the *current* text and so cannot run against a stale scan
@@ -102,6 +110,14 @@ impl FindState {
         }
     }
 
+    pub(crate) fn options(&self) -> tachyon_doc::SearchOptions {
+        tachyon_doc::SearchOptions {
+            case_sensitive: self.case_sensitive,
+            whole_word: self.whole_word,
+            regex: self.regex,
+        }
+    }
+
     /// Status shown in the find bar: `3/17`, `no matches`, `searching…` while a background scan
     /// of a huge document is still running, `replacing…` while a background Replace All is
     /// running, `Replaced 530,012` once one lands (kept until the query changes), or nothing for
@@ -109,6 +125,9 @@ impl FindState {
     pub(crate) fn status(&self) -> String {
         if self.query.is_empty() {
             return String::new();
+        }
+        if self.regex_error.is_some() {
+            return "正则错误".to_owned();
         }
         if self.replacing {
             return "replacing…".to_owned();
@@ -191,6 +210,11 @@ impl Editor {
         self.picker = None;
         let origin = self.selection.start;
         let previous = self.find.as_ref().and_then(|f| f.replacement.clone());
+        let (case_sensitive, whole_word, regex) = self
+            .find
+            .as_ref()
+            .map(|f| (f.case_sensitive, f.whole_word, f.regex))
+            .unwrap_or((false, false, false));
         let replacement = replace.then(|| previous.unwrap_or_default());
         self.find = Some(FindState {
             query,
@@ -206,9 +230,34 @@ impl Editor {
             pending: None,
             replacing: false,
             replaced: None,
+            case_sensitive,
+            whole_word,
+            regex,
+            regex_error: None,
         });
         self.research(cx);
         cx.notify();
+    }
+
+    pub(crate) fn toggle_find_case(&mut self, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.case_sensitive = !find.case_sensitive;
+        }
+        self.research(cx);
+    }
+
+    pub(crate) fn toggle_find_whole_word(&mut self, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.whole_word = !find.whole_word;
+        }
+        self.research(cx);
+    }
+
+    pub(crate) fn toggle_find_regex(&mut self, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.regex = !find.regex;
+        }
+        self.research(cx);
     }
 
     pub(crate) fn find_next(&mut self, _: &FindNext, _: &mut Window, cx: &mut Context<Self>) {
@@ -377,12 +426,20 @@ impl Editor {
     /// stale result (the buffer's version moved since `version` was captured here) is discarded
     /// and rerun rather than applied or queued.
     fn dispatch_replace_all(&mut self, query: String, replacement: String, cx: &mut Context<Self>) {
+        let options = self.find.as_ref().map(|f| f.options()).unwrap_or_default();
         let version = self.doc.buffer().version();
         if (self.doc.len() as u64) < tachyon_doc::FIND_BACKGROUND_THRESHOLD {
-            let result = self
-                .doc
-                .replace_all(&query, &replacement)
-                .map(|(span, text, count)| (span, ReplaceAllText::Plain(text), count));
+            let result = match self.doc.replace_all_with_options(&query, &replacement, options) {
+                Ok(found) => {
+                    found.map(|(span, text, count)| (span, ReplaceAllText::Plain(text), count))
+                }
+                Err(err) => {
+                    if let Some(find) = &mut self.find {
+                        find.regex_error = Some(err);
+                    }
+                    None
+                }
+            };
             return self.finish_replace_all(result, cx);
         }
         if let Some(find) = &mut self.find {
@@ -397,8 +454,13 @@ impl Editor {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let (span, text, count) =
-                        tachyon_doc::replace_all_in_rope(&rope, &scan_query, &scan_replacement)?;
+                    let (span, text, count) = tachyon_doc::replace_all_in_rope_with_options(
+                        &rope,
+                        &scan_query,
+                        &scan_replacement,
+                        options,
+                    )
+                    .ok()??;
                     let prepared = tachyon_doc::PreparedInsert::new(&text);
                     Some((span, ReplaceAllText::Prepared(prepared), count))
                 })
@@ -508,7 +570,10 @@ impl Editor {
     /// whichever match, if any, still equals the selection (the document changed under an
     /// unmoved caret).
     fn dispatch_search(&mut self, select_first: bool, cx: &mut Context<Self>) {
-        let Some(query) = self.find.as_ref().map(|f| f.query.clone()) else { return };
+        let Some((query, options)) = self.find.as_ref().map(|f| (f.query.clone(), f.options()))
+        else {
+            return;
+        };
         let version = self.doc.buffer().version();
         let background = self.doc.len() as u64 >= tachyon_doc::FIND_BACKGROUND_THRESHOLD;
         let Some(find) = self.find.as_mut() else { return };
@@ -516,21 +581,24 @@ impl Editor {
         find.version = version;
         find.searching = background;
         find.replaced = None;
+        find.regex_error = None;
         let generation = find.generation;
         if !background {
-            let matches = self.doc.find_all(&query);
-            self.apply_search_result(matches, generation, select_first, cx);
+            let result = self.doc.find_all_with_options(&query, options);
+            self.apply_search_result(result, generation, select_first, cx);
             return;
         }
         cx.notify();
         let rope = self.doc.buffer().rope().clone();
         cx.spawn(async move |this, cx| {
-            let matches = cx
+            let result = cx
                 .background_executor()
-                .spawn(async move { tachyon_doc::find_all_in_rope(&rope, &query) })
+                .spawn(async move {
+                    tachyon_doc::find_all_in_rope_with_options(&rope, &query, options)
+                })
                 .await;
             let _ = this.update(cx, |editor, cx| {
-                editor.apply_search_result(matches, generation, select_first, cx);
+                editor.apply_search_result(result, generation, select_first, cx);
             });
         })
         .detach();
@@ -540,7 +608,7 @@ impl Editor {
     /// comment), then runs whatever queued in `find.pending` while it was in flight.
     fn apply_search_result(
         &mut self,
-        matches: Vec<Range<usize>>,
+        result: Result<Vec<Range<usize>>, String>,
         generation: u64,
         select_first: bool,
         cx: &mut Context<Self>,
@@ -549,7 +617,16 @@ impl Editor {
         if find.generation != generation {
             return; // superseded by a newer search; these matches are stale
         }
-        find.matches = matches;
+        match result {
+            Ok(matches) => {
+                find.matches = matches;
+                find.regex_error = None;
+            }
+            Err(err) => {
+                find.matches.clear();
+                find.regex_error = Some(err);
+            }
+        }
         find.searching = false;
         let pending = find.pending.take();
         let selected = if select_first {

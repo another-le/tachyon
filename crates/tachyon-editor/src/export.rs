@@ -78,6 +78,7 @@ pre {
   line-height: 1.5;
 }
 pre code { background: none; padding: 0; font-size: 0.88em; }
+mark { background: #fef08a; color: inherit; padding: 0 0.15em; border-radius: 2px; }
 blockquote {
   margin-left: 0;
   padding: 0.2em 1em;

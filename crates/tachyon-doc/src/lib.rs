@@ -14,6 +14,8 @@
 //!
 //! This crate must never depend on GPUI.
 
+mod regex;
+
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -650,6 +652,16 @@ impl Document {
         find_all_in_rope(self.buffer.rope(), query)
     }
 
+    /// Like [`Document::find_all`], honoring explicit [`SearchOptions`] (case sensitivity,
+    /// whole-word boundaries, and regular expressions).
+    pub fn find_all_with_options(
+        &self,
+        query: &str,
+        options: SearchOptions,
+    ) -> Result<Vec<Range<usize>>, String> {
+        find_all_in_rope_with_options(self.buffer.rope(), query, options)
+    }
+
     /// Everything [`Document::find_all`] leaves out for `Replace All`: every match, not just up
     /// to [`MAX_FIND_MATCHES`], and the replaced span ready to splice in with one
     /// [`Document::edit`] - one undo step regardless of the match count. See
@@ -660,6 +672,16 @@ impl Document {
         replacement: &str,
     ) -> Option<(Range<usize>, String, usize)> {
         replace_all_in_rope(self.buffer.rope(), query, replacement)
+    }
+
+    /// Like [`Document::replace_all`], honoring explicit [`SearchOptions`].
+    pub fn replace_all_with_options(
+        &self,
+        query: &str,
+        replacement: &str,
+        options: SearchOptions,
+    ) -> Result<Option<(Range<usize>, String, usize)>, String> {
+        replace_all_in_rope_with_options(self.buffer.rope(), query, replacement, options)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -1531,8 +1553,83 @@ impl ParseResult {
 /// it on a standalone rope snapshot - `Buffer::rope().clone()`, O(1) - on a background executor
 /// for a document above [`FIND_BACKGROUND_THRESHOLD`]: a `Document` borrow cannot cross an
 /// `.await` onto another thread the way an owned `Rope` can.
+/// Options controlling find and replace matching.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+}
+
 pub fn find_all_in_rope(rope: &Rope, query: &str) -> Vec<Range<usize>> {
     find_all_in_rope_bounded(rope, query, Some(MAX_FIND_MATCHES))
+}
+
+/// Like [`find_all_in_rope`], honoring explicit [`SearchOptions`] (case sensitivity, whole-word
+/// boundaries, and regular expressions). Returns `Err` if `options.regex` is set and `query` is
+/// not a valid regular expression.
+pub fn find_all_in_rope_with_options(
+    rope: &Rope,
+    query: &str,
+    options: SearchOptions,
+) -> Result<Vec<Range<usize>>, String> {
+    find_all_in_rope_opts_bounded(rope, query, options, Some(MAX_FIND_MATCHES))
+}
+
+fn find_all_in_rope_opts_bounded(
+    rope: &Rope,
+    query: &str,
+    options: SearchOptions,
+    limit: Option<usize>,
+) -> Result<Vec<Range<usize>>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    if options.regex {
+        let re = regex::Regex::compile(query, !options.case_sensitive)?;
+        let text = rope.to_string();
+        return Ok(re.find_all(&text, options.whole_word, limit));
+    }
+    let insensitive = !options.case_sensitive;
+    let mut needle = query.as_bytes().to_vec();
+    if insensitive {
+        needle.make_ascii_lowercase();
+    }
+    let mut matches = Vec::new();
+    let mut window: Vec<u8> = Vec::new();
+    let mut window_start = 0usize;
+    'chunks: for piece in rope.chunks() {
+        let appended_at = window.len();
+        window.extend_from_slice(piece.as_bytes());
+        if insensitive {
+            window[appended_at..].make_ascii_lowercase();
+        }
+        let mut at = 0;
+        while let Some(found) = find_bytes(&window[at..], &needle) {
+            let start = window_start + at + found;
+            let end = start + needle.len();
+            if !options.whole_word || is_whole_word_in_rope(rope, start, end) {
+                matches.push(start..end);
+                if limit.is_some_and(|limit| matches.len() >= limit) {
+                    break 'chunks;
+                }
+                at += found + needle.len();
+            } else {
+                at += found + 1;
+            }
+        }
+        let keep_from = window.len().saturating_sub(needle.len() - 1);
+        window_start += keep_from;
+        window.drain(..keep_from);
+    }
+    Ok(matches)
+}
+
+fn is_whole_word_in_rope(rope: &Rope, start: usize, end: usize) -> bool {
+    let before = (start > 0).then(|| rope.chars_at(rope.byte_to_char(start)).prev()).flatten();
+    let after =
+        (end < rope.len_bytes()).then(|| rope.chars_at(rope.byte_to_char(end)).next()).flatten();
+    !before.is_some_and(regex::is_word_char) && !after.is_some_and(regex::is_word_char)
 }
 
 /// Like [`find_all_in_rope`], but never stops at [`MAX_FIND_MATCHES`]: that cap exists only for
@@ -1597,11 +1694,30 @@ pub fn replace_all_in_rope(
     replacement: &str,
 ) -> Option<(Range<usize>, String, usize)> {
     let matches = find_all_in_rope_unbounded(rope, query);
+    build_replace_all_span(rope, &matches, replacement)
+}
+
+/// Like [`replace_all_in_rope`], honoring explicit [`SearchOptions`].
+pub fn replace_all_in_rope_with_options(
+    rope: &Rope,
+    query: &str,
+    replacement: &str,
+    options: SearchOptions,
+) -> Result<Option<(Range<usize>, String, usize)>, String> {
+    let matches = find_all_in_rope_opts_bounded(rope, query, options, None)?;
+    Ok(build_replace_all_span(rope, &matches, replacement))
+}
+
+fn build_replace_all_span(
+    rope: &Rope,
+    matches: &[Range<usize>],
+    replacement: &str,
+) -> Option<(Range<usize>, String, usize)> {
     let span = matches.first()?.start..matches.last()?.end;
     let text = rope.byte_slice(span.clone()).to_string();
     let mut replaced = String::with_capacity(text.len());
     let mut at = span.start;
-    for m in &matches {
+    for m in matches {
         replaced.push_str(&text[at - span.start..m.start - span.start]);
         replaced.push_str(replacement);
         at = m.end;

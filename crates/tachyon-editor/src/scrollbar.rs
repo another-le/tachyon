@@ -77,6 +77,16 @@ impl Editor {
     /// A scroll happened. Shows the thumb and restarts the hide timer. No notify when the thumb
     /// is already showing: the list's own scroll already scheduled a frame.
     pub(crate) fn scrollbar_scrolled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.outline_skip_scroll_sync {
+            self.outline_skip_scroll_sync = false;
+        } else if self.outline.is_some() {
+            self.outline_follow_scroll = true;
+            let prev_active = self.outline.as_ref().and_then(|o| o.last_active);
+            self.sync_outline();
+            if self.outline.as_ref().and_then(|o| o.last_active) != prev_active {
+                cx.notify();
+            }
+        }
         if !scrollbar_on(cx) {
             return;
         }

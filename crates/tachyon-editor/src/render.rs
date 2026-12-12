@@ -622,6 +622,35 @@ impl Editor {
                 })
         };
 
+        let accent = theme.accent;
+        let on_accent = theme.text.on_accent;
+        let mode_btn = |id: &'static str,
+                        label: &'static str,
+                        active: bool,
+                        on_click: fn(&mut Editor, &mut Context<Editor>),
+                        cx: &mut Context<Self>| {
+            let ed = cx.entity();
+            div()
+                .id(id)
+                .px_1p5()
+                .py_0p5()
+                .rounded(radius)
+                .border_1()
+                .text_size(btn_sz)
+                .cursor_pointer()
+                .when(active, |d| d.bg(accent).border_color(accent).text_color(on_accent))
+                .when(!active, |d| {
+                    d.border_color(border)
+                        .text_color(muted)
+                        .hover(move |s| s.bg(hover_bg).text_color(primary))
+                })
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    ed.update(cx, |editor, cx| on_click(editor, cx));
+                })
+        };
+
         let status = find.status();
         let status_text = if status.is_empty() { "0/0".to_owned() } else { status };
         let ed_focus_q = cx.entity();
@@ -673,6 +702,27 @@ impl Editor {
                                 )
                                 .child(field(theme, &find.query, !find.editing_replacement)),
                         )
+                        .child(mode_btn(
+                            "find-case-btn",
+                            "Aa",
+                            find.case_sensitive,
+                            Editor::toggle_find_case,
+                            cx,
+                        ))
+                        .child(mode_btn(
+                            "find-word-btn",
+                            "整词",
+                            find.whole_word,
+                            Editor::toggle_find_whole_word,
+                            cx,
+                        ))
+                        .child(mode_btn(
+                            "find-regex-btn",
+                            ".*",
+                            find.regex,
+                            Editor::toggle_find_regex,
+                            cx,
+                        ))
                         .child(
                             div()
                                 .min_w(theme.scaled(px(56.)))

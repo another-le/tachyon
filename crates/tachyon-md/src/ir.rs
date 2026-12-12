@@ -27,6 +27,8 @@ impl Style {
     pub const NUMBER: Style = Style(1 << 12);
     pub const FUNCTION: Style = Style(1 << 13);
     pub const TYPE: Style = Style(1 << 14);
+    /// Inline `==highlighted==` mark text.
+    pub const HIGHLIGHT: Style = Style(1 << 15);
 
     pub fn contains(self, other: Style) -> bool {
         self.0 & other.0 == other.0

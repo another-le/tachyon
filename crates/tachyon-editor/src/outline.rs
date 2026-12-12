@@ -267,11 +267,14 @@ impl Editor {
         }
     }
 
-    /// Index into `outline.entries` of the heading the caret is currently under (the last heading
-    /// whose block starts at or before `self.selection.start`), so placing the caret anywhere on a
-    /// heading line — including its leading `#` — highlights that heading.
+    /// Index into `outline.entries` of the active heading: tracks the viewport's top visible block
+    /// while scrolling (`outline_follow_scroll`), or the caret's section otherwise.
     pub(crate) fn active_outline_index(&self) -> Option<usize> {
         let outline = self.outline.as_ref()?;
+        if self.outline_follow_scroll {
+            let top_block = self.list.logical_scroll_top().item_ix;
+            return outline.entries.iter().rposition(|entry| entry.block_index <= top_block);
+        }
         let caret = self.selection.start;
         outline.entries.iter().rposition(|entry| entry.block_start <= caret)
     }
@@ -336,6 +339,7 @@ impl Editor {
         window.focus(&self.focus, cx);
         self.move_to(offset, false, cx);
         if block_index < self.doc.blocks().len() {
+            self.outline_skip_scroll_sync = true;
             self.list.scroll_to(ListOffset { item_ix: block_index, offset_in_item: px(0.) });
         }
     }

@@ -429,6 +429,11 @@ pub struct Editor {
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
     pub(crate) outline_collapsed: Option<std::collections::HashSet<BlockId>>,
+    /// When `true`, the outline sidebar tracks the viewport's top visible block (after scrolling)
+    /// rather than the caret position, until the user moves the caret or clicks an outline row.
+    pub(crate) outline_follow_scroll: bool,
+    /// Suppresses one programmatic `scrollbar_scrolled` callback triggered by `jump_to_outline`.
+    pub(crate) outline_skip_scroll_sync: bool,
     /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
     pub(crate) outline_width_px: f32,
     /// Whether the user is currently dragging the left or right edge of the Markdown content
@@ -629,6 +634,8 @@ impl Editor {
                 None
             },
             outline_collapsed: None,
+            outline_follow_scroll: false,
+            outline_skip_scroll_sync: false,
             outline_width_px: settings.outline_width,
             content_resizing: false,
             content_resize_hover: false,
@@ -705,6 +712,8 @@ impl Editor {
         self.editing = !self.locked;
         self.parse_task = None;
         self.list.reset(self.doc.blocks().len());
+        self.outline_follow_scroll = false;
+        self.outline_skip_scroll_sync = false;
         self.reset_outline_fold();
         self.update_active();
         self.reparse(0, cx);
@@ -973,6 +982,7 @@ impl Editor {
         }
         self.marked = None;
         self.moved_since_edit = true;
+        self.outline_follow_scroll = false;
         self.unfold_ancestors_of(offset);
         self.update_active();
         self.reveal_cursor();
@@ -2270,6 +2280,8 @@ impl Editor {
         self.editing = !self.locked;
         self.notice = None;
         self.list.reset(self.doc.blocks().len());
+        self.outline_follow_scroll = false;
+        self.outline_skip_scroll_sync = false;
         self.reset_outline_fold();
         self.update_active();
         self.reparse(0, cx);
