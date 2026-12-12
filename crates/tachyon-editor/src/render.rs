@@ -649,7 +649,7 @@ impl Editor {
                 .child(label)
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    ed.update(cx, |editor, cx| on_click(editor, cx));
+                    ed.update(cx, on_click);
                 })
         };
 
