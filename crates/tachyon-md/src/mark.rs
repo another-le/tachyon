@@ -336,9 +336,10 @@ mod tests {
             .map(|r| &ir.text[r.range.clone()])
             .collect();
         assert_eq!(marked, vec!["world"]);
-        // Visible offset 6 ('w') maps back to source offset 8 ('w' inside `==world==`).
+        // Visible offset 6 ('w') maps back to source offset 8 ('w' inside `==world==`), and
+        // visible offset 11 ('!') maps to source offset 15 (past the closing `==`).
         assert_eq!(ir.visible_to_source(6), 8);
-        assert_eq!(ir.visible_to_source(11), 13);
+        assert_eq!(ir.visible_to_source(11), 15);
     }
 
     #[test]
