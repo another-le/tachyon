@@ -566,11 +566,7 @@ impl<'a> Parser<'a> {
                 return Ok(CharMatcher::Class { negated, items });
             }
             first = false;
-            let item = if ch == '\\' {
-                self.parse_class_escape()?
-            } else {
-                ClassItem::Single(ch)
-            };
+            let item = if ch == '\\' { self.parse_class_escape()? } else { ClassItem::Single(ch) };
             if let ClassItem::Single(lo) = item
                 && self.peek() == Some('-')
                 && self.chars.get(self.pos + 1).is_some_and(|&c| c != ']')
@@ -633,8 +629,7 @@ mod tests {
     fn matches_regex_features() {
         let re = Regex::compile(r"\d{2,4}-[a-z]+", false).expect("valid");
         let text = "id: 2026-abc and 12-xy and 1-z";
-        let got: Vec<&str> =
-            re.find_all(text, false, None).into_iter().map(|r| &text[r]).collect();
+        let got: Vec<&str> = re.find_all(text, false, None).into_iter().map(|r| &text[r]).collect();
         assert_eq!(got, vec!["2026-abc", "12-xy"]);
     }
 

@@ -299,11 +299,8 @@ impl Theme {
                 Some(StrikethroughStyle { thickness: px(1.), color: Some(self.text.muted) });
         }
         if style.contains(Style::HIGHLIGHT) {
-            h.background_color = Some(if self.dark {
-                rgba(0xb45309_78).into()
-            } else {
-                rgba(0xfef08a_d8).into()
-            });
+            h.background_color =
+                Some(if self.dark { rgba(0xb453_0978).into() } else { rgba(0xfef0_8ad8).into() });
         }
         if style.contains(Style::CODE) {
             h.background_color = Some(self.surface.code);

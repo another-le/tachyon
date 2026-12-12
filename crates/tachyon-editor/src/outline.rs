@@ -78,7 +78,7 @@ pub(crate) struct OutlineState {
     initialized_fold: bool,
     /// Active visible row index as last synced, so the sidebar scrolls to keep it in view only
     /// when it actually changes rather than fighting manual sidebar scrolling.
-    last_active: Option<usize>,
+    pub(crate) last_active: Option<usize>,
     /// Zoom factor as last measured, so `list` remeasures rows on zoom changes.
     last_zoom: f32,
     /// Whether the user is currently dragging the right border to resize the sidebar.

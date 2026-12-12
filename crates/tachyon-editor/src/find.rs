@@ -591,12 +591,12 @@ impl Editor {
         cx.notify();
         let rope = self.doc.buffer().rope().clone();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    tachyon_doc::find_all_in_rope_with_options(&rope, &query, options)
-                })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        tachyon_doc::find_all_in_rope_with_options(&rope, &query, options)
+                    })
+                    .await;
             let _ = this.update(cx, |editor, cx| {
                 editor.apply_search_result(result, generation, select_first, cx);
             });

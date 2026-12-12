@@ -192,11 +192,7 @@ fn split_span_around_removed(
                 src_start..src_end
             };
             if new_vis.start < new_vis.end {
-                out.push(SourceSpan {
-                    visible: new_vis,
-                    source: new_src,
-                    verbatim: span.verbatim,
-                });
+                out.push(SourceSpan { visible: new_vis, source: new_src, verbatim: span.verbatim });
             }
         }
         cur_vis = r.end.min(vis_end);
