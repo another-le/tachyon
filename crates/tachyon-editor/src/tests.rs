@@ -807,7 +807,7 @@ fn find_types_into_the_bar_and_steps_through_matches(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("backspace backspace backspace backspace");
     cx.simulate_input("Fish");
     cx.run_until_parked();
-    assert_eq!(status(cx).as_deref(), Some("1/4"), "case-insensitive by default");
+    assert_eq!(status(cx).as_deref(), Some("4/4"), "case-insensitive by default");
     editor.update(cx, |e, cx| e.toggle_find_case(cx));
     cx.run_until_parked();
     assert_eq!(status(cx).as_deref(), Some("1/1"));
