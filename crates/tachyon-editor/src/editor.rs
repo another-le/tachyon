@@ -61,6 +61,8 @@ actions!(
         SelectWordRight,
         SelectHome,
         SelectEnd,
+        SelectDocumentStart,
+        SelectDocumentEnd,
         SelectAll,
         Newline,
         Tab,
@@ -277,13 +279,20 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
         KeyBinding::new("alt-shift-right", SelectWordRight, c),
         KeyBinding::new("shift-home", SelectHome, c),
         KeyBinding::new("shift-end", SelectEnd, c),
+        KeyBinding::new("ctrl-shift-home", SelectDocumentStart, c),
+        KeyBinding::new("cmd-shift-up", SelectDocumentStart, c),
+        KeyBinding::new("ctrl-shift-end", SelectDocumentEnd, c),
+        KeyBinding::new("cmd-shift-down", SelectDocumentEnd, c),
         KeyBinding::new("enter", Newline, c),
         KeyBinding::new("shift-enter", ShiftNewline, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", Outdent, c),
         KeyBinding::new("secondary-c", Copy, c),
+        KeyBinding::new("ctrl-insert", Copy, c),
         KeyBinding::new("secondary-x", Cut, c),
+        KeyBinding::new("shift-delete", Cut, c),
         KeyBinding::new("secondary-v", Paste, c),
+        KeyBinding::new("shift-insert", Paste, c),
     ];
 
     let mut bind = |id: &str, defaults: &[&str], make: fn(&str, Option<&str>) -> KeyBinding| {
@@ -1832,6 +1841,24 @@ impl Editor {
     }
     pub(crate) fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
         self.visual_line_edge(true, true, cx);
+    }
+    pub(crate) fn select_document_start(
+        &mut self,
+        _: &SelectDocumentStart,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.goal_x = None;
+        self.move_to(0, true, cx);
+    }
+    pub(crate) fn select_document_end(
+        &mut self,
+        _: &SelectDocumentEnd,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.goal_x = None;
+        self.move_to(self.doc.len(), true, cx);
     }
     pub(crate) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         // Flushed here for the same reason as `document_end`: `self.doc.len()` below.
