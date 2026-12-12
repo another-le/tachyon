@@ -77,23 +77,27 @@ impl Editor {
     /// A scroll happened. Shows the thumb and restarts the hide timer. No notify when the thumb
     /// is already showing: the list's own scroll already scheduled a frame.
     pub(crate) fn scrollbar_scrolled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut notify_outline = false;
         if self.outline_skip_scroll_sync {
             self.outline_skip_scroll_sync = false;
         } else if self.outline.is_some() {
+            // Never query `self.list` synchronously here: GPUI invokes `set_scroll_handler`
+            // while `self.list`'s internal `RefCell` is mutably borrowed, so calling
+            // `logical_scroll_top()` inline panics with `BorrowError`. Let the next render frame
+            // call `sync_outline()` once the scroll handler returns.
             self.outline_follow_scroll = true;
-            let prev_active = self.outline.as_ref().and_then(|o| o.last_active);
-            self.sync_outline();
-            if self.outline.as_ref().and_then(|o| o.last_active) != prev_active {
-                cx.notify();
-            }
+            notify_outline = true;
         }
         if !scrollbar_on(cx) {
+            if notify_outline {
+                cx.notify();
+            }
             return;
         }
         let was = self.scrollbar_visible;
         self.scrollbar_visible = true;
         self.arm_scrollbar_hide(window, cx);
-        if !was {
+        if !was || notify_outline {
             cx.notify();
         }
     }
