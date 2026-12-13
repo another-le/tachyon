@@ -1928,10 +1928,7 @@ impl Editor {
     /// Shift+Tab: outdents list items (and switches find-bar fields).
     pub(crate) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         self.flush_pending_paste(cx);
-        if !self.find_switch_field(cx)
-            && !self.list_indent(true, cx)
-            && !self.table_tab(true, cx)
-        {
+        if !self.find_switch_field(cx) && !self.list_indent(true, cx) && !self.table_tab(true, cx) {
             self.inline_template_tab(true, cx);
         }
     }
