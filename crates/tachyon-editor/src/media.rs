@@ -49,13 +49,15 @@ impl ImageAlign {
 const CANDIDATE_IMAGE_EXTENSIONS: [&str; 11] =
     ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "avif", "tif", "tiff"];
 
-const MAX_CANDIDATES: usize = 12;
+const MAX_CANDIDATES: usize = 30;
 
 /// Parsed `![...](path)` slot surrounding the caret.
 #[derive(Clone, Debug)]
 pub(crate) struct ImageSlot {
-    /// Byte range inside `(` and `)` in the document.
+    /// Byte range inside `(` and `)` (or up to end-of-line if `)` is not typed yet).
     pub(crate) path_range: Range<usize>,
+    /// Whether the closing `)` is already present in the document.
+    pub(crate) has_close_paren: bool,
     /// Raw path text without `#left`/`#center`/`#right`.
     pub(crate) typed: String,
     pub(crate) align: ImageAlign,
@@ -79,7 +81,7 @@ struct InlineTemplate {
     is_image: bool,
     bracket_inner: Range<usize>,
     paren_inner: Range<usize>,
-    close_paren: usize,
+    close_paren: Option<usize>,
 }
 
 impl Editor {
@@ -135,7 +137,8 @@ impl Editor {
                 return true;
             }
             if head >= tpl.paren_inner.start && head <= tpl.paren_inner.end {
-                self.move_to(tpl.close_paren + 1, false, cx);
+                let target = tpl.close_paren.map_or(tpl.paren_inner.end, |p| p + 1);
+                self.move_to(target, false, cx);
                 return true;
             }
         } else if head >= tpl.paren_inner.start && head <= tpl.paren_inner.end {
@@ -158,7 +161,12 @@ impl Editor {
         let raw = self.doc.buffer().rope().byte_slice(tpl.paren_inner.clone()).to_string();
         let align = ImageAlign::from_dest(&raw);
         let typed = strip_align_fragment(&raw).to_owned();
-        Some(ImageSlot { path_range: tpl.paren_inner, typed, align })
+        Some(ImageSlot {
+            path_range: tpl.paren_inner,
+            has_close_paren: tpl.close_paren.is_some(),
+            typed,
+            align,
+        })
     }
 
     /// Returns the active image slot when the caret is anywhere inside `![...](...)` (for context
@@ -175,7 +183,12 @@ impl Editor {
         let raw = self.doc.buffer().rope().byte_slice(tpl.paren_inner.clone()).to_string();
         let align = ImageAlign::from_dest(&raw);
         let typed = strip_align_fragment(&raw).to_owned();
-        Some(ImageSlot { path_range: tpl.paren_inner, typed, align })
+        Some(ImageSlot {
+            path_range: tpl.paren_inner,
+            has_close_paren: tpl.close_paren.is_some(),
+            typed,
+            align,
+        })
     }
 
     fn template_at(&self, offset: usize) -> Option<InlineTemplate> {
@@ -206,20 +219,27 @@ impl Editor {
                 continue;
             }
             let open_p = close_br + 1;
-            let Some(close_p_rel) = line[open_p + 1..].find(')') else {
-                i = open_p + 1;
-                continue;
+            let (paren_end, close_paren) = match line[open_p + 1..].find(')') {
+                Some(close_p_rel) => {
+                    let close_p = open_p + 1 + close_p_rel;
+                    (close_p, Some(line_start + close_p))
+                }
+                // Also match an unclosed `![alt](./pictures/` while the user is still typing it.
+                None if is_image => (bytes.len(), None),
+                None => {
+                    i = open_p + 1;
+                    continue;
+                }
             };
-            let close_p = open_p + 1 + close_p_rel;
-            if rel >= i && rel <= close_p {
+            if rel >= i && rel <= paren_end {
                 return Some(InlineTemplate {
                     is_image,
                     bracket_inner: (line_start + open_br + 1)..(line_start + close_br),
-                    paren_inner: (line_start + open_p + 1)..(line_start + close_p),
-                    close_paren: line_start + close_p,
+                    paren_inner: (line_start + open_p + 1)..(line_start + paren_end),
+                    close_paren,
                 });
             }
-            i = close_p + 1;
+            i = paren_end + 1;
         }
         None
     }
@@ -272,7 +292,8 @@ impl Editor {
         // Re-read current slot range in case the buffer shifted while the dialog was open.
         let current = self.image_slot_at_caret().unwrap_or_else(|| slot.clone());
         let suffix = current.align.suffix();
-        let replacement = format!("{path_text}{suffix}");
+        let close = if !keep_inside && !current.has_close_paren { ")" } else { "" };
+        let replacement = format!("{path_text}{suffix}{close}");
         let start = current.path_range.start;
         let caret = if keep_inside { start + path_text.len() } else { start + replacement.len() };
         self.replace_selection_with(current.path_range, &replacement, cx);
@@ -304,8 +325,7 @@ impl Editor {
         }
         let slot = self.active_image_path_slot()?;
         let theme = &self.theme;
-        let max_width = (viewport.width - OVERLAY_MARGIN * 2.).min(theme.scaled(px(560.)));
-        let top_offset = if self.is_note() { px(8.) } else { px(40.) };
+        let panel_w = (viewport.width - OVERLAY_MARGIN * 2.).min(theme.scaled(px(420.)));
         let btn_sz = theme.scaled(px(12.));
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
@@ -314,6 +334,29 @@ impl Editor {
         let muted = theme.text.muted;
         let border = theme.border.control;
         let radius = theme.radius_small;
+
+        // Anchor the autocomplete popup directly below the caret (falling back to top-center).
+        let (left, top) = if let Some(caret_pos) = self.position_for_offset(self.head()) {
+            let line_h = self
+                .active_layout
+                .as_ref()
+                .map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
+            let x = caret_pos
+                .x
+                .min((viewport.width - panel_w - OVERLAY_MARGIN).max(OVERLAY_MARGIN))
+                .max(OVERLAY_MARGIN);
+            let below = caret_pos.y + line_h + px(6.);
+            let y = if below + px(240.) <= viewport.height {
+                below
+            } else {
+                (caret_pos.y - px(240.)).max(px(40.))
+            };
+            (x, y)
+        } else {
+            let x = ((viewport.width - panel_w) / 2.).max(OVERLAY_MARGIN);
+            let y = if self.is_note() { px(8.) } else { px(40.) };
+            (x, y)
+        };
 
         let ed_pick = cx.entity();
         let align_pill = |id: &'static str,
@@ -345,11 +388,14 @@ impl Editor {
 
         let candidates = list_image_candidates(&slot.typed, self.file.as_deref());
         let mut panel = div()
-            .relative()
+            .id("image-helper-popup")
+            .occlude()
             .cursor_default()
-            .w(max_width)
-            .px_3()
-            .py_1p5()
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(panel_w)
+            .p_2()
             .rounded(theme.radius_medium)
             .bg(theme.surface.raised)
             .border_1()
@@ -361,6 +407,7 @@ impl Editor {
             .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
             })
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .flex()
@@ -369,33 +416,23 @@ impl Editor {
                     .gap_2()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_size(btn_sz).text_color(muted).child("图片路径"))
-                            .child(
-                                div()
-                                    .id("image-pick-file-btn")
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(radius)
-                                    .border_1()
-                                    .border_color(accent)
-                                    .bg(accent)
-                                    .text_color(on_accent)
-                                    .text_size(btn_sz)
-                                    .cursor_pointer()
-                                    .child("选择图片...")
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        move |_: &MouseDownEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            ed_pick.update(cx, |editor, cx| {
-                                                editor.pick_image_file(cx);
-                                            });
-                                        },
-                                    ),
-                            ),
+                            .id("image-pick-file-btn")
+                            .px_2()
+                            .py_0p5()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(accent)
+                            .bg(accent)
+                            .text_color(on_accent)
+                            .text_size(btn_sz)
+                            .cursor_pointer()
+                            .child("选择图片...")
+                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                ed_pick.update(cx, |editor, cx| {
+                                    editor.pick_image_file(cx);
+                                });
+                            }),
                     )
                     .child(
                         div()
@@ -437,24 +474,33 @@ impl Editor {
                 );
             }
             ImageCandidates::Items(items) if !items.is_empty() => {
-                let mut list_row = div().flex().flex_wrap().gap_1();
+                let mut list_col = div()
+                    .id("img-cand-list")
+                    .max_h(theme.scaled(px(200.)))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .pt_1()
+                    .border_t_1()
+                    .border_color(theme.border.subtle);
                 for (i, item) in items.into_iter().enumerate() {
                     let ed = cx.entity();
                     let insert = item.insert;
                     let is_dir = item.is_dir;
-                    list_row = list_row.child(
+                    let prefix = if is_dir { "\u{1f4c1} " } else { "\u{1f5bc} " };
+                    list_col = list_col.child(
                         div()
                             .id(("img-cand", i))
-                            .px_1p5()
+                            .w_full()
+                            .px_2()
                             .py_0p5()
                             .rounded(radius)
-                            .border_1()
-                            .border_color(border)
                             .text_size(btn_sz)
                             .text_color(primary)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(accent).border_color(accent).text_color(on_accent))
-                            .child(SharedString::from(item.label))
+                            .hover(move |s| s.bg(accent).text_color(on_accent))
+                            .child(SharedString::from(format!("{prefix}{}", item.label)))
                             .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 let val = insert.clone();
@@ -464,22 +510,12 @@ impl Editor {
                             }),
                     );
                 }
-                panel = panel.child(list_row);
+                panel = panel.child(list_col);
             }
             ImageCandidates::Items(_) => {}
         }
 
-        Some(
-            div()
-                .absolute()
-                .top(top_offset)
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(panel)
-                .into_any_element(),
-        )
+        Some(panel.into_any_element())
     }
 }
 
@@ -564,7 +600,7 @@ fn list_image_candidates(typed: &str, doc_file: Option<&Path>) -> ImageCandidate
     dirs.sort_by_key(|a| a.label.to_lowercase());
     files.sort_by_key(|a| a.label.to_lowercase());
     let mut items = Vec::with_capacity(MAX_CANDIDATES);
-    for item in files.into_iter().chain(dirs).take(MAX_CANDIDATES) {
+    for item in dirs.into_iter().chain(files).take(MAX_CANDIDATES) {
         items.push(item);
     }
     ImageCandidates::Items(items)
