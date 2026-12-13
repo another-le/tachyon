@@ -1297,8 +1297,12 @@ fn render_node(
                     .justify_between()
                     .items_start()
                     .line_height(gpui::relative(1.0))
-                    .child(div().mb(size * 0.14).child(render_seq(s, theme, script_sz, bold, upright)))
-                    .child(div().mt(size * 0.08).child(render_seq(b, theme, script_sz, bold, upright))),
+                    .child(
+                        div().mb(size * 0.14).child(render_seq(s, theme, script_sz, bold, upright)),
+                    )
+                    .child(
+                        div().mt(size * 0.08).child(render_seq(b, theme, script_sz, bold, upright)),
+                    ),
                 (Some(s), None) => div()
                     .mb(size * 0.44)
                     .line_height(gpui::relative(1.0))
@@ -1371,10 +1375,7 @@ fn render_node(
                     row = row.child(render_stretch_delim(left, color, size));
                 }
                 row = row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(render_seq(body, theme, size, bold, upright)),
+                    div().flex().items_center().child(render_seq(body, theme, size, bold, upright)),
                 );
                 if !right.is_empty() {
                     row = row.child(render_stretch_delim(right, color, size));
