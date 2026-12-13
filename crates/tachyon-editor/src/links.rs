@@ -147,8 +147,11 @@ impl Editor {
         Some(text[url].to_owned())
     }
 
-    /// Follows the link at `offset`, if there is one. Returns whether it did.
+    /// Follows the link or footnote cross-reference at `offset`, if there is one.
     pub(crate) fn follow_link(&mut self, offset: usize, cx: &mut Context<Self>) -> bool {
+        if self.follow_footnote(offset, cx) {
+            return true;
+        }
         let Some(dest) = self.link_at(offset) else { return false };
         match resolve(&dest, self.file()) {
             Some(LinkTarget::Url(url)) => cx.open_url(&url),
@@ -164,6 +167,122 @@ impl Editor {
         // A link that resolves to nothing still is not a place to put the caret by Ctrl+click.
         true
     }
+
+    /// Ctrl+click on a footnote reference (`[^label]`) jumps to its `[^label]:` definition;
+    /// Ctrl+click on a footnote definition's `[^label]:` prefix jumps back to its reference.
+    fn follow_footnote(&mut self, offset: usize, cx: &mut Context<Self>) -> bool {
+        if self.doc.mode() != tachyon_doc::DocMode::Markdown {
+            return false;
+        }
+        let Some(index) = self.doc.block_at(offset) else { return false };
+        let range = self.doc.block_range(index);
+        let local = offset.saturating_sub(range.start);
+        // Check rendered `Style::FOOTNOTE_REF` run first.
+        let rendered_label = {
+            let parsed = self.doc.blocks()[index].parsed();
+            let ir = &parsed.ir;
+            let visible = ir.source_to_visible(local);
+            ir.runs
+                .iter()
+                .find(|r| {
+                    r.style.contains(tachyon_md::Style::FOOTNOTE_REF)
+                        && r.range.start <= visible
+                        && visible <= r.range.end
+                })
+                .and_then(|r| ir.text.get(r.range.clone()))
+                .and_then(|s| s.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+                .map(str::to_owned)
+        };
+        if let Some(label) = rendered_label {
+            return self.jump_to_footnote_def(&label, cx);
+        }
+        // Also support Ctrl+click in raw source mode on `[^label]` or `[^label]:`.
+        let block_text = self.doc.buffer().rope().byte_slice(range.clone()).to_string();
+        if let Some((label, is_def)) = footnote_token_at(&block_text, local) {
+            return if is_def {
+                self.jump_to_footnote_ref(&label, cx)
+            } else {
+                self.jump_to_footnote_def(&label, cx)
+            };
+        }
+        false
+    }
+
+    /// Scrolls to and places the caret on the `[^label]:` footnote definition block.
+    pub(crate) fn jump_to_footnote_def(&mut self, label: &str, cx: &mut Context<Self>) -> bool {
+        let target_idx = self.doc.blocks().iter().position(|b| {
+            matches!(&b.parsed().kind, tachyon_md::BlockKind::Footnote(l) if l.eq_ignore_ascii_case(label))
+        });
+        let Some(target_idx) = target_idx else { return false };
+        let target_offset = self.doc.block_range(target_idx).start;
+        self.list
+            .scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+        self.move_to(target_offset, false, cx);
+        true
+    }
+
+    /// Scrolls back to the first `[^label]` reference in the document body.
+    pub(crate) fn jump_to_footnote_ref(&mut self, label: &str, cx: &mut Context<Self>) -> bool {
+        let needle = format!("[^{label}]");
+        let needle_lower = needle.to_ascii_lowercase();
+        let rope = self.doc.buffer().rope();
+        let mut found: Option<(usize, usize)> = None;
+        for (idx, block) in self.doc.blocks().iter().enumerate() {
+            if matches!(block.parsed().kind, tachyon_md::BlockKind::Footnote(_)) {
+                continue;
+            }
+            let range = self.doc.block_range(idx);
+            let text = rope.byte_slice(range.clone()).to_string();
+            let lower = text.to_ascii_lowercase();
+            let mut search_from = 0;
+            while let Some(pos) = lower[search_from..].find(&needle_lower) {
+                let abs = search_from + pos;
+                let after = abs + needle_lower.len();
+                if text.as_bytes().get(after) != Some(&b':') {
+                    found = Some((idx, range.start + abs));
+                    break;
+                }
+                search_from = after;
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some((target_idx, target_offset)) = found else { return false };
+        self.list
+            .scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+        self.move_to(target_offset, false, cx);
+        true
+    }
+}
+
+/// If `local` lies on a `[^label]` (or `[^label]:` definition) token in `text`, returns
+/// `(label, is_definition)`.
+fn footnote_token_at(text: &str, local: usize) -> Option<(String, bool)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 3 < bytes.len() {
+        if bytes[i] == b'[' && bytes[i + 1] == b'^' {
+            let label_start = i + 2;
+            if let Some(rel_end) = text[label_start..].find(']') {
+                let close = label_start + rel_end;
+                let label = &text[label_start..close];
+                let is_def = bytes.get(close + 1) == Some(&b':');
+                let token_end = close + 1 + usize::from(is_def);
+                if !label.is_empty()
+                    && !label.contains([' ', '\t', '\n', '['])
+                    && local >= i
+                    && local <= token_end
+                {
+                    return Some((label.to_owned(), is_def));
+                }
+                i = token_end;
+                continue;
+            }
+        }
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
 }
 
 #[cfg(test)]

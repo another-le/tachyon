@@ -83,6 +83,27 @@ pub enum ScrollbarMode {
     Never,
 }
 
+/// What to do when another program modifies the open file on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExternalChangeMode {
+    /// Automatically reload the file when there are no unsaved local changes.
+    #[default]
+    AutoReload,
+    /// Show a persistent top banner with a Reload button and a manual close (`×`) button.
+    Prompt,
+}
+
+/// Syntax highlighting color scheme for fenced code blocks (adapts to light and dark mode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CodeTheme {
+    #[default]
+    Tachyon,
+    GitHub,
+    OneDark,
+    Monokai,
+    Nord,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: ThemeChoice,
@@ -132,6 +153,13 @@ pub struct Settings {
     pub scrollbar: ScrollbarMode,
     /// Render ```mermaid fenced code blocks as diagrams (`mermaid.rs`). Off: they show as code.
     pub mermaid: bool,
+    /// Auto-pair Markdown syntax delimiters (`*`, `~`, `=`, `` ` ``, `$`, `_`, brackets, quotes)
+    /// when typing and wrap non-empty selections.
+    pub auto_pair_markdown: bool,
+    /// How to handle external modifications to the open file (`AutoReload` or `Prompt` banner).
+    pub external_change: ExternalChangeMode,
+    /// Code syntax highlighting color scheme (`tachyon`, `github`, `onedark`, `monokai`, `nord`).
+    pub code_theme: CodeTheme,
     /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
     /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -159,6 +187,9 @@ impl Default for Settings {
             start_without_active_block: false,
             scrollbar: ScrollbarMode::Auto,
             mermaid: true,
+            auto_pair_markdown: true,
+            external_change: ExternalChangeMode::AutoReload,
+            code_theme: CodeTheme::Tachyon,
             shortcuts: std::collections::BTreeMap::new(),
             outline_open: false,
             outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
@@ -233,6 +264,18 @@ scrollbar = \"auto\"
 # Draw ```mermaid code blocks as diagrams; false shows them as code. Rendering happens in the
 # background, so a document with no diagrams costs nothing.
 mermaid = true
+
+# Auto-pair Markdown syntax delimiters (*, ~, =, `, $, _, brackets, quotes) when typing and wrap
+# non-empty selections.
+auto_pair_markdown = true
+
+# What to do when another program modifies the open file on disk: "auto" reloads automatically
+# (when there are no unsaved edits); "prompt" shows a persistent top banner with Reload and close.
+external_change = "auto"
+
+# Syntax highlighting color scheme for code blocks: "tachyon", "github", "onedark", "monokai",
+# or "nord".
+code_theme = "tachyon"
 ";
 
 /// How the Preferences panel edits a setting.
@@ -267,6 +310,13 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("start_without_active_block", "Open with every block rendered", Kind::Flag),
     ("scrollbar", "Scrollbar", Kind::Choice(&["\"auto\"", "\"never\""])),
     ("mermaid", "Mermaid diagrams", Kind::Flag),
+    ("auto_pair_markdown", "Auto-pair Markdown delimiters", Kind::Flag),
+    ("external_change", "External file changes", Kind::Choice(&["\"auto\"", "\"prompt\""])),
+    (
+        "code_theme",
+        "Code highlight theme",
+        Kind::Choice(&["\"tachyon\"", "\"github\"", "\"onedark\"", "\"monokai\"", "\"nord\""]),
+    ),
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
@@ -390,6 +440,29 @@ impl Settings {
                 }
             }
             "mermaid" => self.mermaid = flag(key)?,
+            "auto_pair_markdown" => self.auto_pair_markdown = flag(key)?,
+            "external_change" => {
+                self.external_change = match unquoted {
+                    "auto" => ExternalChangeMode::AutoReload,
+                    "prompt" => ExternalChangeMode::Prompt,
+                    _ => return Err("external_change is \"auto\" or \"prompt\"".into()),
+                }
+            }
+            "code_theme" => {
+                self.code_theme = match unquoted {
+                    "tachyon" => CodeTheme::Tachyon,
+                    "github" => CodeTheme::GitHub,
+                    "onedark" => CodeTheme::OneDark,
+                    "monokai" => CodeTheme::Monokai,
+                    "nord" => CodeTheme::Nord,
+                    _ => {
+                        return Err(
+                            "code_theme is \"tachyon\", \"github\", \"onedark\", \"monokai\" or \"nord\""
+                                .into(),
+                        );
+                    }
+                }
+            }
             "outline_open" => self.outline_open = flag(key)?,
             // Legacy key: kept accepted so existing settings.toml files do not warn on startup.
             "outline_expanded" => {
@@ -448,6 +521,18 @@ impl Settings {
                 ScrollbarMode::Never => "never",
             }),
             "mermaid" => flag(self.mermaid),
+            "auto_pair_markdown" => flag(self.auto_pair_markdown),
+            "external_change" => quoted(match self.external_change {
+                ExternalChangeMode::AutoReload => "auto",
+                ExternalChangeMode::Prompt => "prompt",
+            }),
+            "code_theme" => quoted(match self.code_theme {
+                CodeTheme::Tachyon => "tachyon",
+                CodeTheme::GitHub => "github",
+                CodeTheme::OneDark => "onedark",
+                CodeTheme::Monokai => "monokai",
+                CodeTheme::Nord => "nord",
+            }),
             "outline_open" => flag(self.outline_open),
             "outline_width" => self.outline_width.to_string(),
             other => {

@@ -126,6 +126,8 @@ pub struct Theme {
     pub accent: Hsla,
     pub editing: Editing,
     pub syntax: Syntax,
+    /// Active syntax highlighting color scheme for fenced code blocks.
+    pub code_theme: crate::settings::CodeTheme,
     /// Corner radii: rows, inline controls and the raw editing card (`small`); bars, pickers and
     /// the prompt (`medium`). In rems, so they follow zoom.
     pub radius_small: Rems,
@@ -165,14 +167,98 @@ impl Theme {
         Theme { text_font: text_font(window), ..self }
     }
 
-    /// The dark or light theme with this theme's fonts and zoom.
+    /// The dark or light theme with this theme's fonts, code highlight scheme, and zoom.
     pub fn restyled(&self, dark: bool) -> Self {
         Theme {
             code_font: self.code_font.clone(),
             text_font: self.text_font.clone(),
             ..Self::for_dark(dark)
         }
+        .with_code_theme(self.code_theme)
         .zoomed(self.zoom)
+    }
+
+    /// Applies one of the built-in code syntax highlighting palettes (adapting to light/dark).
+    pub fn with_code_theme(mut self, code_theme: crate::settings::CodeTheme) -> Self {
+        use crate::settings::CodeTheme;
+        self.code_theme = code_theme;
+        self.syntax = match (self.dark, code_theme) {
+            (false, CodeTheme::Tachyon) => Self::light().syntax,
+            (true, CodeTheme::Tachyon) => Self::dark().syntax,
+            (false, CodeTheme::GitHub) => Syntax {
+                keyword: rgb(0xcf222e).into(),
+                string: rgb(0x0a3069).into(),
+                comment: rgb(0x6e7781).into(),
+                number: rgb(0x0550ae).into(),
+                function: rgb(0x8250df).into(),
+                type_: rgb(0x953800).into(),
+                math: rgb(0x8250df).into(),
+            },
+            (true, CodeTheme::GitHub) => Syntax {
+                keyword: rgb(0xff7b72).into(),
+                string: rgb(0xa5d6ff).into(),
+                comment: rgb(0x8b949e).into(),
+                number: rgb(0x79c0ff).into(),
+                function: rgb(0xd2a8ff).into(),
+                type_: rgb(0xffa657).into(),
+                math: rgb(0xd2a8ff).into(),
+            },
+            (false, CodeTheme::OneDark) => Syntax {
+                keyword: rgb(0xa626a4).into(),
+                string: rgb(0x50a14f).into(),
+                comment: rgb(0x848794).into(),
+                number: rgb(0x986801).into(),
+                function: rgb(0x4078f2).into(),
+                type_: rgb(0xc18401).into(),
+                math: rgb(0xa626a4).into(),
+            },
+            (true, CodeTheme::OneDark) => Syntax {
+                keyword: rgb(0xc678dd).into(),
+                string: rgb(0x98c379).into(),
+                comment: rgb(0x7f848e).into(),
+                number: rgb(0xd19a66).into(),
+                function: rgb(0x61afef).into(),
+                type_: rgb(0xe5c07b).into(),
+                math: rgb(0xc678dd).into(),
+            },
+            (false, CodeTheme::Monokai) => Syntax {
+                keyword: rgb(0xc91b5f).into(),
+                string: rgb(0x7a6a00).into(),
+                comment: rgb(0x75715e).into(),
+                number: rgb(0x6d3cc4).into(),
+                function: rgb(0x4e8500).into(),
+                type_: rgb(0x0d7c99).into(),
+                math: rgb(0x6d3cc4).into(),
+            },
+            (true, CodeTheme::Monokai) => Syntax {
+                keyword: rgb(0xf92672).into(),
+                string: rgb(0xe6db74).into(),
+                comment: rgb(0x88846f).into(),
+                number: rgb(0xae81ff).into(),
+                function: rgb(0xa6e22e).into(),
+                type_: rgb(0x66d9ef).into(),
+                math: rgb(0xae81ff).into(),
+            },
+            (false, CodeTheme::Nord) => Syntax {
+                keyword: rgb(0x5e81ac).into(),
+                string: rgb(0x5e8554).into(),
+                comment: rgb(0x6c7a89).into(),
+                number: rgb(0x9b5a8a).into(),
+                function: rgb(0x3b7a8c).into(),
+                type_: rgb(0x9c6244).into(),
+                math: rgb(0x9b5a8a).into(),
+            },
+            (true, CodeTheme::Nord) => Syntax {
+                keyword: rgb(0x81a1c1).into(),
+                string: rgb(0xa3be8c).into(),
+                comment: rgb(0x7b88a1).into(),
+                number: rgb(0xb48ead).into(),
+                function: rgb(0x88c0d0).into(),
+                type_: rgb(0xebcb8b).into(),
+                math: rgb(0xb48ead).into(),
+            },
+        };
+        self
     }
 
     pub fn light() -> Self {
@@ -254,6 +340,7 @@ impl Theme {
                 type_: rgb(0xd3aaff).into(),
                 math: rgb(0xc6a2ed).into(),
             },
+            code_theme: crate::settings::CodeTheme::Tachyon,
             radius_small: rems(0.25),
             radius_medium: rems(0.5),
             text_size: px(15.),

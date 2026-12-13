@@ -137,9 +137,40 @@ impl DiskStamp {
     }
 }
 
+const DISK_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Editor {
-    /// On window activation: reloads the file if it changed on disk and the document has no
-    /// unsaved changes; otherwise notes the change so Save asks first.
+    /// Starts a lightweight background watcher (scheduled after the first frame) that checks the
+    /// open file's modification time and size every second, so external edits are detected even
+    /// while Tachyon stays visible or focused.
+    pub(crate) fn start_disk_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._disk_watch = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DISK_WATCH_INTERVAL).await;
+                let target = this.update(cx, |editor, _| {
+                    let path = editor.file.clone()?;
+                    let known = editor.disk_stamp?;
+                    Some((path, known, editor.disk_banner, editor.disk_banner_dismissed))
+                });
+                let Ok(target) = target else { break };
+                let Some((path, known, banner, dismissed)) = target else { continue };
+                let read_path = path.clone();
+                let current =
+                    cx.background_executor().spawn(async move { DiskStamp::of(&read_path) }).await;
+                let Some(current) = current.filter(|c| *c != known) else { continue };
+                if banner == Some(current) || dismissed == Some(current) {
+                    continue;
+                }
+                let _ = this.update_in(cx, |editor, window, cx| {
+                    editor.check_disk(window, cx);
+                });
+            }
+        }));
+    }
+
+    /// Checks whether the open file changed on disk: in `AutoReload` mode, reloads immediately
+    /// when there are no unsaved local changes; in `Prompt` mode (or when modified), shows a
+    /// persistent top banner with Reload and manual close buttons.
     pub(crate) fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(path), Some(known)) = (self.file.clone(), self.disk_stamp) else { return };
         let editor_breaks = self.soft_breaks();
@@ -148,14 +179,27 @@ impl Editor {
             let current =
                 cx.background_executor().spawn(async move { DiskStamp::of(&read_path) }).await;
             let Some(current) = current.filter(|current| *current != known) else { return };
-            let reload = this.update(cx, |editor, _| {
+            let reload = this.update(cx, |editor, cx| {
                 // Still the same file and version as when the check started.
                 let same = editor.file.as_deref() == Some(path.as_path())
                     && editor.disk_stamp == Some(known);
-                if same && editor.is_modified() {
-                    editor.disk_changed = true;
+                if !same {
+                    return false;
                 }
-                same && !editor.is_modified()
+                let mode = cx
+                    .try_global::<crate::settings::Settings>()
+                    .map_or(crate::settings::ExternalChangeMode::AutoReload, |s| s.external_change);
+                let prompt_instead =
+                    mode == crate::settings::ExternalChangeMode::Prompt || editor.is_modified();
+                if prompt_instead {
+                    editor.disk_changed = true;
+                    if editor.disk_banner_dismissed != Some(current) {
+                        editor.disk_banner = Some(current);
+                        cx.notify();
+                    }
+                    return false;
+                }
+                true
             });
             if !matches!(reload, Ok(true)) {
                 return;
@@ -178,16 +222,53 @@ impl Editor {
                 // rather than replacing it with a refusal or losing the file association.
                 let Ok(LoadOutcome::Loaded(loaded)) = outcome else { return };
                 let caret = editor.head();
-                // The reloaded document was parsed by the file's extension. A sticky note's mode
-                // is the user's own choice (its file stays `.md` either way), so a note switched
-                // to plain text stays plain. A note that was plain only because its file could
-                // not be read as Markdown follows the file, so a repaired one renders again.
                 let note_chose_plain = editor.note_chose_plain();
                 editor.set_loaded(*loaded, cx);
                 if note_chose_plain {
                     editor.set_note_plain(true, cx);
                 }
                 editor.disk_stamp = Some(current);
+                editor.disk_changed = false;
+                editor.disk_banner = None;
+                editor.disk_banner_dismissed = None;
+                editor.file = Some(path);
+                editor.move_to(caret, false, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Explicitly reloads the current file from disk (triggered by the external-change banner's
+    /// "重新加载" button), discarding unsaved edits if any and resetting the saved stamp.
+    pub(crate) fn reload_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.file.clone() else { return };
+        let breaks = self.soft_breaks();
+        cx.spawn_in(window, async move |this, cx| {
+            let read_path = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let stamp = DiskStamp::of(&read_path);
+                    let outcome = load_document(&read_path, breaks);
+                    (stamp, outcome)
+                })
+                .await;
+            let _ = this.update(cx, |editor, cx| {
+                if editor.file.as_deref() != Some(path.as_path()) {
+                    return;
+                }
+                let (stamp, Ok(LoadOutcome::Loaded(loaded))) = result else { return };
+                let caret = editor.head();
+                let note_chose_plain = editor.note_chose_plain();
+                editor.set_loaded(*loaded, cx);
+                if note_chose_plain {
+                    editor.set_note_plain(true, cx);
+                }
+                editor.saved_history_position = editor.doc.buffer().history_position();
+                editor.disk_stamp = stamp;
+                editor.disk_changed = false;
+                editor.disk_banner = None;
+                editor.disk_banner_dismissed = None;
                 editor.file = Some(path);
                 editor.move_to(caret, false, cx);
             });

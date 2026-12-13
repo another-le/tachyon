@@ -278,16 +278,67 @@ fn to_subscript(ch: char) -> Option<char> {
     })
 }
 
-/// Renders a display math block (`$$...$$`) as a centered 2D GPUI formula card. Clicking enters
-/// raw editing at `offset`.
+/// Extracts a `\tag{...}` or `\tag*{...}` equation label from `latex`, returning
+/// `(body_without_tag, formatted_tag)` so display math can center the formula and right-align
+/// the equation number `(1)`.
+fn extract_math_tag(latex: &str) -> (String, Option<String>) {
+    let bytes = latex.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"\\tag") {
+            let after_cmd = i + 4;
+            let (starred, mut pos) = if bytes.get(after_cmd) == Some(&b'*') {
+                (true, after_cmd + 1)
+            } else {
+                (false, after_cmd)
+            };
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            if bytes.get(pos) == Some(&b'{') {
+                let mut depth = 1usize;
+                let content_start = pos + 1;
+                let mut j = content_start;
+                while j < bytes.len() && depth > 0 {
+                    match bytes[j] {
+                        b'\\' => j += 2,
+                        b'{' => {
+                            depth += 1;
+                            j += 1;
+                        }
+                        b'}' => {
+                            depth -= 1;
+                            j += 1;
+                        }
+                        _ => j += 1,
+                    }
+                }
+                if depth == 0 {
+                    let raw_tag = latex[content_start..j - 1].trim();
+                    let formatted = if starred { raw_tag.to_owned() } else { format!("({raw_tag})") };
+                    let mut body = String::with_capacity(latex.len());
+                    body.push_str(&latex[..i]);
+                    body.push_str(&latex[j..]);
+                    return (body, Some(formatted));
+                }
+            }
+        }
+        i += latex[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    (latex.to_owned(), None)
+}
+
+/// Renders a display math block (`$$...$$`) as a centered 2D GPUI formula card (with right-aligned
+/// `\tag{...}` equation numbering when present). Clicking enters raw editing at `offset`.
 pub(crate) fn render_display_math(
     latex: &str,
     theme: &Theme,
     offset: usize,
     cx: &mut Context<Editor>,
 ) -> AnyElement {
-    let nodes = parse_latex(latex);
-    let base_sz = theme.text_size * 1.15;
+    let (cleaned, tag) = extract_math_tag(latex);
+    let nodes = parse_latex(&cleaned);
+    let base_sz = theme.text_size * 1.2;
     let body = if nodes.is_empty() {
         div()
             .text_color(theme.text.muted)
@@ -299,18 +350,29 @@ pub(crate) fn render_display_math(
     };
     let editor = cx.entity();
     div()
+        .relative()
         .w_full()
         .my_1p5()
         .py_2p5()
         .px_4()
         .rounded(theme.radius_small)
         .bg(theme.surface.code.opacity(0.45))
+        .font_family("Cambria Math")
+        .line_height(gpui::relative(1.2))
         .flex()
         .justify_center()
         .items_center()
         .cursor_pointer()
         .text_color(theme.text.primary)
         .child(body)
+        .children(tag.map(|t| {
+            div()
+                .absolute()
+                .right_4()
+                .text_size(theme.text_size * 1.05)
+                .text_color(theme.text.muted)
+                .child(t)
+        }))
         .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
             editor.update(cx, |editor, cx| {
                 editor.mouse_down(offset, event.modifiers, event.click_count, window, cx);
@@ -320,91 +382,55 @@ pub(crate) fn render_display_math(
         .into_any_element()
 }
 
-/// Live 2D preview pane shown directly beneath an active `$$...$$` raw editing card (Typora
-/// style), plus quick-insert LaTeX syntax chips when the formula is empty or as a compact bar.
+/// Clean live 2D preview pane shown directly beneath an active `$$...$$` raw editing card.
+/// Typing `\` inside the formula triggers the vertical AxMath-style command autocomplete popup.
 pub(crate) fn render_live_math_preview(
     latex: &str,
     theme: &Theme,
-    cx: &mut Context<Editor>,
+    _cx: &mut Context<Editor>,
 ) -> AnyElement {
     let trimmed = latex.trim();
-    let base_sz = theme.text_size * 1.15;
-    let preview_body = if trimmed.is_empty() {
+    let base_sz = theme.text_size * 1.2;
+    let (cleaned, tag) = extract_math_tag(trimmed);
+    let preview_body = if cleaned.trim().is_empty() {
         div()
-            .text_size(theme.scaled(px(12.5)))
+            .font_family(theme.text_font.clone())
+            .text_size(theme.scaled(px(12.)))
             .text_color(theme.text.muted)
-            .child("输入 LaTeX 公式实时预览，输入 `\\` 触发语法提示（↑/↓ 选择，Enter 插入）")
+            .child("输入 LaTeX 公式实时预览，输入 \\ 触发候选符号列表")
             .into_any_element()
     } else {
-        let nodes = parse_latex(trimmed);
+        let nodes = parse_latex(&cleaned);
         render_seq(&nodes, theme, base_sz, false, false)
     };
 
-    let quick_chips: &[(&str, &str, usize)] = &[
-        ("分式", r"\frac{}{}", 6),
-        ("根号", r"\sqrt{}", 6),
-        ("求和", r"\sum_{i=1}^{n}", 14),
-        ("积分", r"\int_{a}^{b}", 12),
-        ("极限", r"\lim_{x \to 0}", 14),
-        ("矩阵", r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}", 16),
-        ("分段", r"\begin{cases} x, & x \ge 0 \\ -x, & x < 0 \end{cases}", 14),
-    ];
-    let chip_sz = theme.scaled(px(11.));
-    let border = theme.border.control;
-    let hover_bg = theme.surface.code;
-    let primary = theme.text.primary;
-    let muted = theme.text.muted;
-    let radius = theme.radius_small;
-
-    let mut chips = div().flex().flex_wrap().items_center().gap_1().pt_1p5();
-    for (i, &(label, snippet, caret_offset)) in quick_chips.iter().enumerate() {
-        let ed = cx.entity();
-        chips = chips.child(
-            div()
-                .id(("math-chip", i))
-                .px_1p5()
-                .py_0p5()
-                .rounded(radius)
-                .border_1()
-                .border_color(border)
-                .text_size(chip_sz)
-                .text_color(muted)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg).text_color(primary))
-                .child(label)
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    ed.update(cx, |editor, cx| {
-                        editor.insert_latex_snippet(snippet, caret_offset, cx);
-                    });
-                }),
-        );
-    }
-
     div()
+        .relative()
         .w_full()
         .mt_1()
-        .pt_2()
-        .pb_1()
-        .px_2()
+        .pt_2p5()
+        .pb_1p5()
+        .px_4()
         .border_t_1()
         .border_color(theme.border.subtle)
+        .font_family("Cambria Math")
+        .line_height(gpui::relative(1.2))
+        .min_h(theme.scaled(px(36.)))
         .flex()
-        .flex_col()
+        .justify_center()
         .items_center()
         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
         })
-        .child(
+        .child(preview_body)
+        .children(tag.map(|t| {
             div()
-                .w_full()
-                .min_h(theme.scaled(px(32.)))
-                .flex()
-                .justify_center()
-                .items_center()
-                .child(preview_body),
-        )
-        .child(chips)
+                .absolute()
+                .right_4()
+                .text_size(theme.text_size * 1.05)
+                .text_color(theme.text.muted)
+                .child(t)
+        }))
         .into_any_element()
 }
 
@@ -430,27 +456,40 @@ const fn h(
 
 const MATH_HINTS: &[MathHint] = &[
     h(r"\frac", r"\frac{}{}", 6, "a/b", "分式"),
-    h(r"\sqrt", r"\sqrt{}", 6, "\u{221a}x", "平方根"),
+    h(r"\dfrac", r"\dfrac{}{}", 7, "a/b", "显示分式"),
+    h(r"\tfrac", r"\tfrac{}{}", 7, "a/b", "行内分式"),
+    h(r"\sqrt", r"\sqrt{}", 6, "\u{221a}\u{25a1}", "平方根"),
     h(r"\sum", r"\sum_{i=1}^{n}", 14, "\u{2211}", "求和"),
-    h(r"\int", r"\int_{a}^{b}", 12, "\u{222b}", "积分"),
+    h(r"\int", r"\int_{0}^{1}", 12, "\u{222b}", "积分"),
+    h(r"\iint", r"\iint_{D}", 9, "\u{222c}", "二重积分"),
+    h(r"\oint", r"\oint_{C}", 9, "\u{222e}", "环路积分"),
     h(r"\prod", r"\prod_{i=1}^{n}", 15, "\u{220f}", "连乘"),
     h(r"\lim", r"\lim_{x \to 0}", 14, "lim", "极限"),
+    h(r"\tag", r"\tag{1}", 5, "(1)", "公式编号"),
+    h(r"\mathrm", r"\mathrm{d}", 8, "d", "正体符号"),
     h(r"\alpha", r"\alpha", 6, "\u{03b1}", "alpha"),
     h(r"\beta", r"\beta", 5, "\u{03b2}", "beta"),
     h(r"\gamma", r"\gamma", 6, "\u{03b3}", "gamma"),
     h(r"\delta", r"\delta", 6, "\u{03b4}", "delta"),
     h(r"\Delta", r"\Delta", 6, "\u{0394}", "Delta"),
+    h(r"\varepsilon", r"\varepsilon", 11, "\u{03b5}", "epsilon"),
     h(r"\theta", r"\theta", 6, "\u{03b8}", "theta"),
     h(r"\lambda", r"\lambda", 7, "\u{03bb}", "lambda"),
     h(r"\mu", r"\mu", 3, "\u{03bc}", "mu"),
     h(r"\pi", r"\pi", 3, "\u{03c0}", "pi"),
+    h(r"\rho", r"\rho", 4, "\u{03c1}", "rho"),
     h(r"\sigma", r"\sigma", 6, "\u{03c3}", "sigma"),
+    h(r"\tau", r"\tau", 4, "\u{03c4}", "tau"),
+    h(r"\varphi", r"\varphi", 7, "\u{03c6}", "phi"),
     h(r"\omega", r"\omega", 6, "\u{03c9}", "omega"),
+    h(r"\Omega", r"\Omega", 6, "\u{03a9}", "Omega"),
     h(r"\infty", r"\infty", 6, "\u{221e}", "无穷大"),
     h(r"\pm", r"\pm", 3, "\u{00b1}", "正负号"),
     h(r"\times", r"\times", 6, "\u{00d7}", "乘号"),
     h(r"\div", r"\div", 4, "\u{00f7}", "除号"),
     h(r"\cdot", r"\cdot", 5, "\u{00b7}", "点乘"),
+    h(r"\cdots", r"\cdots", 6, "\u{22ef}", "居中省略号"),
+    h(r"\ldots", r"\ldots", 6, "\u{2026}", "底部省略号"),
     h(r"\le", r"\le", 3, "\u{2264}", "小于等于"),
     h(r"\ge", r"\ge", 3, "\u{2265}", "大于等于"),
     h(r"\ne", r"\ne", 3, "\u{2260}", "不等于"),
@@ -466,11 +505,20 @@ const MATH_HINTS: &[MathHint] = &[
     h(r"\cap", r"\cap", 4, "\u{2229}", "交集"),
     h(r"\forall", r"\forall", 7, "\u{2200}", "任意"),
     h(r"\exists", r"\exists", 7, "\u{2203}", "存在"),
+    h(r"\flat", r"\flat", 5, "\u{266d}", "降号"),
+    h(r"\lfloor", r"\lfloor  \rfloor", 8, "\u{230a}\u{25a1}\u{230b}", "向下取整"),
+    h(r"\lceil", r"\lceil  \rceil", 7, "\u{2308}\u{25a1}\u{2309}", "向上取整"),
     h(r"\partial", r"\partial", 8, "\u{2202}", "偏导"),
     h(r"\nabla", r"\nabla", 6, "\u{2207}", "梯度"),
+    h(r"\sin", r"\sin ", 5, "sin", "正弦"),
+    h(r"\cos", r"\cos ", 5, "cos", "余弦"),
+    h(r"\tan", r"\tan ", 5, "tan", "正切"),
+    h(r"\ln", r"\ln ", 4, "ln", "自然对数"),
+    h(r"\log", r"\log ", 5, "log", "对数"),
     h(r"\vec", r"\vec{}", 5, "x\u{20d7}", "向量"),
     h(r"\hat", r"\hat{}", 5, "x\u{0302}", "尖帽"),
-    h(r"\overline", r"\overline{}", 10, "x\u{0304}", "上划线"),
+    h(r"\bar", r"\bar{}", 5, "x\u{0304}", "上横线"),
+    h(r"\overline", r"\overline{}", 10, "x\u{0304}", "长上划线"),
     h(r"\mathbb", r"\mathbb{R}", 9, "\u{211d}", "黑板粗体"),
     h(r"\mathbf", r"\mathbf{}", 8, "x", "粗体"),
     h(r"\text", r"\text{}", 6, "abc", "正体文本"),
@@ -493,22 +541,6 @@ impl Editor {
         let trimmed = raw.trim();
         let inner = trimmed.strip_prefix("$$")?.strip_suffix("$$")?;
         Some(inner)
-    }
-
-    /// Inserts `snippet` at the caret and places the caret at `start + caret_offset`.
-    pub(crate) fn insert_latex_snippet(
-        &mut self,
-        snippet: &str,
-        caret_offset: usize,
-        cx: &mut Context<Self>,
-    ) {
-        if self.refuse_edit(cx) {
-            return;
-        }
-        let start = self.selection.start;
-        let range = self.selection.clone();
-        self.replace_selection_with(range, snippet, cx);
-        self.move_to(start + caret_offset.min(snippet.len()), false, cx);
     }
 
     /// Detects an active `\prefix` command being typed inside `$...$` or `$$...$$`.
@@ -625,7 +657,7 @@ impl Editor {
 
         let mut list_col = div()
             .id("math-hint-list")
-            .max_h(theme.scaled(px(200.)))
+            .max_h(theme.scaled(px(240.)))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -634,6 +666,33 @@ impl Editor {
             let ed = cx.entity();
             let r = range.clone();
             let is_sel = i == selected;
+            let num_label = format!("{}.", i + 1);
+            let glyph_color = if is_sel { on_accent } else { primary };
+            let glyph_box = if matches!(hint.cmd, r"\frac" | r"\dfrac" | r"\tfrac") {
+                div()
+                    .w(theme.scaled(px(30.)))
+                    .h(theme.scaled(px(24.)))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w(px(6.)).h(px(6.)).mb(px(1.5)).bg(glyph_color.opacity(0.65)))
+                    .child(div().w(px(14.)).h(px(1.)).bg(glyph_color))
+                    .child(div().w(px(6.)).h(px(6.)).mt(px(1.5)).bg(glyph_color.opacity(0.65)))
+                    .into_any_element()
+            } else {
+                div()
+                    .w(theme.scaled(px(30.)))
+                    .h(theme.scaled(px(24.)))
+                    .font_family("Cambria Math")
+                    .line_height(gpui::relative(1.1))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(theme.scaled(px(14.)))
+                    .child(hint.preview)
+                    .into_any_element()
+            };
             list_col = list_col.child(
                 div()
                     .id(("math-hint", i))
@@ -655,9 +714,21 @@ impl Editor {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(div().w(theme.scaled(px(28.))).text_center().child(hint.preview))
-                            .child(hint.cmd),
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .w(theme.scaled(px(18.)))
+                                    .text_size(theme.scaled(px(11.)))
+                                    .text_color(if is_sel { on_accent } else { muted })
+                                    .child(num_label),
+                            )
+                            .child(glyph_box)
+                            .child(
+                                div()
+                                    .font_family(theme.code_font.clone())
+                                    .text_size(theme.scaled(px(12.)))
+                                    .child(hint.cmd),
+                            ),
                     )
                     .child(
                         div()
@@ -769,9 +840,10 @@ fn render_node(
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(div().px_1().pb(px(1.)).child(render_seq(num, theme, sub_sz, bold, upright)))
+                .line_height(gpui::relative(1.08))
+                .child(div().px_1().pb(px(1.5)).child(render_seq(num, theme, sub_sz, bold, upright)))
                 .child(div().w_full().h(px(1.)).bg(color))
-                .child(div().px_1().pt(px(1.)).child(render_seq(den, theme, sub_sz, bold, upright)))
+                .child(div().px_1().pt(px(1.5)).child(render_seq(den, theme, sub_sz, bold, upright)))
                 .into_any_element()
         }
         MathNode::Sqrt { index, body } => {
@@ -809,8 +881,9 @@ fn render_node(
                 .flex_col()
                 .justify_between()
                 .items_start()
+                .line_height(gpui::relative(1.0))
                 .children(sup.as_ref().map(|s| {
-                    div().mb(size * 0.18).child(render_seq(s, theme, script_sz, bold, upright))
+                    div().mb(size * 0.2).child(render_seq(s, theme, script_sz, bold, upright))
                 }))
                 .children(sub.as_ref().map(|s| {
                     div().mt(size * 0.12).child(render_seq(s, theme, script_sz, bold, upright))
@@ -818,13 +891,41 @@ fn render_node(
             div().flex().flex_row().items_center().child(base_el).child(scripts).into_any_element()
         }
         MathNode::BigOp { sym, sub, sup } => {
-            let lim_sz = (size * 0.66).max(px(9.));
-            let op_sz = if sym.chars().count() == 1 { size * 1.55 } else { size * 1.05 };
+            let lim_sz = (size * 0.64).max(px(9.));
+            let is_integral = matches!(*sym, "\u{222b}" | "\u{222c}" | "\u{222d}" | "\u{222e}");
+            if is_integral {
+                let op_sz = size * 1.65;
+                let scripts = div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .items_start()
+                    .h(op_sz * 1.05)
+                    .line_height(gpui::relative(1.0))
+                    .children(sup.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)))
+                    .children(sub.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)));
+                return div()
+                    .mx(size * 0.12)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(op_sz)
+                            .line_height(op_sz * 1.05)
+                            .text_color(color)
+                            .child(*sym),
+                    )
+                    .when(sup.is_some() || sub.is_some(), |d| d.child(scripts))
+                    .into_any_element();
+            }
+            let op_sz = if sym.chars().count() == 1 { size * 1.5 } else { size * 1.05 };
             div()
-                .mx(size * 0.18)
+                .mx(size * 0.16)
                 .flex()
                 .flex_col()
                 .items_center()
+                .line_height(gpui::relative(1.0))
                 .children(sup.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)))
                 .child(
                     div().text_size(op_sz).line_height(op_sz * 1.05).text_color(color).child(*sym),
@@ -1429,5 +1530,16 @@ mod tests {
             "\u{03b1}\u{00b2} + \u{03b2}\u{2081}"
         );
         assert_eq!(format_inline_latex(r"\frac{1}{2} + \sqrt{x}"), "\u{00bd} + \u{221a}x");
+    }
+
+    #[test]
+    fn extracts_display_math_tags() {
+        let (body, tag) = extract_math_tag(r"\int_0^1 x^2 \,\mathrm{d}x = \frac{1}{3} \tag{1}");
+        assert_eq!(body.trim(), r"\int_0^1 x^2 \,\mathrm{d}x = \frac{1}{3}");
+        assert_eq!(tag.as_deref(), Some("(1)"));
+
+        let (body2, tag2) = extract_math_tag(r"E = mc^2 \tag*{A.1}");
+        assert_eq!(body2.trim(), "E = mc^2");
+        assert_eq!(tag2.as_deref(), Some("A.1"));
     }
 }

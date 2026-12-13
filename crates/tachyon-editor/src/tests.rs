@@ -4268,3 +4268,120 @@ fn blockquote_enter_continues_and_exits_nested_quotes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "> > nested\n");
 }
+
+#[gpui::test]
+fn code_fence_inside_blockquote_auto_closes_and_continues(cx: &mut TestAppContext) {
+    let (editor, cx) = open("> ```bash", cx);
+    cx.simulate_keystrokes("end enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "> ```bash\n> \n> ```");
+
+    cx.simulate_input("pnpm publish");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "> ```bash\n> pnpm publish\n> \n> ```");
+}
+
+#[gpui::test]
+fn markdown_auto_pairing_works_and_respects_setting(cx: &mut TestAppContext) {
+    let (editor, cx) = open("", cx);
+    // Typing `*` twice expands to `**|**`; typing text then `*` twice skips over closing `**`.
+    cx.simulate_input("*");
+    cx.simulate_input("*");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "****");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 2);
+
+    cx.simulate_input("bold");
+    cx.simulate_input("*");
+    cx.simulate_input("*");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "**bold**");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 8);
+
+    // `~` / `=` auto-pair and Backspace inside an empty pair deletes both characters.
+    let (editor, cx) = open("", cx);
+    cx.simulate_input("=");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "==");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 1);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "");
+
+    // Three backticks seamlessly open a fenced code block without extra trailing backticks.
+    cx.simulate_input("`");
+    cx.simulate_input("`");
+    cx.simulate_input("`");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "```");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 3);
+
+    // Disabling `auto_pair_markdown` turns off both empty-selection pairing and selection wrapping.
+    let (editor, cx) = open("hello", cx);
+    cx.update(|cx| {
+        cx.set_global(crate::Settings { auto_pair_markdown: false, ..crate::Settings::default() });
+    });
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("*");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "hello*");
+}
+
+#[gpui::test]
+fn external_change_prompt_mode_shows_banner_and_reloads_on_demand(cx: &mut TestAppContext) {
+    let dir = backup_dir("ext-prompt");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "v1\n").expect("write");
+    let (editor, cx) = open_file(&path, cx);
+    cx.update(|cx| {
+        cx.set_global(crate::Settings {
+            external_change: crate::settings::ExternalChangeMode::Prompt,
+            ..crate::Settings::default()
+        });
+    });
+
+    std::fs::write(&path, "v2 from outside\n").expect("write");
+    refocus(cx);
+    assert_eq!(text(&editor, cx), "v1\n", "Prompt mode does not silently overwrite");
+    assert!(editor.read_with(cx, |e, _| e.disk_banner.is_some()), "shows persistent top banner");
+
+    editor.update_in(cx, |e, window, cx| e.reload_from_disk(window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "v2 from outside\n");
+    assert!(editor.read_with(cx, |e, _| e.disk_banner.is_none()), "banner clears after reload");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn code_highlight_theme_setting_updates_editor_syntax_palette(cx: &mut TestAppContext) {
+    let (editor, cx) = open("```bash\npnpm publish --access public\n```\n", cx);
+    let default_kw = editor.read_with(cx, |e, _| e.theme.syntax.keyword);
+
+    cx.update(|cx| {
+        cx.set_global(crate::Settings {
+            code_theme: crate::settings::CodeTheme::OneDark,
+            ..crate::Settings::default()
+        });
+    });
+    editor.update_in(cx, |e, window, cx| e.apply_settings(window, cx));
+    let onedark_kw = editor.read_with(cx, |e, _| e.theme.syntax.keyword);
+    assert_ne!(default_kw, onedark_kw, "switching code_theme updates syntax colors");
+}
+
+#[gpui::test]
+fn footnote_ctrl_click_cross_references_jump_both_ways(cx: &mut TestAppContext) {
+    let doc = "Intro with note[^fn1].\n\nMiddle paragraph.\n\n[^fn1]: Footnote explanation.\n";
+    let (editor, cx) = open(doc, cx);
+    let ref_off = doc.find("[^fn1]").unwrap();
+    let def_off = doc.find("[^fn1]:").unwrap();
+
+    let jumped = editor.update(cx, |e, cx| e.follow_link(ref_off + 2, cx));
+    assert!(jumped, "Ctrl+click on [^fn1] jumps to definition");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), def_off);
+
+    let jumped_back = editor.update(cx, |e, cx| e.follow_link(def_off + 2, cx));
+    assert!(jumped_back, "Ctrl+click on [^fn1]: jumps back to reference");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), ref_off);
+}

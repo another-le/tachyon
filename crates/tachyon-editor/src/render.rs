@@ -326,6 +326,7 @@ impl Render for Editor {
             .children(self.note_header(cx))
             .children(self.top_toolbar(cx))
             .children(self.mode_notice(cx))
+            .children(self.disk_change_banner(cx))
             .child(
                 div()
                     .flex()
@@ -1484,6 +1485,97 @@ impl Editor {
         )
     }
 
+    /// Persistent top banner shown when the open file was modified by another program (in `Prompt`
+    /// mode, or when the buffer has unsaved local edits). Never auto-dismisses; offers a clickable
+    /// "重新加载" button and a right-aligned close (`✕`) button.
+    fn disk_change_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let stamp = self.disk_banner?;
+        let theme = &self.theme;
+        let hover_bg = theme.surface.code;
+        let hover_fg = theme.text.primary;
+        let ed_reload = cx.entity();
+        let ed_close = cx.entity();
+        let msg = if self.is_modified() {
+            "当前文件已被其他程序修改（本地有未保存更改）"
+        } else {
+            "当前文件已被其他程序修改"
+        };
+        Some(
+            div()
+                .id("disk-change-banner")
+                .w_full()
+                .flex_none()
+                .px_4()
+                .py_1()
+                .text_size(px(12.))
+                .bg(theme.surface.raised)
+                .text_color(theme.text.primary)
+                .border_b_1()
+                .border_color(theme.border.control)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(div().flex_1().min_w_0().child(msg))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id("disk-reload-btn")
+                                .px_2()
+                                .py_0p5()
+                                .rounded(theme.radius_small)
+                                .bg(theme.accent)
+                                .text_color(theme.text.on_accent)
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .child("重新加载")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        ed_reload.update(cx, |editor, cx| {
+                                            editor.reload_from_disk(window, cx);
+                                        });
+                                    },
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("disk-banner-close-btn")
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(theme.radius_small)
+                                .cursor_pointer()
+                                .text_color(theme.text.muted)
+                                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                                .child("\u{2715}")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        ed_close.update(cx, |editor, cx| {
+                                            editor.disk_banner = None;
+                                            editor.disk_banner_dismissed = Some(stamp);
+                                            cx.notify();
+                                        });
+                                    },
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The sticky note's compact header, replacing the native title bar
     /// (`crates/tachyon/src/app.rs`'s `note_window_options` sets `TitlebarOptions::
     /// appears_transparent`): a drag area showing the note's name (`Editor::title`), a pin
@@ -1699,6 +1791,7 @@ impl Editor {
                 let accent = self.theme.accent;
                 let ed = cx.entity();
                 div()
+                    .relative()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1707,8 +1800,14 @@ impl Editor {
                     .child(
                         div()
                             .id(("md-fold", index))
-                            .w(px(16.))
-                            .flex_none()
+                            .absolute()
+                            .left(self.theme.scaled(px(-18.)))
+                            .top_0()
+                            .bottom_0()
+                            .w(self.theme.scaled(px(16.)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
                             .text_size(self.theme.scaled(px(13.)))
                             .text_color(if folded { accent } else { muted })
@@ -2232,13 +2331,78 @@ impl Editor {
             (0..ir.lines.len(), px(0.), px(0.))
         };
 
+        let is_fenced_code = matches!(parsed.kind, BlockKind::CodeBlock { fenced: true, .. });
         let mut column = div().flex().flex_col().my_2();
+        if let BlockKind::CodeBlock { fenced: true, lang } = &parsed.kind {
+            let lang_label = lang.as_deref().filter(|s| !s.is_empty()).unwrap_or("code").to_owned();
+            let code_copy = parsed.ir.text.clone();
+            let hover_bg = self.theme.surface.code;
+            let hover_fg = self.theme.text.primary;
+            column = column
+                .rounded(self.theme.radius_small)
+                .border_1()
+                .border_color(self.theme.border.subtle)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_1()
+                        .bg(self.theme.surface.raised)
+                        .border_b_1()
+                        .border_color(self.theme.border.subtle)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_size(self.theme.scaled(px(11.)))
+                        .text_color(self.theme.text.muted)
+                        .child(lang_label)
+                        .child(
+                            div()
+                                .id(("code-copy", index))
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(self.theme.radius_small)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                                .child("复制")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            code_copy.clone(),
+                                        ));
+                                    },
+                                ),
+                        ),
+                )
+                .child(div().w_full().h(px(4.)).bg(self.theme.surface.code));
+        }
         if before > px(0.) {
             column = column.child(div().h(before).w_full());
         }
         let mut raw_shown = false;
+        let mut prev_line: Option<&LineInfo> = None;
         for i in win {
             let line = &ir.lines[i];
+            if let Some(prev) = prev_line
+                && needs_leaf_gap(ir, prev, line)
+            {
+                let shared_quote = prev.quote.min(line.quote);
+                let mut gap = div().w_full().h(self.theme.scaled(px(10.)));
+                for _ in 0..shared_quote {
+                    gap = div()
+                        .w_full()
+                        .border_l_2()
+                        .border_color(self.theme.border.subtle)
+                        .pl(self.theme.scaled(px(12.)))
+                        .child(gap);
+                }
+                column = column.child(gap);
+            }
+            prev_line = Some(line);
             if let Some((leaf, range)) = &raw_leaf
                 && line.leaf == *leaf
             {
@@ -2287,11 +2451,17 @@ impl Editor {
         if after > px(0.) {
             column = column.child(div().h(after).w_full());
         }
+        if is_fenced_code {
+            column = column.child(div().w_full().h(px(4.)).bg(self.theme.surface.code));
+        }
         if let BlockKind::Heading(1 | 2) = parsed.kind {
             column = column.pb_1().border_b_1().border_color(self.theme.border.subtle);
         }
         if let BlockKind::Footnote(label) = &parsed.kind {
             let tag = SharedString::from(format!("[{label}]"));
+            let label_owned = label.clone();
+            let ed = cx.entity();
+            let link_color = self.theme.text.link;
             return div()
                 .flex()
                 .items_start()
@@ -2302,10 +2472,22 @@ impl Editor {
                 .text_size(self.theme.scaled(px(13.5)))
                 .child(
                     div()
+                        .id(("footnote-backref", index))
                         .flex_none()
-                        .text_color(self.theme.text.link)
+                        .cursor_pointer()
+                        .text_color(link_color)
                         .font_weight(FontWeight::MEDIUM)
-                        .child(tag),
+                        .hover(move |s| s.underline())
+                        .child(tag)
+                        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+                            if event.modifiers.secondary() {
+                                cx.stop_propagation();
+                                let lbl = label_owned.clone();
+                                ed.update(cx, |editor, cx| {
+                                    editor.jump_to_footnote_ref(&lbl, cx);
+                                });
+                            }
+                        }),
                 )
                 .child(column.flex_1().min_w_0())
                 .into_any_element();
@@ -2843,9 +3025,53 @@ fn trim_raw_segment_newlines(
     &source[..end]
 }
 
+/// Whether a vertical paragraph gap should separate two consecutive rendered lines inside a
+/// container block (blockquote, list, footnote): true between distinct leaves separated by a blank
+/// line (distinguishing paragraph breaks from hard line breaks), while keeping tight list items
+/// compact.
+fn needs_leaf_gap(ir: &tachyon_md::BlockIr, prev: &LineInfo, line: &LineInfo) -> bool {
+    if prev.leaf == line.leaf {
+        return false;
+    }
+    let has_blank_between = ir
+        .leaves
+        .get(prev.leaf)
+        .zip(ir.leaves.get(line.leaf))
+        .is_some_and(|(a, b)| a.end < b.start);
+    if has_blank_between {
+        return true;
+    }
+    line.marker.is_none() && (prev.kind != line.kind || line.quote != prev.quote)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::trim_raw_segment_newlines;
+    use super::{needs_leaf_gap, trim_raw_segment_newlines};
+
+    #[test]
+    fn leaf_gap_distinguishes_paragraph_breaks_from_hard_breaks_in_containers() {
+        let parse = |src: &str| {
+            let defs = tachyon_md::DefTable::default();
+            tachyon_md::parse(src, &defs, tachyon_md::SoftBreaks::Space)
+        };
+        // Blockquote paragraph break (`> p1\n>\n> p2`): gets a paragraph gap.
+        let quote_para = parse("> p1\n>\n> p2\n");
+        let ir = &quote_para[0].ir;
+        assert_eq!(ir.lines.len(), 2);
+        assert!(needs_leaf_gap(ir, &ir.lines[0], &ir.lines[1]));
+
+        // Blockquote hard break (`> l1  \n> l2`): stays tight within the same leaf.
+        let quote_br = parse("> l1  \n> l2\n");
+        let ir = &quote_br[0].ir;
+        assert_eq!(ir.lines.len(), 2);
+        assert!(!needs_leaf_gap(ir, &ir.lines[0], &ir.lines[1]));
+
+        // Tight list (`- a\n- b`): stays compact; loose list (`- a\n\n- b`): gets a gap.
+        let tight = parse("- a\n- b\n");
+        assert!(!needs_leaf_gap(&tight[0].ir, &tight[0].ir.lines[0], &tight[0].ir.lines[1]));
+        let loose = parse("- a\n\n- b\n");
+        assert!(needs_leaf_gap(&loose[0].ir, &loose[0].ir.lines[0], &loose[0].ir.lines[1]));
+    }
 
     #[test]
     fn raw_markdown_block_hides_trailing_separator_lines_unless_caret_is_on_them() {

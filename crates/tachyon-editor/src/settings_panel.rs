@@ -13,8 +13,8 @@ use crate::editor::{
     keystroke_to_binding_str,
 };
 use crate::settings::{
-    ScrollbarMode, Settings, ThemeChoice, apply_setting, apply_setting_key, remove_setting_key,
-    reset_settings, reset_shortcuts,
+    CodeTheme, ExternalChangeMode, ScrollbarMode, Settings, ThemeChoice, apply_setting,
+    apply_setting_key, remove_setting_key, reset_settings, reset_shortcuts,
 };
 
 /// The 5 modules of the Settings panel.
@@ -395,8 +395,6 @@ impl Editor {
             .flex_row()
             .items_center()
             .gap_0p5()
-            .child(btn("tb-whats-new", "更新日志", false, "tachyon::WhatsNew", cx))
-            .child(btn("tb-about", "关于", false, "about::About", cx))
             .child(btn("tb-settings", "\u{2699}", settings_open, "editor::OpenPreferences", cx));
 
         Some(
@@ -891,6 +889,23 @@ impl Editor {
             cx,
         );
 
+        let code_theme_ctrl = self.segmented(
+            "code-theme-choice",
+            &[
+                ("默认", settings.code_theme == CodeTheme::Tachyon, "\"tachyon\""),
+                ("GitHub", settings.code_theme == CodeTheme::GitHub, "\"github\""),
+                ("One Dark", settings.code_theme == CodeTheme::OneDark, "\"onedark\""),
+                ("Monokai", settings.code_theme == CodeTheme::Monokai, "\"monokai\""),
+                ("Nord", settings.code_theme == CodeTheme::Nord, "\"nord\""),
+            ],
+            |_, val, cx| {
+                apply_setting(cx, "code_theme", val, move |s| {
+                    let _ = s.set("code_theme", val);
+                });
+            },
+            cx,
+        );
+
         let scrollbar_ctrl = self.segmented(
             "scrollbar-choice",
             &[
@@ -919,6 +934,11 @@ impl Editor {
             .flex_col()
             .gap_1()
             .child(self.setting_row("界面主题", "选择跟随系统或固定浅色 / 深色主题", theme_ctrl))
+            .child(self.setting_row(
+                "代码高亮配色",
+                "切换代码块语法高亮主题（同时适配浅色与深色模式）",
+                code_theme_ctrl,
+            ))
             .child(self.setting_row("滚动条", "控制右侧浮层滚动条是否显示", scrollbar_ctrl))
             .child(self.setting_row(
                 "帧时间性能浮层",
@@ -931,6 +951,7 @@ impl Editor {
     fn render_editor_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
         let start_rendered = settings.start_without_active_block;
         let mermaid = settings.mermaid;
+        let auto_pair = settings.auto_pair_markdown;
 
         div()
             .flex()
@@ -969,12 +990,41 @@ impl Editor {
                     cx,
                 ),
             ))
+            .child(self.setting_row(
+                "Markdown 符号自动匹配",
+                "输入 *、~、=、`、$、括号等 Markdown 语法符号时自动补全成对符号，选中文字时自动包裹",
+                self.toggle_pill(
+                    "auto-pair-markdown-toggle",
+                    auto_pair,
+                    move |_, _, cx| {
+                        let next = !auto_pair;
+                        let val = if next { "true" } else { "false" };
+                        apply_setting(cx, "auto_pair_markdown", val, move |s| {
+                            s.auto_pair_markdown = next;
+                        });
+                    },
+                    cx,
+                ),
+            ))
             .into_any_element()
     }
 
     fn render_files_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
         let hot_exit = settings.hot_exit;
         let restore_session = settings.restore_session;
+        let ext_ctrl = self.segmented(
+            "external-change-choice",
+            &[
+                ("自动更新", settings.external_change == ExternalChangeMode::AutoReload, "\"auto\""),
+                ("顶部提示栏", settings.external_change == ExternalChangeMode::Prompt, "\"prompt\""),
+            ],
+            |_, val, cx| {
+                apply_setting(cx, "external_change", val, move |s| {
+                    let _ = s.set("external_change", val);
+                });
+            },
+            cx,
+        );
 
         div()
             .flex()
@@ -1010,6 +1060,11 @@ impl Editor {
                     },
                     cx,
                 ),
+            ))
+            .child(self.setting_row(
+                "外部修改文件时",
+                "其他软件修改当前打开的文件时，自动重新加载或在顶部显示提示栏",
+                ext_ctrl,
             ))
             .into_any_element()
     }
@@ -1188,22 +1243,8 @@ impl Editor {
         col.into_any_element()
     }
 
-    fn render_system_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
-        let whats_new = settings.whats_new;
-        let mut col = div().flex().flex_col().gap_1().child(self.setting_row(
-            "更新后自动显示更新日志",
-            "版本更新后首次启动时自动展示 What's new",
-            self.toggle_pill(
-                "whats-new-toggle",
-                whats_new,
-                move |_, _, cx| {
-                    let next = !whats_new;
-                    let val = if next { "true" } else { "false" };
-                    apply_setting(cx, "whats_new", val, move |s| s.whats_new = next);
-                },
-                cx,
-            ),
-        ));
+    fn render_system_tab(&self, _settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().flex().flex_col().gap_1();
 
         if cfg!(windows) {
             col = col.child(self.setting_row(

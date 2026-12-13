@@ -518,6 +518,14 @@ pub struct Editor {
     pub(crate) disk_stamp: Option<crate::disk::DiskStamp>,
     /// The file changed on disk while the document had unsaved changes: Save asks first.
     pub(crate) disk_changed: bool,
+    /// Persistent top banner when an external change is detected in `Prompt` mode (or while
+    /// modified); holds the observed `DiskStamp` until reloaded or manually dismissed.
+    pub(crate) disk_banner: Option<crate::disk::DiskStamp>,
+    /// Last externally-changed `DiskStamp` manually dismissed by clicking `✕`, so the background
+    /// watcher does not re-open the banner for the same modification.
+    pub(crate) disk_banner_dismissed: Option<crate::disk::DiskStamp>,
+    /// Periodic background disk-stamp watcher started after the first frame.
+    pub(crate) _disk_watch: Option<Task<()>>,
     /// This document's backup file, once it has had unsaved changes (see `backup`).
     pub(crate) backup_slot: Option<PathBuf>,
     /// Buffer version last written to the backup.
@@ -593,7 +601,10 @@ impl Editor {
         window.on_window_should_close(cx, move |window, cx| {
             editor.update(cx, |editor, cx| editor.should_close(window, cx)).unwrap_or(true)
         });
-        cx.on_next_frame(window, |editor, window, cx| editor.resolve_code_font(window, cx));
+        cx.on_next_frame(window, |editor, window, cx| {
+            editor.resolve_code_font(window, cx);
+            editor.start_disk_watch(window, cx);
+        });
         cx.observe_window_appearance(window, |editor, window, cx| {
             editor.follow_appearance(window, cx);
         })
@@ -630,6 +641,7 @@ impl Editor {
             focus,
             theme: Theme::for_dark(settings.dark(hint.unwrap_or(reported)))
                 .with_text_font(window)
+                .with_code_theme(settings.code_theme)
                 .zoomed(settings.zoom),
             content_width: settings.content_width,
             resolved_content_width: None,
@@ -678,6 +690,9 @@ impl Editor {
             saved_history_position: 0,
             disk_stamp: None,
             disk_changed: false,
+            disk_banner: None,
+            disk_banner_dismissed: None,
+            _disk_watch: None,
             backup_slot: None,
             backed_up_version: None,
             backup_task: None,
@@ -762,6 +777,8 @@ impl Editor {
         crate::picker::RecentFiles::note(&path, cx);
         self.disk_stamp = crate::disk::DiskStamp::of(&path);
         self.disk_changed = false;
+        self.disk_banner = None;
+        self.disk_banner_dismissed = None;
         self.file = Some(path);
         self.saved_history_position = self.doc.buffer().history_position();
         cx.notify();
@@ -955,6 +972,10 @@ impl Editor {
             self.theme = self.theme.restyled(dark);
             // Diagrams are cached per theme and may differ in height between them.
             self.list.remeasure();
+            cx.notify();
+        }
+        if settings.code_theme != self.theme.code_theme {
+            self.theme = self.theme.clone().with_code_theme(settings.code_theme);
             cx.notify();
         }
         if settings.content_width != self.content_width {
@@ -1664,6 +1685,9 @@ impl Editor {
         if self.bar_open() {
             return self.find_backspace(cx);
         }
+        if self.auto_pair_backspace(cx) {
+            return;
+        }
         self.delete_toward(cx, movement::prev_grapheme);
     }
     pub(crate) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
@@ -1951,12 +1975,14 @@ impl Editor {
         let block_after = rope.byte_slice(line_end..block_range.end).to_string();
 
         // Determine if we are currently inside an unclosed fence opened earlier in this block.
-        let mut open_fence: Option<(char, usize)> = None;
+        let mut open_fence: Option<(char, usize, usize)> = None;
         for prev in block_before.lines() {
-            if let Some((ch, len, has_info)) = parse_fence_line(prev) {
+            if let Some((ch, len, has_info, qdepth)) = parse_fence_line(prev) {
                 match open_fence {
-                    None => open_fence = Some((ch, len)),
-                    Some((och, olen)) if ch == och && len >= olen && !has_info => {
+                    None => open_fence = Some((ch, len, qdepth)),
+                    Some((och, olen, oq))
+                        if ch == och && len >= olen && !has_info && qdepth == oq =>
+                    {
                         open_fence = None;
                     }
                     _ => {}
@@ -1964,23 +1990,25 @@ impl Editor {
             }
         }
 
-        // Case A: caret at end of an opening fence line (`   ```bash|`).
+        // Case A: caret at end of an opening fence line (`   ```bash|` or `> ```bash|`).
         if open_fence.is_none()
             && head == line_end
-            && let Some((ch, len, _)) = parse_fence_line(&line)
+            && let Some((ch, len, _, qdepth)) = parse_fence_line(&line)
         {
-            let indent: String = line.chars().take_while(|&c| c == ' ' || c == '\t').collect();
+            let (prefix, _) = fence_prefix(&line);
             let already_closed = block_after.lines().any(|l| {
-                parse_fence_line(l).is_some_and(|(c, n, has_info)| c == ch && n >= len && !has_info)
+                parse_fence_line(l).is_some_and(|(c, n, has_info, q)| {
+                    c == ch && n >= len && !has_info && q == qdepth
+                })
             });
             let (insert, caret) = if already_closed {
-                let s = format!("\n{indent}");
+                let s = format!("\n{prefix}");
                 let pos = head + s.len();
                 (s, pos)
             } else {
                 let closing: String = std::iter::repeat_n(ch, len).collect();
-                let s = format!("\n{indent}\n{indent}{closing}");
-                let pos = head + 1 + indent.len();
+                let s = format!("\n{prefix}\n{prefix}{closing}");
+                let pos = head + 1 + prefix.len();
                 (s, pos)
             };
             self.replace_selection_with(head..head, &insert, cx);
@@ -1988,13 +2016,18 @@ impl Editor {
             return true;
         }
 
-        // Case B: inside an open fenced code block — preserve current line's leading indentation.
-        if open_fence.is_some() {
+        // Case B: inside an open fenced code block — preserve blockquote/leading indentation.
+        if let Some((_, _, qdepth)) = open_fence {
             let rel = head.saturating_sub(line_start).min(line.len());
-            let indent: String =
-                line[..rel].chars().take_while(|&c| c == ' ' || c == '\t').collect();
-            if !indent.is_empty() {
-                let insert = format!("\n{indent}");
+            let before_caret = &line[..rel];
+            let prefix = if qdepth > 0 {
+                fence_prefix(before_caret).0
+            } else {
+                let n = before_caret.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+                &before_caret[..n]
+            };
+            if !prefix.is_empty() {
+                let insert = format!("\n{prefix}");
                 let caret = head + insert.len();
                 self.replace_selection_with(head..head, &insert, cx);
                 self.move_to(caret, false, cx);
@@ -2616,6 +2649,8 @@ impl Editor {
                     editor.settings_saved(&path, cx);
                     editor.disk_stamp = stamp;
                     editor.disk_changed = false;
+                    editor.disk_banner = None;
+                    editor.disk_banner_dismissed = None;
                     // Save As (or a first save) to a different name re-derives the mode from
                     // the new extension; an ordinary save keeps a manual `Ctrl+Shift+M` choice.
                     let renamed = editor.file.as_ref() != Some(&path);
@@ -2705,9 +2740,33 @@ impl Editor {
     }
 }
 
-/// Parses a fenced code delimiter line (`   ```bash` or `~~~`), returning `(char, count, has_info)`.
-fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
-    let trimmed = line.trim_start_matches([' ', '\t']);
+/// Leading blockquote + whitespace prefix before a code fence, returning `(prefix, quote_depth)`.
+fn fence_prefix(line: &str) -> (&str, usize) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut quote_depth = 0;
+    loop {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'>' {
+            i += 1;
+            quote_depth += 1;
+            if i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    (&line[..i], quote_depth)
+}
+
+/// Parses a fenced code delimiter line (`   ```bash`, `> ```bash`, or `~~~`), returning
+/// `(char, count, has_info, quote_depth)`.
+fn parse_fence_line(line: &str) -> Option<(char, usize, bool, usize)> {
+    let (prefix, quote_depth) = fence_prefix(line);
+    let trimmed = &line[prefix.len()..];
     let first = trimmed.chars().next()?;
     if first != '`' && first != '~' {
         return None;
@@ -2720,7 +2779,7 @@ fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
     if first == '`' && rest.contains('`') {
         return None;
     }
-    Some((first, count, !rest.is_empty()))
+    Some((first, count, !rest.is_empty(), quote_depth))
 }
 
 /// First Unicode scalar value starting at byte `offset` in `rope`, if any.
@@ -2729,6 +2788,147 @@ fn next_char_at(rope: &ropey::Rope, offset: usize) -> Option<char> {
         return None;
     }
     rope.byte_slice(offset..rope.len_bytes()).chars().next()
+}
+
+/// Last Unicode scalar value ending at byte `offset` in `rope`, if any.
+fn prev_char_at(rope: &ropey::Rope, offset: usize) -> Option<char> {
+    if offset == 0 || offset > rope.len_bytes() {
+        return None;
+    }
+    rope.byte_slice(0..offset).chars().next_back()
+}
+
+fn auto_pair_enabled(cx: &App) -> bool {
+    cx.try_global::<crate::Settings>().is_none_or(|s| s.auto_pair_markdown)
+}
+
+impl Editor {
+    fn in_code_block_at(&self, offset: usize) -> bool {
+        let Some(index) = self.doc.block_at(offset) else { return false };
+        matches!(
+            self.doc.blocks()[index].parsed().kind,
+            BlockKind::CodeBlock { .. } | BlockKind::Html
+        )
+    }
+
+    /// Auto-pairs Markdown syntax symbols (`*`, `~`, `=`, `` ` ``, `$`, `_`, `"`, `[`, `(`, `{`)
+    /// when typing with an empty selection in Markdown mode, including double-delimiter expansion
+    /// (`*|*` -> `**|**`, `~|~` -> `~~|~~`, `=|=` -> `==|==`), 3-backtick code-fence escape
+    /// (`` ``|`` `` + `` ` `` -> `` ```| ``), and closing-delimiter skip-over.
+    fn try_auto_pair_markdown(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.locked || self.doc.mode() != DocMode::Markdown || text.len() != 1 {
+            return false;
+        }
+        let ch = text.as_bytes()[0] as char;
+        let head = self.head();
+        if self.in_code_block_at(head) {
+            return false;
+        }
+        let rope = self.doc.buffer().rope();
+        let prev = prev_char_at(rope, head);
+        let prev2 = prev.and_then(|c| prev_char_at(rope, head.saturating_sub(c.len_utf8())));
+        let next = next_char_at(rope, head);
+        let next2 = next.and_then(|c| next_char_at(rope, head + c.len_utf8()));
+
+        // Typing a 3rd backtick inside `` ``|`` `` turns it into `` ```| `` for a code fence.
+        if ch == '`'
+            && prev == Some('`')
+            && prev2 == Some('`')
+            && next == Some('`')
+            && next2 == Some('`')
+        {
+            self.replace(head..head + 2, "`", cx);
+            return true;
+        }
+
+        // Skip over an already-inserted closing bracket.
+        if matches!(ch, ']' | ')' | '}') && next == Some(ch) {
+            self.move_to(head + 1, false, cx);
+            return true;
+        }
+
+        // Symmetric Markdown delimiters (`*`, `~`, `=`, `` ` ``, `$`, `_`, `"`).
+        if matches!(ch, '*' | '~' | '=' | '`' | '$' | '_' | '"') {
+            if next == Some(ch) {
+                let empty_pair = ch != '"'
+                    && prev == Some(ch)
+                    && prev2.is_none_or(|c| {
+                        c.is_whitespace() || c == ch || matches!(c, '(' | '[' | '{' | '>')
+                    });
+                if empty_pair {
+                    let pair = format!("{ch}{ch}");
+                    self.replace(head..head, &pair, cx);
+                    self.move_to(head + 1, false, cx);
+                    return true;
+                }
+                self.move_to(head + 1, false, cx);
+                return true;
+            }
+            if next.is_some_and(char::is_alphanumeric) {
+                return false;
+            }
+            if matches!(ch, '_' | '"') && prev.is_some_and(char::is_alphanumeric) {
+                return false;
+            }
+            let pair = format!("{ch}{ch}");
+            self.replace(head..head, &pair, cx);
+            self.move_to(head + 1, false, cx);
+            return true;
+        }
+
+        // Asymmetric brackets (`[`, `(`, `{`).
+        let close = match ch {
+            '[' => ']',
+            '(' => ')',
+            '{' => '}',
+            _ => return false,
+        };
+        if next.is_some_and(char::is_alphanumeric) {
+            return false;
+        }
+        let pair = format!("{ch}{close}");
+        self.replace(head..head, &pair, cx);
+        self.move_to(head + 1, false, cx);
+        true
+    }
+
+    /// Backspace inside an empty auto-paired delimiter (`*|*`, `~|~`, `=|=`, `[|]`, etc.) removes
+    /// both characters together when `auto_pair_markdown` is enabled.
+    fn auto_pair_backspace(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.locked
+            || !self.selection.is_empty()
+            || self.doc.mode() != DocMode::Markdown
+            || !auto_pair_enabled(cx)
+        {
+            return false;
+        }
+        let head = self.head();
+        if self.in_code_block_at(head) {
+            return false;
+        }
+        let rope = self.doc.buffer().rope();
+        let (Some(prev), Some(next)) = (prev_char_at(rope, head), next_char_at(rope, head)) else {
+            return false;
+        };
+        if matches!(
+            (prev, next),
+            ('*', '*')
+                | ('~', '~')
+                | ('=', '=')
+                | ('`', '`')
+                | ('$', '$')
+                | ('_', '_')
+                | ('"', '"')
+                | ('[', ']')
+                | ('(', ')')
+                | ('{', '}')
+        ) {
+            self.flush_pending_paste(cx);
+            self.replace(head - prev.len_utf8()..head + next.len_utf8(), "", cx);
+            return true;
+        }
+        false
+    }
 }
 
 /// Visual caret position for `local` inside `layout`, resolving soft-wrap boundaries downstream.
@@ -3061,7 +3261,9 @@ impl EntityInputHandler for Editor {
         // Pressing a Markdown syntax delimiter (`, *, _, ~, =, $, [, (, {, ", ') with a non-empty
         // selection in Markdown mode wraps the selection instead of replacing it, keeping the
         // inner text selected so pressing `*` or `=` twice produces `**bold**` / `==highlight==`.
-        if range_utf16.is_none()
+        let auto_pair = auto_pair_enabled(cx);
+        if auto_pair
+            && range_utf16.is_none()
             && self.marked.is_none()
             && !self.selection.is_empty()
             && self.doc.mode() == DocMode::Markdown
@@ -3079,6 +3281,14 @@ impl EntityInputHandler for Editor {
                 self.update_active();
                 cx.notify();
             }
+            return;
+        }
+        if auto_pair
+            && range_utf16.is_none()
+            && self.marked.is_none()
+            && self.selection.is_empty()
+            && self.try_auto_pair_markdown(text, cx)
+        {
             return;
         }
         let range = range_utf16

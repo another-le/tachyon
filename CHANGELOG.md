@@ -8,6 +8,8 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Removed in-app "更新日志" (What's New) and "关于" (About) toolbar buttons, Settings toggle, and
+  automatic startup What's New popup.
 - Editor windows now always open maximized by default.
 - Outline sidebar fold state is now strictly scoped to the current window lifecycle: opening a file
   or launching Tachyon always defaults to showing the top two relative heading levels (fixing a race
@@ -37,13 +39,36 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Upgraded display math rendering (`Cambria Math` serif math typography, tight math line-height,
+  side-script integral limits, right-aligned `\tag{...}` equation numbering) and vertical
+  AxMath-style `\command` autocomplete popup with numbered 2D glyph previews (removing the static
+  text chip bar beneath live math previews).
+- Bidirectional footnote cross-reference navigation: `Ctrl+click` (`Cmd+click` on macOS) on a
+  footnote reference (`[^1]`) jumps to its definition (`[^1]: ...`), and `Ctrl+click` on the
+  footnote definition's `[1]` badge or `[^1]:` jumps back to its reference in the document body.
+- Expanded zero-dependency syntax highlighting in fenced code blocks (dedicated lexers for
+  Bash/Shell/PowerShell commands, flags, and `$VAR`s; HTML/XML/SVG/Vue; CSS/SCSS/Less;
+  YAML/TOML/INI/env; Dockerfile; Diff/Patch; Lua; Ruby), 5 built-in selectable code highlight
+  themes (`tachyon`, `github`, `onedark`, `monokai`, `nord` under Settings → 「外观与布局」 →
+  「代码高亮配色」), and a language badge + one-click 「复制」 button header on rendered fenced
+  code blocks.
+- Background disk-change watcher (1 s interval, started after the first frame) and configurable
+  `external_change` setting (Settings → 「文件与会话」 → 「外部修改文件时」: `自动更新` vs
+  `顶部提示栏`): automatically reloads externally modified files in real time or displays a
+  persistent top banner with a clickable「重新加载」button and manual `✕` close button.
+- Configurable Markdown syntax auto-pairing (`auto_pair_markdown`, enabled by default, toggleable
+  under Settings → 「编辑与 Markdown」 → 「Markdown 符号自动匹配」): auto-pairs `*`, `~`, `=`,
+  `` ` ``, `$`, `_`, `"`, `[`, `(`, `{` when typing (including double-delimiter expansion like
+  `**|**`, `~~|~~`, `==|==`, 3-backtick code-fence escape, closing skip-over, and paired Backspace
+  deletion) and gates selection wrapping.
 - Automatic Markdown blockquote continuation on `Enter` (`> ...`, `> > ...`), stepping out one
   nesting level on an empty quote line and exiting on a top-level empty quote line, plus
-  multi-level nested vertical bar rendering (`| | |`) for nested blockquotes.
+  multi-level nested vertical bar rendering (`| | |`) and visual paragraph spacing inside
+  blockquotes and loose/multi-paragraph lists (distinct from hard line breaks).
 - Scroll-beyond-last-line bottom overscroll padding (45% of viewport height) on the document list so
   writing on the last line can still be scrolled comfortably toward the middle of the window.
-- Auto-closing and auto-indenting fenced code blocks on `Enter` (e.g. typing `   ```bash` inside a
-  list item automatically inserts the indented closing fence and preserves indentation on every
+- Auto-closing and auto-indenting fenced code blocks on `Enter` (including inside list items and
+  blockquotes such as `   ```bash` or `> ```bash`, preserving the container prefix on every
   subsequent line), plus right-click "插入代码块".
 - Typora-style live 2D math preview while editing `$$...$$` display formulas, plus caret-anchored
   LaTeX `\command` autocomplete (`↑`/`↓`/`Enter`) and quick-insert formula chips.

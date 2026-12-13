@@ -1535,7 +1535,8 @@ fn check_whats_new(cx: &mut App) {
     let Some(state_dir) = tachyon_platform::state_dir() else { return };
     let path = state_dir.join(format!("whats-new-{}.txt", crate::instance_id()));
     let current = whats_new::current_version();
-    let enabled = cx.try_global::<tachyon_editor::Settings>().is_none_or(|s| s.whats_new);
+    // In-app What's New popup is disabled; keep silent version recording without opening a window.
+    let enabled = false;
     let has_notes = whats_new::has_notes();
     cx.spawn(async move |cx| {
         let record_version = current.clone();

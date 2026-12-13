@@ -257,6 +257,47 @@ const DATA: Lang = Lang {
     types: false,
 };
 
+const DOCKERFILE: Lang = Lang {
+    keywords: &[
+        "FROM", "AS", "RUN", "CMD", "LABEL", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT",
+        "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL",
+        "from", "as", "run", "cmd", "label", "expose", "env", "add", "copy", "entrypoint",
+        "volume", "user", "workdir", "arg", "onbuild", "stopsignal", "healthcheck", "shell",
+    ],
+    line_comments: HASH,
+    block_comment: None,
+    quotes: b"\"'",
+    triple: false,
+    types: false,
+};
+
+const LUA: Lang = Lang {
+    keywords: &[
+        "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
+        "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+    ],
+    line_comments: &["--"],
+    block_comment: Some(("--[[", "]]")),
+    quotes: b"\"'",
+    triple: false,
+    types: true,
+};
+
+const RUBY: Lang = Lang {
+    keywords: &[
+        "alias", "and", "begin", "break", "case", "class", "def", "do", "else", "elsif", "end",
+        "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo",
+        "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until",
+        "when", "while", "yield", "require", "require_relative", "include", "extend", "attr_reader",
+        "attr_writer", "attr_accessor",
+    ],
+    line_comments: HASH,
+    block_comment: None,
+    quotes: b"\"'",
+    triple: false,
+    types: true,
+};
+
 const JSON: Lang = Lang {
     keywords: &["true", "false", "null"],
     line_comments: C_COMMENTS,
@@ -279,10 +320,11 @@ fn lang(name: &str) -> Option<&'static Lang> {
         "javascript" | "js" | "jsx" | "mjs" | "cjs" | "typescript" | "ts" | "tsx" => &JAVASCRIPT,
         "c" | "h" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "java" | "cs" | "csharp" | "c#"
         | "go" | "golang" | "kotlin" | "kt" | "swift" | "scala" | "dart" | "php" => &C_LIKE,
-        "bash" | "sh" | "shell" | "zsh" | "fish" | "console" => &SHELL,
-        "powershell" | "ps1" | "pwsh" | "ps" => &POWERSHELL,
         "sql" => &SQL,
-        "toml" | "yaml" | "yml" | "ini" | "conf" | "dockerfile" | "makefile" | "make" => &DATA,
+        "dockerfile" | "docker" => &DOCKERFILE,
+        "lua" => &LUA,
+        "ruby" | "rb" => &RUBY,
+        "makefile" | "make" => &DATA,
         "json" | "jsonc" => &JSON,
         "json5" => &JSON5,
         _ => return None,
@@ -294,6 +336,21 @@ fn lang(name: &str) -> Option<&'static Lang> {
 /// One pass over `code`, no allocation beyond the result: cheap enough to run per visible chunk
 /// at paint time.
 pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Style)> {
+    match lang_name.to_ascii_lowercase().as_str() {
+        "bash" | "sh" | "shell" | "zsh" | "fish" | "console" => {
+            return highlight_shell(&SHELL, code);
+        }
+        "powershell" | "ps1" | "pwsh" | "ps" => return highlight_shell(&POWERSHELL, code),
+        "html" | "htm" | "xml" | "svg" | "vue" | "svelte" | "xhtml" => {
+            return highlight_markup(code);
+        }
+        "css" | "scss" | "sass" | "less" => return highlight_css(code),
+        "yaml" | "yml" | "toml" | "ini" | "conf" | "env" | "properties" => {
+            return highlight_config(code);
+        }
+        "diff" | "patch" => return highlight_diff(code),
+        _ => {}
+    }
     let Some(lang) = lang(lang_name) else { return Vec::new() };
     let bytes = code.as_bytes();
     let mut tokens = Vec::new();
@@ -348,6 +405,323 @@ pub fn highlight(lang_name: &str, code: &str) -> Vec<(Range<usize>, Style)> {
             // Skip one character (whole UTF-8 sequence).
             at += code[at..].chars().next().map_or(1, char::len_utf8);
         }
+    }
+    tokens
+}
+
+/// Dedicated lexer for Bash/Shell/PowerShell: highlights commands at statement start,
+/// keywords, `--flags`/`-f`, `$VAR`/`${VAR}`, strings, numbers, and comments.
+fn highlight_shell(lang: &Lang, code: &str) -> Vec<(Range<usize>, Style)> {
+    let bytes = code.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    let mut expect_cmd = true;
+    let starts = |at: usize, token: &str| bytes[at..].starts_with(token.as_bytes());
+    while at < bytes.len() {
+        let b = bytes[at];
+        if b == b'\n' {
+            expect_cmd = true;
+            at += 1;
+        } else if b == b' ' || b == b'\t' || b == b'\r' {
+            at += 1;
+        } else if matches!(b, b'|' | b';') || starts(at, "&&") {
+            expect_cmd = true;
+            at += if starts(at, "&&") || starts(at, "||") { 2 } else { 1 };
+        } else if lang.line_comments.iter().any(|c| starts(at, c)) {
+            let end = code[at..].find('\n').map_or(bytes.len(), |i| at + i);
+            tokens.push((at..end, Style::COMMENT));
+            at = end;
+        } else if let Some((open, close)) = lang.block_comment.filter(|(open, _)| starts(at, open))
+        {
+            let body = at + open.len();
+            let end = code[body..].find(close).map_or(bytes.len(), |i| body + i + close.len());
+            tokens.push((at..end, Style::COMMENT));
+            at = end;
+        } else if lang.quotes.contains(&b) {
+            let end = string_end(code, at, false);
+            tokens.push((at..end, Style::STRING));
+            expect_cmd = false;
+            at = end;
+        } else if b == b'$' {
+            let end = if at + 1 < bytes.len() && bytes[at + 1] == b'{' {
+                code[at + 2..].find('}').map_or(bytes.len(), |i| at + 2 + i + 1)
+            } else {
+                at + 1
+                    + bytes[at + 1..]
+                        .iter()
+                        .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'?')
+                        .count()
+            };
+            if end > at + 1 {
+                tokens.push((at..end, Style::TYPE));
+            }
+            expect_cmd = false;
+            at = end;
+        } else if b == b'-'
+            && !expect_cmd
+            && at + 1 < bytes.len()
+            && (bytes[at + 1].is_ascii_alphanumeric() || bytes[at + 1] == b'-')
+            && (at == 0 || bytes[at - 1].is_ascii_whitespace())
+        {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'-' | b'_'))
+                    .count();
+            tokens.push((at..end, Style::NUMBER));
+            at = end;
+        } else if b.is_ascii_digit() && (at == 0 || !bytes[at - 1].is_ascii_alphanumeric()) {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'.' || **c == b'_')
+                    .count();
+            tokens.push((at..end, Style::NUMBER));
+            expect_cmd = false;
+            at = end;
+        } else if b.is_ascii_alphabetic() || b == b'_' {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'_' | b'-'))
+                    .count();
+            let word = &code[at..end];
+            if lang.keywords.contains(&word) {
+                tokens.push((at..end, Style::KEYWORD));
+                expect_cmd = matches!(word, "then" | "do" | "else" | "sudo");
+            } else if expect_cmd {
+                if bytes.get(end) == Some(&b'=') {
+                    // `FOO=bar cmd` env assignment keeps `expect_cmd = true` for the command.
+                    tokens.push((at..end, Style::TYPE));
+                } else {
+                    tokens.push((at..end, Style::FUNCTION));
+                    expect_cmd = false;
+                }
+            }
+            at = end;
+        } else {
+            expect_cmd = false;
+            at += code[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    tokens
+}
+
+/// Dedicated lexer for HTML/XML/SVG/Vue/Svelte: comments, tag names, attribute names, strings.
+fn highlight_markup(code: &str) -> Vec<(Range<usize>, Style)> {
+    let bytes = code.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"<!--") {
+            let end = code[at + 4..].find("-->").map_or(bytes.len(), |i| at + 4 + i + 3);
+            tokens.push((at..end, Style::COMMENT));
+            at = end;
+        } else if bytes[at] == b'<' && at + 1 < bytes.len() {
+            let mut i = at + 1;
+            if bytes[i] == b'/' || bytes[i] == b'!' || bytes[i] == b'?' {
+                i += 1;
+            }
+            let name_start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+            {
+                i += 1;
+            }
+            if i > name_start {
+                tokens.push((name_start..i, Style::KEYWORD));
+            }
+            // Scan attributes until `>` or EOF.
+            while i < bytes.len() && bytes[i] != b'>' {
+                let b = bytes[i];
+                if b == b'"' || b == b'\'' {
+                    let end = string_end(code, i, false);
+                    tokens.push((i..end, Style::STRING));
+                    i = end;
+                } else if b.is_ascii_alphabetic() || matches!(b, b':' | b'@' | b'v' | b'_') {
+                    let attr_start = i;
+                    while i < bytes.len()
+                        && (bytes[i].is_ascii_alphanumeric()
+                            || matches!(bytes[i], b'-' | b'_' | b':' | b'@' | b'.'))
+                    {
+                        i += 1;
+                    }
+                    tokens.push((attr_start..i, Style::FUNCTION));
+                } else {
+                    i += code[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            at = (i + 1).min(bytes.len());
+        } else {
+            at += code[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    tokens
+}
+
+/// Dedicated lexer for CSS/SCSS/Less: comments, `@rules`, selectors, property names, hex colors,
+/// strings, and numbers with units.
+fn highlight_css(code: &str) -> Vec<(Range<usize>, Style)> {
+    let bytes = code.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let b = bytes[at];
+        if bytes[at..].starts_with(b"/*") {
+            let end = code[at + 2..].find("*/").map_or(bytes.len(), |i| at + 2 + i + 2);
+            tokens.push((at..end, Style::COMMENT));
+            at = end;
+        } else if bytes[at..].starts_with(b"//") {
+            let end = code[at..].find('\n').map_or(bytes.len(), |i| at + i);
+            tokens.push((at..end, Style::COMMENT));
+            at = end;
+        } else if b == b'"' || b == b'\'' {
+            let end = string_end(code, at, false);
+            tokens.push((at..end, Style::STRING));
+            at = end;
+        } else if b == b'@' {
+            let end = at
+                + 1
+                + bytes[at + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-')
+                    .count();
+            if end > at + 1 {
+                tokens.push((at..end, Style::KEYWORD));
+            }
+            at = end;
+        } else if b == b'#' {
+            let end = at
+                + 1
+                + bytes[at + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_')
+                    .count();
+            if end > at + 1 {
+                let hex = bytes[at + 1..end].iter().all(u8::is_ascii_hexdigit)
+                    && matches!(end - at - 1, 3 | 4 | 6 | 8);
+                tokens.push((at..end, if hex { Style::NUMBER } else { Style::TYPE }));
+            }
+            at = end;
+        } else if b == b'.' && at + 1 < bytes.len() && bytes[at + 1].is_ascii_alphabetic() {
+            let end = at
+                + 1
+                + bytes[at + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'-' | b'_'))
+                    .count();
+            tokens.push((at..end, Style::TYPE));
+            at = end;
+        } else if b.is_ascii_digit() {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'.' || **c == b'%')
+                    .count();
+            tokens.push((at..end, Style::NUMBER));
+            at = end;
+        } else if b.is_ascii_alphabetic() || b == b'-' {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'-' | b'_'))
+                    .count();
+            let next = bytes[end..].iter().find(|c| **c != b' ').copied();
+            if next == Some(b':') && bytes.get(end + 1) != Some(&b':') {
+                tokens.push((at..end, Style::FUNCTION));
+            } else if next == Some(b'(') {
+                tokens.push((at..end, Style::TYPE));
+            }
+            at = end;
+        } else {
+            at += code[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    tokens
+}
+
+/// Dedicated lexer for YAML/TOML/INI/env: `#` comments, `[section]` headers, `key:` / `key =`
+/// keys, strings, booleans/null, and numbers.
+fn highlight_config(code: &str) -> Vec<(Range<usize>, Style)> {
+    let bytes = code.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    let mut line_start = true;
+    while at < bytes.len() {
+        let b = bytes[at];
+        if b == b'\n' {
+            line_start = true;
+            at += 1;
+        } else if b == b' ' || b == b'\t' || b == b'\r' {
+            at += 1;
+        } else if b == b'#' {
+            let end = code[at..].find('\n').map_or(bytes.len(), |i| at + i);
+            tokens.push((at..end, Style::COMMENT));
+            at = end;
+        } else if line_start && b == b'[' {
+            let end = code[at..].find('\n').map_or(bytes.len(), |i| at + i);
+            let close = code[at..end].rfind(']').map_or(end, |i| at + i + 1);
+            tokens.push((at..close, Style::TYPE));
+            line_start = false;
+            at = close;
+        } else if b == b'"' || b == b'\'' {
+            let end = string_end(code, at, false);
+            tokens.push((at..end, Style::STRING));
+            line_start = false;
+            at = end;
+        } else if b.is_ascii_digit() {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'.' | b'_' | b'-'))
+                    .count();
+            tokens.push((at..end, Style::NUMBER));
+            line_start = false;
+            at = end;
+        } else if b.is_ascii_alphabetic() || b == b'_' {
+            let end = at
+                + bytes[at..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(**c, b'_' | b'-' | b'.'))
+                    .count();
+            let word = &code[at..end];
+            let next = bytes[end..].iter().find(|c| **c != b' ').copied();
+            if next == Some(b':') || next == Some(b'=') {
+                tokens.push((at..end, Style::FUNCTION));
+            } else if DATA.keywords.contains(&word) {
+                tokens.push((at..end, Style::KEYWORD));
+            }
+            line_start = false;
+            at = end;
+        } else {
+            line_start = false;
+            at += code[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    tokens
+}
+
+/// Dedicated lexer for unified diffs (`+` added, `-` removed, `@@` hunk headers, metadata).
+fn highlight_diff(code: &str) -> Vec<(Range<usize>, Style)> {
+    let mut tokens = Vec::new();
+    let mut offset = 0;
+    for line in code.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let end = offset + body.len();
+        if body.starts_with("@@") {
+            tokens.push((offset..end, Style::FUNCTION));
+        } else if body.starts_with("+++")
+            || body.starts_with("---")
+            || body.starts_with("diff ")
+            || body.starts_with("index ")
+        {
+            tokens.push((offset..end, Style::COMMENT));
+        } else if body.starts_with('+') {
+            tokens.push((offset..end, Style::STRING));
+        } else if body.starts_with('-') {
+            tokens.push((offset..end, Style::KEYWORD));
+        }
+        offset += line.len();
     }
     tokens
 }
@@ -432,6 +806,56 @@ mod tests {
     fn unknown_languages_are_plain() {
         assert!(tokens("brainfuck", "fn main() {}").is_empty());
         assert!(tokens("", "fn main() {}").is_empty());
+    }
+
+    #[test]
+    fn shell_html_css_yaml_and_diff_highlight_meaningfully() {
+        assert_eq!(
+            tokens("bash", "pnpm publish --access public # release\n$HOME"),
+            [
+                ("pnpm", Style::FUNCTION),
+                ("--access", Style::NUMBER),
+                ("# release", Style::COMMENT),
+                ("$HOME", Style::TYPE),
+            ]
+        );
+        assert_eq!(
+            tokens("html", "<div class=\"hero\"><!-- ok --></div>"),
+            [
+                ("div", Style::KEYWORD),
+                ("class", Style::FUNCTION),
+                ("\"hero\"", Style::STRING),
+                ("<!-- ok -->", Style::COMMENT),
+                ("div", Style::KEYWORD),
+            ]
+        );
+        assert_eq!(
+            tokens("css", ".card { color: #1e90ff; padding: 12px; }"),
+            [
+                (".card", Style::TYPE),
+                ("color", Style::FUNCTION),
+                ("#1e90ff", Style::NUMBER),
+                ("padding", Style::FUNCTION),
+                ("12px", Style::NUMBER),
+            ]
+        );
+        assert_eq!(
+            tokens("toml", "[editor]\nauto_pair = true # on"),
+            [
+                ("[editor]", Style::TYPE),
+                ("auto_pair", Style::FUNCTION),
+                ("true", Style::KEYWORD),
+                ("# on", Style::COMMENT),
+            ]
+        );
+        assert_eq!(
+            tokens("diff", "@@ -1 +1 @@\n-old\n+new"),
+            [
+                ("@@ -1 +1 @@", Style::FUNCTION),
+                ("-old", Style::KEYWORD),
+                ("+new", Style::STRING),
+            ]
+        );
     }
 }
 
