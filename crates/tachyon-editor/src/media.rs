@@ -275,7 +275,8 @@ impl Editor {
             return false;
         }
         let Some(slot) = self.active_image_path_slot() else { return false };
-        let ImageCandidates::Items(items) = list_image_candidates(&slot.typed, self.file.as_deref())
+        let ImageCandidates::Items(items) =
+            list_image_candidates(&slot.typed, self.file.as_deref())
         else {
             return false;
         };
@@ -295,7 +296,8 @@ impl Editor {
             return false;
         }
         let Some(slot) = self.active_image_path_slot() else { return false };
-        let ImageCandidates::Items(items) = list_image_candidates(&slot.typed, self.file.as_deref())
+        let ImageCandidates::Items(items) =
+            list_image_candidates(&slot.typed, self.file.as_deref())
         else {
             return false;
         };
