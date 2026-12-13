@@ -2052,13 +2052,21 @@ impl Editor {
                         // actually holds the caret may claim `active_layout` (`vertical`'s
                         // notion of "the laid-out block"), or a later-painted neighbor with
                         // no caret in it would silently steal it and misdirect Up/Down.
+                        let mut need_frame = false;
                         if caret_position.is_some() {
+                            if editor.active_layout.is_none()
+                                && editor.active_image_path_slot().is_some()
+                            {
+                                need_frame = true;
+                            }
                             editor.active_layout = Some((paint_layout.clone(), base));
                         }
                         if show_caret && caret_position.is_some() {
                             editor.caret_painted = true;
                         }
-                        caret_position.is_some_and(|p| editor.reveal_caret_at(p.y, line_height))
+                        need_frame
+                            || caret_position
+                                .is_some_and(|p| editor.reveal_caret_at(p.y, line_height))
                     });
                     if scrolled {
                         // The caret was out of view: draw again.

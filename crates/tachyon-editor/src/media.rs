@@ -376,25 +376,20 @@ impl Editor {
         let border = theme.border.control;
         let radius = theme.radius_small;
 
-        // Anchor the autocomplete popup directly below the caret (falling back to top-center).
-        let (left, top) = if let Some(caret_pos) = self.position_for_offset(self.head()) {
-            let line_h =
-                self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
-            let x = caret_pos
-                .x
-                .min((viewport.width - panel_w - OVERLAY_MARGIN).max(OVERLAY_MARGIN))
-                .max(OVERLAY_MARGIN);
-            let below = caret_pos.y + line_h + px(6.);
-            let y = if below + px(240.) <= viewport.height {
-                below
-            } else {
-                (caret_pos.y - px(240.)).max(px(40.))
-            };
-            (x, y)
+        // Anchor the autocomplete popup directly below the caret. Wait one frame if the active
+        // block's layout has not painted yet so the popup never flashes or sticks at top-center.
+        let caret_pos = self.position_for_offset(self.head())?;
+        let line_h =
+            self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
+        let left = caret_pos
+            .x
+            .min((viewport.width - panel_w - OVERLAY_MARGIN).max(OVERLAY_MARGIN))
+            .max(OVERLAY_MARGIN);
+        let below = caret_pos.y + line_h + px(6.);
+        let top = if below + px(240.) <= viewport.height {
+            below
         } else {
-            let x = ((viewport.width - panel_w) / 2.).max(OVERLAY_MARGIN);
-            let y = if self.is_note() { px(8.) } else { px(40.) };
-            (x, y)
+            (caret_pos.y - px(240.)).max(px(40.))
         };
 
         let ed_pick = cx.entity();
