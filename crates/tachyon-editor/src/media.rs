@@ -561,10 +561,10 @@ fn list_image_candidates(typed: &str, doc_file: Option<&Path>) -> ImageCandidate
             });
         }
     }
-    dirs.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
-    files.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    dirs.sort_by_key(|a| a.label.to_lowercase());
+    files.sort_by_key(|a| a.label.to_lowercase());
     let mut items = Vec::with_capacity(MAX_CANDIDATES);
-    for item in files.into_iter().chain(dirs.into_iter()).take(MAX_CANDIDATES) {
+    for item in files.into_iter().chain(dirs).take(MAX_CANDIDATES) {
         items.push(item);
     }
     ImageCandidates::Items(items)

@@ -2258,6 +2258,7 @@ impl Editor {
 
     /// Local images in `line` (visible range) of a rendered block: their file, the source offset
     /// a click puts the caret at, and their visible range.
+    #[cfg(test)]
     pub(crate) fn line_images(
         &self,
         ir: &tachyon_md::BlockIr,

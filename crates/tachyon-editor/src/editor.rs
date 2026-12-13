@@ -1868,8 +1868,8 @@ impl Editor {
             return;
         }
         let start = self.selection.start;
-        let at_line_start = start == 0
-            || self.doc.buffer().rope().byte_slice(start - 1..start).to_string() == "\n";
+        let at_line_start =
+            start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
         let prefix = if at_line_start { "" } else { "\n" };
         let snippet = format!("{prefix}$$\n\n$$\n");
         let caret = start + prefix.len() + 3; // right inside `$$\n|\n$$\n`

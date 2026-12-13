@@ -49,10 +49,7 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
     match node {
         MathNode::Ident(s) | MathNode::Number(s) | MathNode::Text(s) => out.push_str(s),
         MathNode::Op(s) => {
-            if !out.is_empty()
-                && !out.ends_with(' ')
-                && !out.ends_with('(')
-                && !out.ends_with('[')
+            if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[')
             {
                 out.push(' ');
             }
@@ -543,12 +540,10 @@ impl<'a> MathParser<'a> {
     }
 
     fn starts_with(&self, s: &str) -> bool {
-        let mut i = self.pos;
-        for c in s.chars() {
+        for (i, c) in (self.pos..).zip(s.chars()) {
             if self.chars.get(i).copied() != Some(c) {
                 return false;
             }
-            i += 1;
         }
         true
     }
@@ -690,9 +685,7 @@ impl<'a> MathParser<'a> {
     }
 
     fn parse_command(&mut self) -> Option<MathNode> {
-        let Some(first) = self.peek() else {
-            return None;
-        };
+        let first = self.peek()?;
         if !first.is_ascii_alphabetic() {
             self.next();
             return Some(match first {
