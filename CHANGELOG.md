@@ -39,10 +39,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
-- Upgraded display math rendering (`Cambria Math` serif math typography, tight math line-height,
-  side-script integral limits, right-aligned `\tag{...}` equation numbering) and vertical
-  AxMath-style `\command` autocomplete popup with numbered 2D glyph previews (removing the static
-  text chip bar beneath live math previews).
+- Upgraded display math rendering (`Times New Roman` serif math typography at 1.4x scale, tight
+  math line-height, side-script integral limits, `\limits`/`\nolimits` attachment, unary minus
+  spacing, adaptive `\left...\right` delimiter sizing, top-level `\\` line breaks, tight `aligned`
+  spacing, `\binom`/`\underline`/`\substack`, and right-aligned `\tag{...}` equation numbering)
+  plus vertical AxMath-style `\command` autocomplete popup with numbered 2D glyph previews.
 - Bidirectional footnote cross-reference navigation: `Ctrl+click` (`Cmd+click` on macOS) on a
   footnote reference (`[^1]`) jumps to its definition (`[^1]: ...`), and `Ctrl+click` on the
   footnote definition's `[1]` badge or `[^1]:` jumps back to its reference in the document body.

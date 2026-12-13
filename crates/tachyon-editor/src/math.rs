@@ -21,13 +21,21 @@ enum MathNode {
     Op(String),
     Text(String),
     Space(f32),
+    Newline,
     Frac { num: Vec<MathNode>, den: Vec<MathNode> },
+    Binom { n: Vec<MathNode>, k: Vec<MathNode> },
     Sqrt { index: Option<Vec<MathNode>>, body: Vec<MathNode> },
     SupSub { base: Box<MathNode>, sup: Option<Vec<MathNode>>, sub: Option<Vec<MathNode>> },
     BigOp { sym: &'static str, sub: Option<Vec<MathNode>>, sup: Option<Vec<MathNode>> },
     Delim { left: String, right: String, body: Vec<MathNode> },
     Accent { glyph: &'static str, overbar: bool, body: Vec<MathNode> },
-    Matrix { left: &'static str, right: &'static str, rows: Vec<Vec<Vec<MathNode>>> },
+    Underline(Vec<MathNode>),
+    Matrix {
+        left: &'static str,
+        right: &'static str,
+        aligned: bool,
+        rows: Vec<Vec<Vec<MathNode>>>,
+    },
     Styled { bold: bool, upright: bool, body: Vec<MathNode> },
 }
 
@@ -61,6 +69,15 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
                 out.push(' ');
             }
         }
+        MathNode::Newline => out.push_str("; "),
+        MathNode::Binom { n, k } => {
+            out.push('(');
+            render_inline_nodes(n, out);
+            out.push_str(", ");
+            render_inline_nodes(k, out);
+            out.push(')');
+        }
+        MathNode::Underline(body) => render_inline_nodes(body, out),
         MathNode::Frac { num, den } => {
             let mut n = String::new();
             let mut d = String::new();
@@ -143,7 +160,7 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
             render_inline_nodes(body, out);
             out.push_str(glyph);
         }
-        MathNode::Matrix { left, right, rows } => {
+        MathNode::Matrix { left, right, rows, .. } => {
             out.push_str(left);
             for (r, row) in rows.iter().enumerate() {
                 if r > 0 {
@@ -339,7 +356,7 @@ pub(crate) fn render_display_math(
 ) -> AnyElement {
     let (cleaned, tag) = extract_math_tag(latex);
     let nodes = parse_latex(&cleaned);
-    let base_sz = theme.text_size * 1.2;
+    let base_sz = theme.text_size * 1.4;
     let body = if nodes.is_empty() {
         div()
             .text_color(theme.text.muted)
@@ -358,8 +375,8 @@ pub(crate) fn render_display_math(
         .px_4()
         .rounded(theme.radius_small)
         .bg(theme.surface.code.opacity(0.45))
-        .font_family("Cambria Math")
-        .line_height(gpui::relative(1.2))
+        .font_family("Times New Roman")
+        .line_height(gpui::relative(1.15))
         .flex()
         .justify_center()
         .items_center()
@@ -391,7 +408,7 @@ pub(crate) fn render_live_math_preview(
     _cx: &mut Context<Editor>,
 ) -> AnyElement {
     let trimmed = latex.trim();
-    let base_sz = theme.text_size * 1.2;
+    let base_sz = theme.text_size * 1.4;
     let (cleaned, tag) = extract_math_tag(trimmed);
     let preview_body = if cleaned.trim().is_empty() {
         div()
@@ -414,8 +431,8 @@ pub(crate) fn render_live_math_preview(
         .px_4()
         .border_t_1()
         .border_color(theme.border.subtle)
-        .font_family("Cambria Math")
-        .line_height(gpui::relative(1.2))
+        .font_family("Times New Roman")
+        .line_height(gpui::relative(1.15))
         .min_h(theme.scaled(px(36.)))
         .flex()
         .justify_center()
@@ -685,12 +702,12 @@ impl Editor {
                 div()
                     .w(theme.scaled(px(30.)))
                     .h(theme.scaled(px(24.)))
-                    .font_family("Cambria Math")
+                    .font_family("Times New Roman")
                     .line_height(gpui::relative(1.1))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(theme.scaled(px(14.)))
+                    .text_size(theme.scaled(px(15.)))
                     .child(hint.preview)
                     .into_any_element()
             };
@@ -793,11 +810,42 @@ fn render_seq(
     bold: bool,
     upright: bool,
 ) -> AnyElement {
+    if nodes.iter().any(|n| matches!(n, MathNode::Newline)) {
+        let mut col = div().flex().flex_col().items_center().gap_1p5();
+        for line in nodes.split(|n| matches!(n, MathNode::Newline)) {
+            if !line.is_empty() {
+                col = col.child(render_seq(line, theme, size, bold, upright));
+            }
+        }
+        return col.into_any_element();
+    }
     let mut row = div().flex().flex_row().items_center().flex_wrap();
     for node in nodes {
         row = row.child(render_node(node, theme, size, bold, upright));
     }
     row.into_any_element()
+}
+
+fn node_tallness(nodes: &[MathNode]) -> f32 {
+    let mut max = 1.0f32;
+    for node in nodes {
+        let h = match node {
+            MathNode::Frac { .. }
+            | MathNode::Binom { .. }
+            | MathNode::BigOp { .. }
+            | MathNode::Matrix { .. }
+            | MathNode::Newline => 1.85,
+            MathNode::Sqrt { body, .. }
+            | MathNode::Delim { body, .. }
+            | MathNode::Accent { body, .. }
+            | MathNode::Underline(body)
+            | MathNode::Styled { body, .. } => node_tallness(body).max(1.15),
+            MathNode::SupSub { .. } => 1.25,
+            _ => 1.0,
+        };
+        max = max.max(h);
+    }
+    max
 }
 
 fn render_node(
@@ -834,14 +882,43 @@ fn render_node(
             .child(SharedString::from(s.clone()))
             .into_any_element(),
         MathNode::Space(em) => div().w(size * *em).into_any_element(),
+        MathNode::Newline => div().into_any_element(),
+        MathNode::Binom { n, k } => {
+            let sub_sz = (size * 0.9).max(px(11.));
+            let delim_sz = size * 1.95;
+            div()
+                .mx(size * 0.12)
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(div().text_size(delim_sz).line_height(delim_sz).text_color(color).child("("))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .line_height(gpui::relative(1.06))
+                        .px_0p5()
+                        .child(render_seq(n, theme, sub_sz, bold, upright))
+                        .child(render_seq(k, theme, sub_sz, bold, upright)),
+                )
+                .child(div().text_size(delim_sz).line_height(delim_sz).text_color(color).child(")"))
+                .into_any_element()
+        }
+        MathNode::Underline(body) => div()
+            .border_b_1()
+            .border_color(color)
+            .pb(px(1.))
+            .child(render_seq(body, theme, size, bold, upright))
+            .into_any_element(),
         MathNode::Frac { num, den } => {
-            let sub_sz = (size * 0.84).max(px(10.));
+            let sub_sz = (size * 0.94).max(px(12.));
             div()
                 .mx(size * 0.14)
                 .flex()
                 .flex_col()
                 .items_center()
-                .line_height(gpui::relative(1.08))
+                .line_height(gpui::relative(1.06))
                 .child(
                     div().px_1().pb(px(1.5)).child(render_seq(num, theme, sub_sz, bold, upright)),
                 )
@@ -879,7 +956,7 @@ fn render_node(
             .into_any_element()
         }
         MathNode::SupSub { base, sup, sub } => {
-            let script_sz = (size * 0.68).max(px(9.));
+            let script_sz = (size * 0.7).max(px(10.));
             let base_el = render_node(base, theme, size, bold, upright);
             let scripts = div()
                 .flex()
@@ -888,7 +965,7 @@ fn render_node(
                 .items_start()
                 .line_height(gpui::relative(1.0))
                 .children(sup.as_ref().map(|s| {
-                    div().mb(size * 0.2).child(render_seq(s, theme, script_sz, bold, upright))
+                    div().mb(size * 0.22).child(render_seq(s, theme, script_sz, bold, upright))
                 }))
                 .children(sub.as_ref().map(|s| {
                     div().mt(size * 0.12).child(render_seq(s, theme, script_sz, bold, upright))
@@ -896,16 +973,16 @@ fn render_node(
             div().flex().flex_row().items_center().child(base_el).child(scripts).into_any_element()
         }
         MathNode::BigOp { sym, sub, sup } => {
-            let lim_sz = (size * 0.64).max(px(9.));
+            let lim_sz = (size * 0.68).max(px(10.));
             let is_integral = matches!(*sym, "\u{222b}" | "\u{222c}" | "\u{222d}" | "\u{222e}");
             if is_integral {
-                let op_sz = size * 1.65;
+                let op_sz = size * 2.05;
                 let scripts = div()
                     .flex()
                     .flex_col()
                     .justify_between()
                     .items_start()
-                    .h(op_sz * 1.05)
+                    .h(op_sz * 1.0)
                     .line_height(gpui::relative(1.0))
                     .children(sup.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)))
                     .children(sub.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)));
@@ -917,14 +994,14 @@ fn render_node(
                     .child(
                         div()
                             .text_size(op_sz)
-                            .line_height(op_sz * 1.05)
+                            .line_height(op_sz * 1.0)
                             .text_color(color)
                             .child(*sym),
                     )
                     .when(sup.is_some() || sub.is_some(), |d| d.child(scripts))
                     .into_any_element();
             }
-            let op_sz = if sym.chars().count() == 1 { size * 1.5 } else { size * 1.05 };
+            let op_sz = if sym.chars().count() == 1 { size * 1.65 } else { size * 1.1 };
             div()
                 .mx(size * 0.16)
                 .flex()
@@ -939,11 +1016,13 @@ fn render_node(
                 .into_any_element()
         }
         MathNode::Delim { left, right, body } => {
+            let delim_sz = size * (1.15 * node_tallness(body)).min(2.35);
             let mut row = div().flex().flex_row().items_center();
             if !left.is_empty() {
                 row = row.child(
                     div()
-                        .text_size(size * 1.15)
+                        .text_size(delim_sz)
+                        .line_height(delim_sz * 0.95)
                         .text_color(color)
                         .child(SharedString::from(left.clone())),
                 );
@@ -952,7 +1031,8 @@ fn render_node(
             if !right.is_empty() {
                 row = row.child(
                     div()
-                        .text_size(size * 1.15)
+                        .text_size(delim_sz)
+                        .line_height(delim_sz * 0.95)
                         .text_color(color)
                         .child(SharedString::from(right.clone())),
                 );
@@ -983,11 +1063,12 @@ fn render_node(
                     .into_any_element()
             }
         }
-        MathNode::Matrix { left, right, rows } => {
-            let cell_sz = (size * 0.92).max(px(10.));
-            let mut col = div().flex().flex_col().gap_1().px_1();
+        MathNode::Matrix { left, right, aligned, rows } => {
+            let cell_sz = (size * 0.94).max(px(11.));
+            let mut col = div().flex().flex_col().gap_1p5().px_1();
             for row in rows {
-                let mut r_el = div().flex().flex_row().items_center().gap_3();
+                let mut r_el = div().flex().flex_row().items_center();
+                r_el = if *aligned { r_el.gap_0p5() } else { r_el.gap_3() };
                 for cell in row {
                     r_el = r_el.child(render_seq(cell, theme, cell_sz, bold, upright));
                 }
@@ -1054,6 +1135,7 @@ impl<'a> MathParser<'a> {
 
     fn parse_until(&mut self, stops: &[&str]) -> Vec<MathNode> {
         let mut out = Vec::new();
+        let mut expect_unary = true;
         while self.pos < self.chars.len() {
             self.skip_ws();
             if self.pos >= self.chars.len() {
@@ -1065,19 +1147,35 @@ impl<'a> MathParser<'a> {
             if self.peek() == Some('}') {
                 break;
             }
-            if let Some(node) = self.parse_scripted_atom() {
+            if let Some(node) = self.parse_scripted_atom(expect_unary) {
+                expect_unary =
+                    matches!(&node, MathNode::Op(_) | MathNode::Newline | MathNode::Space(_))
+                        || matches!(&node, MathNode::Ident(s) if matches!(s.as_str(), "(" | "[" | "{"))
+                        || matches!(
+                            &node,
+                            MathNode::Text(s)
+                                if s.ends_with(", ") || s.ends_with("; ") || s.ends_with(": ")
+                        );
                 out.push(node);
             }
         }
         out
     }
 
-    fn parse_scripted_atom(&mut self) -> Option<MathNode> {
-        let mut base = self.parse_atom()?;
+    fn parse_scripted_atom(&mut self, expect_unary: bool) -> Option<MathNode> {
+        let mut base = self.parse_atom(expect_unary)?;
         let mut sup: Option<Vec<MathNode>> = None;
         let mut sub: Option<Vec<MathNode>> = None;
         loop {
             self.skip_ws();
+            if self.starts_with("\\limits") {
+                self.pos += 7;
+                continue;
+            }
+            if self.starts_with("\\nolimits") {
+                self.pos += 9;
+                continue;
+            }
             match self.peek() {
                 Some('^') if sup.is_none() => {
                     self.next();
@@ -1109,7 +1207,7 @@ impl<'a> MathParser<'a> {
                 self.next();
             }
             nodes
-        } else if let Some(atom) = self.parse_atom() {
+        } else if let Some(atom) = self.parse_atom(true) {
             vec![atom]
         } else {
             Vec::new()
@@ -1156,7 +1254,7 @@ impl<'a> MathParser<'a> {
         out
     }
 
-    fn parse_atom(&mut self) -> Option<MathNode> {
+    fn parse_atom(&mut self, expect_unary: bool) -> Option<MathNode> {
         self.skip_ws();
         let ch = self.next()?;
         match ch {
@@ -1180,6 +1278,8 @@ impl<'a> MathParser<'a> {
                 }
                 Some(MathNode::Number(num))
             }
+            '+' if expect_unary => Some(MathNode::Text("+".to_owned())),
+            '-' if expect_unary => Some(MathNode::Text("\u{2212}".to_owned())),
             '+' | '=' | '<' | '>' => Some(MathNode::Op(ch.to_string())),
             '-' => Some(MathNode::Op("\u{2212}".to_owned())),
             '*' => Some(MathNode::Op("\u{00b7}".to_owned())),
@@ -1198,7 +1298,7 @@ impl<'a> MathParser<'a> {
                 '!' => MathNode::Space(0.0),
                 '{' | '}' | '%' | '$' | '#' | '&' | '_' => MathNode::Text(first.to_string()),
                 '|' => MathNode::Text("\u{2016}".to_owned()),
-                '\\' => MathNode::Space(0.6),
+                '\\' => MathNode::Newline,
                 _ => MathNode::Text(first.to_string()),
             });
         }
@@ -1216,6 +1316,16 @@ impl<'a> MathParser<'a> {
                 let num = self.parse_arg();
                 let den = self.parse_arg();
                 Some(MathNode::Frac { num, den })
+            }
+            "binom" | "dbinom" | "tbinom" => {
+                let n = self.parse_arg();
+                let k = self.parse_arg();
+                Some(MathNode::Binom { n, k })
+            }
+            "underline" => Some(MathNode::Underline(self.parse_arg())),
+            "substack" => {
+                let body = self.parse_arg();
+                Some(MathNode::Delim { left: String::new(), right: String::new(), body })
             }
             "sqrt" => {
                 let index = self.parse_bracket_arg();
@@ -1368,7 +1478,9 @@ impl<'a> MathParser<'a> {
             "cases" => ("{", ""),
             _ => ("", ""),
         };
-        MathNode::Matrix { left, right, rows }
+        let aligned =
+            matches!(env, "aligned" | "align" | "align*" | "eqnarray" | "gather" | "gathered");
+        MathNode::Matrix { left, right, aligned, rows }
     }
 }
 
@@ -1546,5 +1658,15 @@ mod tests {
         let (body2, tag2) = extract_math_tag(r"E = mc^2 \tag*{A.1}");
         assert_eq!(body2.trim(), "E = mc^2");
         assert_eq!(tag2.as_deref(), Some("A.1"));
+    }
+
+    #[test]
+    fn parses_limits_unary_minus_binom_and_multiline() {
+        assert_eq!(format_inline_latex(r"x^{-1}"), "x\u{207b}\u{00b9}");
+        let nodes = parse_latex(r"\sum\limits_{i=1}^{n} \binom{n}{k}");
+        assert!(matches!(nodes[0], MathNode::BigOp { sub: Some(_), sup: Some(_), .. }));
+        assert!(matches!(nodes[1], MathNode::Binom { .. }));
+        let lines = parse_latex(r"a = 1 \\ b = 2");
+        assert!(lines.iter().any(|n| matches!(n, MathNode::Newline)));
     }
 }
