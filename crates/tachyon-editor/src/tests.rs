@@ -4319,7 +4319,7 @@ fn markdown_auto_pairing_works_and_respects_setting(cx: &mut TestAppContext) {
 
     // Disabling `auto_pair_markdown` turns off both empty-selection pairing and selection wrapping.
     let (editor, cx) = open("hello", cx);
-    cx.update(|cx| {
+    cx.update(|_, cx| {
         cx.set_global(crate::Settings { auto_pair_markdown: false, ..crate::Settings::default() });
     });
     cx.simulate_keystrokes("end");
@@ -4335,7 +4335,7 @@ fn external_change_prompt_mode_shows_banner_and_reloads_on_demand(cx: &mut TestA
     let path = dir.join("note.md");
     std::fs::write(&path, "v1\n").expect("write");
     let (editor, cx) = open_file(&path, cx);
-    cx.update(|cx| {
+    cx.update(|_, cx| {
         cx.set_global(crate::Settings {
             external_change: crate::settings::ExternalChangeMode::Prompt,
             ..crate::Settings::default()
@@ -4359,7 +4359,7 @@ fn code_highlight_theme_setting_updates_editor_syntax_palette(cx: &mut TestAppCo
     let (editor, cx) = open("```bash\npnpm publish --access public\n```\n", cx);
     let default_kw = editor.read_with(cx, |e, _| e.theme.syntax.keyword);
 
-    cx.update(|cx| {
+    cx.update(|_, cx| {
         cx.set_global(crate::Settings {
             code_theme: crate::settings::CodeTheme::OneDark,
             ..crate::Settings::default()

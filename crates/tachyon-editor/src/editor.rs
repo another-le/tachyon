@@ -2795,7 +2795,8 @@ fn prev_char_at(rope: &ropey::Rope, offset: usize) -> Option<char> {
     if offset == 0 || offset > rope.len_bytes() {
         return None;
     }
-    rope.byte_slice(0..offset).chars().next_back()
+    let ch_idx = rope.byte_to_char(offset);
+    ch_idx.checked_sub(1).map(|i| rope.char(i))
 }
 
 fn auto_pair_enabled(cx: &App) -> bool {

@@ -269,13 +269,13 @@ mermaid = true
 # non-empty selections.
 auto_pair_markdown = true
 
-# What to do when another program modifies the open file on disk: "auto" reloads automatically
-# (when there are no unsaved edits); "prompt" shows a persistent top banner with Reload and close.
-external_change = "auto"
+# What to do when another program modifies the open file on disk: \"auto\" reloads automatically
+# (when there are no unsaved edits); \"prompt\" shows a persistent top banner with Reload and close.
+external_change = \"auto\"
 
-# Syntax highlighting color scheme for code blocks: "tachyon", "github", "onedark", "monokai",
-# or "nord".
-code_theme = "tachyon"
+# Syntax highlighting color scheme for code blocks: \"tachyon\", \"github\", \"onedark\", \"monokai\",
+# or \"nord\".
+code_theme = \"tachyon\"
 ";
 
 /// How the Preferences panel edits a setting.
