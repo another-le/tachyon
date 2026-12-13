@@ -2559,11 +2559,11 @@ impl Editor {
                     if pos >= orig.end {
                         shifted += *new_len as isize - (orig.end - orig.start) as isize;
                     } else if pos > orig.start {
-                        // Snap to the replaced math span's boundary (always a valid UTF-8 boundary).
+                        // Snap to the replaced math span's boundary (valid UTF-8 boundary).
                         shifted += if is_end {
                             *new_len as isize - (pos - orig.start) as isize
                         } else {
-                            -(pos - orig.start) as isize
+                            -((pos - orig.start) as isize)
                         };
                         break;
                     } else {

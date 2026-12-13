@@ -49,7 +49,11 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
     match node {
         MathNode::Ident(s) | MathNode::Number(s) | MathNode::Text(s) => out.push_str(s),
         MathNode::Op(s) => {
-            if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[') {
+            if !out.is_empty()
+                && !out.ends_with(' ')
+                && !out.ends_with('(')
+                && !out.ends_with('[')
+            {
                 out.push(' ');
             }
             out.push_str(s);
@@ -380,7 +384,10 @@ fn render_node(
             let mut row = div().mx(size * 0.08).flex().flex_row().items_end();
             if let Some(idx) = index {
                 row = row.child(
-                    div().mb(size * 0.45).mr(px(-2.)).child(render_seq(idx, theme, idx_sz, bold, upright)),
+                    div()
+                        .mb(size * 0.45)
+                        .mr(px(-2.))
+                        .child(render_seq(idx, theme, idx_sz, bold, upright)),
                 );
             }
             row.child(
@@ -390,14 +397,13 @@ fn render_node(
                     .text_color(color)
                     .child("\u{221a}"),
             )
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(color)
-                    .px(px(2.))
-                    .pt(px(1.))
-                    .child(render_seq(body, theme, size * 0.96, bold, upright)),
-            )
+            .child(div().border_t_1().border_color(color).px(px(2.)).pt(px(1.)).child(render_seq(
+                body,
+                theme,
+                size * 0.96,
+                bold,
+                upright,
+            )))
             .into_any_element()
         }
         MathNode::SupSub { base, sup, sub } => {
@@ -426,11 +432,7 @@ fn render_node(
                 .items_center()
                 .children(sup.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)))
                 .child(
-                    div()
-                        .text_size(op_sz)
-                        .line_height(op_sz * 1.05)
-                        .text_color(color)
-                        .child(*sym),
+                    div().text_size(op_sz).line_height(op_sz * 1.05).text_color(color).child(*sym),
                 )
                 .children(sub.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)))
                 .into_any_element()
@@ -518,7 +520,8 @@ struct MathParser<'a> {
 }
 
 fn parse_latex(src: &str) -> Vec<MathNode> {
-    let mut p = MathParser { chars: src.chars().collect(), pos: 0, _marker: std::marker::PhantomData };
+    let mut p =
+        MathParser { chars: src.chars().collect(), pos: 0, _marker: std::marker::PhantomData };
     p.parse_until(&[])
 }
 
@@ -754,34 +757,24 @@ impl<'a> MathParser<'a> {
                 let body = self.parse_arg();
                 Some(MathNode::Styled { bold: false, upright: false, body })
             }
-            "hat" | "widehat" => Some(MathNode::Accent {
-                glyph: "\u{005e}",
-                overbar: false,
-                body: self.parse_arg(),
-            }),
+            "hat" | "widehat" => {
+                Some(MathNode::Accent { glyph: "\u{005e}", overbar: false, body: self.parse_arg() })
+            }
             "bar" | "overline" => {
                 Some(MathNode::Accent { glyph: "", overbar: true, body: self.parse_arg() })
             }
-            "vec" => Some(MathNode::Accent {
-                glyph: "\u{2192}",
-                overbar: false,
-                body: self.parse_arg(),
-            }),
-            "tilde" | "widetilde" => Some(MathNode::Accent {
-                glyph: "~",
-                overbar: false,
-                body: self.parse_arg(),
-            }),
-            "dot" => Some(MathNode::Accent {
-                glyph: "\u{02d9}",
-                overbar: false,
-                body: self.parse_arg(),
-            }),
-            "ddot" => Some(MathNode::Accent {
-                glyph: "\u{00a8}",
-                overbar: false,
-                body: self.parse_arg(),
-            }),
+            "vec" => {
+                Some(MathNode::Accent { glyph: "\u{2192}", overbar: false, body: self.parse_arg() })
+            }
+            "tilde" | "widetilde" => {
+                Some(MathNode::Accent { glyph: "~", overbar: false, body: self.parse_arg() })
+            }
+            "dot" => {
+                Some(MathNode::Accent { glyph: "\u{02d9}", overbar: false, body: self.parse_arg() })
+            }
+            "ddot" => {
+                Some(MathNode::Accent { glyph: "\u{00a8}", overbar: false, body: self.parse_arg() })
+            }
             "quad" => Some(MathNode::Space(0.9)),
             "qquad" => Some(MathNode::Space(1.8)),
             "limits" | "nolimits" | "displaystyle" | "textstyle" => Some(MathNode::Space(0.0)),
@@ -1040,7 +1033,10 @@ mod tests {
 
     #[test]
     fn formats_inline_latex_symbols_and_scripts() {
-        assert_eq!(format_inline_latex(r"\alpha^2 + \beta_1"), "\u{03b1}\u{00b2} + \u{03b2}\u{2081}");
+        assert_eq!(
+            format_inline_latex(r"\alpha^2 + \beta_1"),
+            "\u{03b1}\u{00b2} + \u{03b2}\u{2081}"
+        );
         assert_eq!(format_inline_latex(r"\frac{1}{2} + \sqrt{x}"), "\u{00bd} + \u{221a}x");
     }
 }

@@ -274,11 +274,7 @@ impl Editor {
         let suffix = current.align.suffix();
         let replacement = format!("{path_text}{suffix}");
         let start = current.path_range.start;
-        let caret = if keep_inside {
-            start + path_text.len()
-        } else {
-            start + replacement.len()
-        };
+        let caret = if keep_inside { start + path_text.len() } else { start + replacement.len() };
         self.replace_selection_with(current.path_range, &replacement, cx);
         self.move_to(caret, false, cx);
     }
