@@ -87,8 +87,8 @@ fn percent_decode(text: &str) -> String {
 }
 
 /// Extensions of images shown in rendered blocks.
-const IMAGE_EXTENSIONS: [&str; 9] =
-    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "tif", "tiff"];
+const IMAGE_EXTENSIONS: [&str; 11] =
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "avif", "tif", "tiff"];
 
 /// The local file an image destination names, resolved like a link to a document (relative to
 /// `document`, absolute, or `file:`). Remote images (`http:` …) are not loaded: GPUI would need an

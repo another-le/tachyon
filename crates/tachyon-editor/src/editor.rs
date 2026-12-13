@@ -1860,6 +1860,23 @@ impl Editor {
         self.goal_x = None;
         self.move_to(self.doc.len(), true, cx);
     }
+
+    /// Inserts a display math block (`$$\n\n$$\n`) at the caret and places the caret inside so the
+    /// user can type LaTeX immediately; losing focus renders the 2D formula.
+    pub(crate) fn insert_display_math(&mut self, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let start = self.selection.start;
+        let at_line_start = start == 0
+            || self.doc.buffer().rope().byte_slice(start - 1..start).to_string() == "\n";
+        let prefix = if at_line_start { "" } else { "\n" };
+        let snippet = format!("{prefix}$$\n\n$$\n");
+        let caret = start + prefix.len() + 3; // right inside `$$\n|\n$$\n`
+        let range = self.selection.clone();
+        self.replace_selection_with(range, &snippet, cx);
+        self.move_to(caret, false, cx);
+    }
     pub(crate) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         // Flushed here for the same reason as `document_end`: `self.doc.len()` below.
         self.flush_pending_paste(cx);
@@ -1899,7 +1916,11 @@ impl Editor {
         // intercept already flushes for it), but it also indents list items and switches
         // find-bar fields below, neither of which is simple to queue: flush explicitly too.
         self.flush_pending_paste(cx);
-        if self.find_switch_field(cx) || self.list_indent(false, cx) || self.table_tab(false, cx) {
+        if self.find_switch_field(cx)
+            || self.list_indent(false, cx)
+            || self.table_tab(false, cx)
+            || self.inline_template_tab(false, cx)
+        {
             return;
         }
         self.replace(self.selection.clone(), "    ", cx);
@@ -1907,8 +1928,11 @@ impl Editor {
     /// Shift+Tab: outdents list items (and switches find-bar fields).
     pub(crate) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         self.flush_pending_paste(cx);
-        if !self.find_switch_field(cx) && !self.list_indent(true, cx) {
-            self.table_tab(true, cx);
+        if !self.find_switch_field(cx)
+            && !self.list_indent(true, cx)
+            && !self.table_tab(true, cx)
+        {
+            self.inline_template_tab(true, cx);
         }
     }
     pub(crate) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {

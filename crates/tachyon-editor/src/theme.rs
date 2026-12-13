@@ -298,6 +298,9 @@ impl Theme {
             h.strikethrough =
                 Some(StrikethroughStyle { thickness: px(1.), color: Some(self.text.muted) });
         }
+        if style.contains(Style::UNDERLINE) {
+            h.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+        }
         if style.contains(Style::HIGHLIGHT) {
             h.background_color =
                 Some(if self.dark { rgba(0xb453_0978).into() } else { rgba(0xfef0_8ad8).into() });
@@ -317,8 +320,11 @@ impl Theme {
             h.color = Some(self.syntax.math);
             h.font_style = Some(FontStyle::Italic);
         }
-        if style.contains(Style::HTML) || style.contains(Style::FOOTNOTE_REF) {
+        if style.contains(Style::HTML) {
             h.color = Some(self.text.muted);
+        }
+        if style.contains(Style::FOOTNOTE_REF) {
+            h.color = Some(self.text.link);
         }
         let s = &self.syntax;
         let tokens = [

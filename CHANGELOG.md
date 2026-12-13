@@ -37,6 +37,13 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Inline `<u>...</u>` underline rendering, multi-level unordered list markers (`•` / `◦` / `▪` /
+  `▫`), and styled footnote definitions with `[label]` badges.
+- Native LaTeX math rendering for inline (`$...$`) and 2D display (`$$...$$`) formulas (fractions,
+  square roots, stacked limits, scripts, matrices/cases), plus right-click "插入行间公式".
+- Right-click "插入图片" / "插入链接" templates with `Tab`/`Shift+Tab` slot jumping, an image
+  path helper bar with native file picker, relative/absolute image path autocomplete, and
+  `靠左`/`居中`/`靠右` image alignment (`#left`/`#center`/`#right`).
 - Inline `==highlighted==` Markdown mark rendering (hides the `==` delimiters in rendered view and
   highlights the enclosed text; also exports as `<mark>` in HTML/PDF).
 - Live outline sidebar synchronization while scrolling the document body (tracks the viewport's top

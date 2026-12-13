@@ -1118,9 +1118,8 @@ impl<'a> Builder<'a> {
                 }
             }
             Event::Code(code) => self.push(&code, range, Style::CODE),
-            Event::InlineMath(math) | Event::DisplayMath(math) => {
-                self.push(&math, range, Style::MATH)
-            }
+            Event::InlineMath(math) => self.push(&math, range, Style::MATH),
+            Event::DisplayMath(math) => self.push(&math, range, Style::MATH | Style::DISPLAY_MATH),
             Event::Html(html) => {
                 if self.in_verbatim_block {
                     self.push_verbatim(&html, range);
@@ -1128,7 +1127,18 @@ impl<'a> Builder<'a> {
                     self.push(&html, range, Style::HTML);
                 }
             }
-            Event::InlineHtml(html) => self.push(&html, range, Style::HTML),
+            Event::InlineHtml(html) => {
+                let trimmed = html.trim();
+                if trimmed.eq_ignore_ascii_case("<u>") {
+                    self.styles.push(Style::UNDERLINE);
+                } else if trimmed.eq_ignore_ascii_case("</u>") {
+                    if let Some(pos) = self.styles.iter().rposition(|&s| s == Style::UNDERLINE) {
+                        self.styles.remove(pos);
+                    }
+                } else {
+                    self.push(&html, range, Style::HTML);
+                }
+            }
             Event::FootnoteReference(label) => {
                 self.push_synthetic(&format!("[{label}]"), Style::FOOTNOTE_REF)
             }

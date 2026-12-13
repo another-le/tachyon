@@ -395,6 +395,7 @@ impl Render for Editor {
             .children(self.scrollbar_layer(cx))
             .children(self.autoscroll_layer(cx))
             .children(self.find_bar(viewport, cx))
+            .children(self.image_helper_bar(viewport, cx))
             .children(self.picker_bar(viewport, cx))
             .children(self.context_menu_layer(viewport, cx))
             .children(self.settings_panel_overlay(viewport, cx))
@@ -1092,14 +1093,16 @@ impl Editor {
         let theme = &self.theme;
         let can_insert = self.editing && !self.locked;
         let in_table = can_insert && self.caret_in_table();
+        let in_image = can_insert && self.image_slot_at_caret().is_some();
         let has_selection = !self.selection.is_empty();
         if !can_insert && !has_selection {
             return None;
         }
-        let menu_w = px(176.);
+        let menu_w = px(184.);
         let menu_h = px(12.)
-            + if can_insert { px(32.) } else { px(0.) }
+            + if can_insert { px(128.) } else { px(0.) }
             + if in_table { px(38.) } else { px(0.) }
+            + if in_image { px(38.) } else { px(0.) }
             + if has_selection { px(32.) } else { px(0.) };
         let left = pos.x.min((viewport.width - menu_w - px(8.)).max(px(8.))).max(px(8.));
         let top = pos.y.min((viewport.height - menu_h - px(8.)).max(px(8.))).max(px(8.));
@@ -1182,6 +1185,80 @@ impl Editor {
                                 |e, _, cx| e.open_table_picker(cx),
                                 cx,
                             )
+                        }))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-insert-image",
+                                "插入图片",
+                                |e, _, cx| e.insert_image_template(cx),
+                                cx,
+                            )
+                        }))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-insert-link",
+                                "插入链接",
+                                |e, _, cx| e.insert_link_template(cx),
+                                cx,
+                            )
+                        }))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-insert-math",
+                                "插入行间公式",
+                                |e, _, cx| e.insert_display_math(cx),
+                                cx,
+                            )
+                        }))
+                        .children(in_image.then(|| {
+                            use crate::media::ImageAlign;
+                            let hover_bg = theme.surface.code;
+                            let border = theme.border.control;
+                            let mut row = div()
+                                .w_full()
+                                .px_2()
+                                .py_1()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_1();
+                            for (i, &(label, align)) in [
+                                ("靠左", ImageAlign::Left),
+                                ("居中", ImageAlign::Center),
+                                ("靠右", ImageAlign::Right),
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                let ed = cx.entity();
+                                row = row.child(
+                                    div()
+                                        .id(("ctx-img-align", i))
+                                        .flex_1()
+                                        .py_0p5()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(border)
+                                        .text_center()
+                                        .text_size(theme.scaled(px(11.)))
+                                        .text_color(theme.text.primary)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg))
+                                        .child(label)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                ed.update(cx, |editor, cx| {
+                                                    editor.context_menu = None;
+                                                    editor.set_image_alignment(align, cx);
+                                                });
+                                            },
+                                        ),
+                                );
+                            }
+                            row
                         }))
                         .children(in_table.then(|| {
                             use crate::tables::TableAlign;
@@ -2104,9 +2181,25 @@ impl Editor {
                 continue;
             }
             let end = ir.lines.get(i + 1).map_or(ir.text.len(), |next| next.start - 1);
-            let images = self.line_images(ir, &(line.start..end), block_start);
+            let display_math = !ir.text[line.start..end].trim().is_empty()
+                && ir.runs.iter().any(|run| {
+                    run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                        && run.range.start <= line.start
+                        && run.range.end >= end
+                });
+            if display_math {
+                let offset = block_start + ir.visible_to_source(line.start);
+                column = column.child(crate::math::render_display_math(
+                    &ir.text[line.start..end],
+                    &self.theme,
+                    offset,
+                    cx,
+                ));
+                continue;
+            }
+            let images = self.line_images_aligned(ir, &(line.start..end), block_start);
             // A line that is just an image shows the image instead of its alt text.
-            let image_only = images.len() == 1 && images[0].2 == (line.start..end);
+            let image_only = images.len() == 1 && images[0].3 == (line.start..end);
             if !image_only {
                 column = column.child(self.render_line(
                     line,
@@ -2117,8 +2210,8 @@ impl Editor {
                     cx,
                 ));
             }
-            for (path, offset, _) in images {
-                column = column.child(self.render_image(path, offset, cx));
+            for (path, align, offset, _) in images {
+                column = column.child(self.render_image(path, align, offset, cx));
             }
         }
         if after > px(0.) {
@@ -2126,6 +2219,26 @@ impl Editor {
         }
         if let BlockKind::Heading(1 | 2) = parsed.kind {
             column = column.pb_1().border_b_1().border_color(self.theme.border.subtle);
+        }
+        if let BlockKind::Footnote(label) = &parsed.kind {
+            let tag = SharedString::from(format!("[{label}]"));
+            return div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .pt_1()
+                .border_t_1()
+                .border_color(self.theme.border.subtle)
+                .text_size(self.theme.scaled(px(13.5)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(self.theme.text.link)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(tag),
+                )
+                .child(column.flex_1().min_w_0())
+                .into_any_element();
         }
         column.into_any_element()
     }
@@ -2151,6 +2264,18 @@ impl Editor {
         line: &Range<usize>,
         block_start: usize,
     ) -> Vec<(PathBuf, usize, Range<usize>)> {
+        self.line_images_aligned(ir, line, block_start)
+            .into_iter()
+            .map(|(path, _, offset, range)| (path, offset, range))
+            .collect()
+    }
+
+    fn line_images_aligned(
+        &self,
+        ir: &tachyon_md::BlockIr,
+        line: &Range<usize>,
+        block_start: usize,
+    ) -> Vec<(PathBuf, crate::media::ImageAlign, usize, Range<usize>)> {
         ir.links
             .iter()
             .filter(|link| line.start <= link.visible.start && link.visible.end <= line.end)
@@ -2163,40 +2288,51 @@ impl Editor {
             })
             .filter_map(|link| {
                 let path = crate::links::image_path(&link.dest, self.file.as_deref())?;
+                let align = crate::media::ImageAlign::from_dest(&link.dest);
                 let offset = block_start + ir.visible_to_source(link.visible.start);
-                Some((path, offset, link.visible.clone()))
+                Some((path, align, offset, link.visible.clone()))
             })
             .collect()
     }
 
     /// An image, scaled down to fit the column; loaded and decoded off the UI thread by GPUI. A
     /// click edits its Markdown.
-    fn render_image(&self, path: PathBuf, offset: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_image(
+        &self,
+        path: PathBuf,
+        align: crate::media::ImageAlign,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         let editor = cx.entity();
         let missing = path.display().to_string();
         let muted = theme.text.muted;
-        div()
-            .py_1()
-            .child(
-                img(path)
-                    .max_w_full()
-                    .max_h(theme.scaled(px(480.)))
-                    .object_fit(ObjectFit::ScaleDown)
-                    .with_fallback(move || {
-                        div()
-                            .text_color(muted)
-                            .child(format!("image not found: {missing}"))
-                            .into_any_element()
-                    }),
-            )
-            .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                editor.update(cx, |editor, cx| {
-                    editor.mouse_down(offset, event.modifiers, event.click_count, window, cx)
-                });
-                cx.stop_propagation();
-            })
-            .into_any_element()
+        let row = div().w_full().py_1().flex();
+        let row = match align {
+            crate::media::ImageAlign::Left => row.justify_start(),
+            crate::media::ImageAlign::Center => row.justify_center(),
+            crate::media::ImageAlign::Right => row.justify_end(),
+        };
+        row.child(
+            img(path)
+                .max_w_full()
+                .max_h(theme.scaled(px(480.)))
+                .object_fit(ObjectFit::ScaleDown)
+                .with_fallback(move || {
+                    div()
+                        .text_color(muted)
+                        .child(format!("image not found: {missing}"))
+                        .into_any_element()
+                }),
+        )
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.mouse_down(offset, event.modifiers, event.click_count, window, cx)
+            });
+            cx.stop_propagation();
+        })
+        .into_any_element()
     }
 
     fn render_line(
@@ -2293,7 +2429,7 @@ impl Editor {
             // A task box toggles on click: the source offset is the item's leaf start (its line
             // start), from which the toggle finds the box.
             let leaf_start = parsed.ir.leaves.get(line.leaf).map(|leaf| block_start + leaf.start);
-            row = row.child(self.marker(marker, leaf_start, line.leaf, cx));
+            row = row.child(self.marker(marker, line.indent, leaf_start, line.leaf, cx));
         } else if line.indent > 0 {
             row = row.pl(theme.scaled(px(INDENT * f32::from(line.indent))));
         }
@@ -2303,6 +2439,7 @@ impl Editor {
     fn marker(
         &self,
         marker: Marker,
+        indent: u8,
         task_at: Option<usize>,
         leaf: usize,
         cx: &mut Context<Self>,
@@ -2310,7 +2447,15 @@ impl Editor {
         let theme = &self.theme;
         let el = div().w(theme.scaled(px(INDENT))).flex_none().text_color(theme.text.muted);
         match marker {
-            Marker::Bullet => el.child("•").into_any_element(),
+            Marker::Bullet => {
+                let glyph = match indent {
+                    0 | 1 => "\u{2022}",
+                    2 => "\u{25e6}",
+                    3 => "\u{25aa}",
+                    _ => "\u{25ab}",
+                };
+                el.child(glyph).into_any_element()
+            }
             Marker::Ordered(n) => el.child(SharedString::from(format!("{n}."))).into_any_element(),
             Marker::Task { checked } => {
                 let editor = cx.entity();
@@ -2378,7 +2523,68 @@ impl Editor {
             }
         }
         // An empty line still needs a line box to be visible and clickable.
-        let shown = if text.is_empty() { " ".to_owned() } else { text.to_owned() };
+        let has_inline_math = ir.runs.iter().any(|run| {
+            run.style.contains(tachyon_md::Style::MATH)
+                && !run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                && run.range.start < visible.end
+                && run.range.end > visible.start
+        });
+        let shown = if text.is_empty() {
+            " ".to_owned()
+        } else if has_inline_math {
+            let mut out = String::with_capacity(text.len());
+            let mut replacements: Vec<(Range<usize>, usize)> = Vec::new();
+            let mut cursor = 0usize;
+            for run in &ir.runs {
+                if !run.style.contains(tachyon_md::Style::MATH)
+                    || run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                {
+                    continue;
+                }
+                let s = run.range.start.max(visible.start).saturating_sub(visible.start);
+                let e = run.range.end.min(visible.end).saturating_sub(visible.start);
+                if s >= e || s < cursor {
+                    continue;
+                }
+                out.push_str(&text[cursor..s]);
+                let formatted = crate::math::format_inline_latex(&text[s..e]);
+                replacements.push((s..e, formatted.len()));
+                out.push_str(&formatted);
+                cursor = e;
+            }
+            out.push_str(&text[cursor..]);
+            let remap = |pos: usize, is_end: bool| -> usize {
+                let mut shifted = pos as isize;
+                for (orig, new_len) in &replacements {
+                    if pos >= orig.end {
+                        shifted += *new_len as isize - (orig.end - orig.start) as isize;
+                    } else if pos > orig.start {
+                        // Snap to the replaced math span's boundary (always a valid UTF-8 boundary).
+                        shifted += if is_end {
+                            *new_len as isize - (pos - orig.start) as isize
+                        } else {
+                            -(pos - orig.start) as isize
+                        };
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+                shifted.max(0) as usize
+            };
+            let out_len = out.len();
+            highlights = highlights
+                .into_iter()
+                .filter_map(|(r, st)| {
+                    let ns = remap(r.start, false).min(out_len);
+                    let ne = remap(r.end, true).min(out_len);
+                    (ns < ne).then_some((ns..ne, st))
+                })
+                .collect();
+            out
+        } else {
+            text.to_owned()
+        };
         let styled = StyledText::new(shown).with_highlights(highlights);
         let layout = styled.layout().clone();
         let target = TextTarget::Rendered {

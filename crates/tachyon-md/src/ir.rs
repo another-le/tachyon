@@ -7,7 +7,7 @@ use std::ops::{BitOr, BitOrAssign, Range};
 
 /// Inline style flags.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Style(u16);
+pub struct Style(u32);
 
 impl Style {
     pub const PLAIN: Style = Style(0);
@@ -29,6 +29,10 @@ impl Style {
     pub const TYPE: Style = Style(1 << 14);
     /// Inline `==highlighted==` mark text.
     pub const HIGHLIGHT: Style = Style(1 << 15);
+    /// Inline `<u>underlined</u>` HTML tag text.
+    pub const UNDERLINE: Style = Style(1 << 16);
+    /// Display `$$...$$` math block content.
+    pub const DISPLAY_MATH: Style = Style(1 << 17);
 
     pub fn contains(self, other: Style) -> bool {
         self.0 & other.0 == other.0

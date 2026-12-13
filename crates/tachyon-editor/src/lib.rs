@@ -13,6 +13,8 @@ mod frame_stats;
 mod json_fold;
 mod links;
 mod lists;
+mod math;
+mod media;
 mod mermaid;
 mod movement;
 mod notes;
