@@ -498,6 +498,8 @@ pub struct Editor {
     pub(crate) rendered_heights_cache: Option<(Arc<ParsedBlock>, Vec<Pixels>)>,
     /// Mermaid diagrams rendered for this window (`mermaid.rs`), by source and theme.
     pub(crate) diagrams: crate::mermaid::Diagrams,
+    /// Per-window rendered LaTeX SVG formula cache (`math.rs`).
+    pub(crate) math_diagrams: crate::math::MathDiagrams,
     /// `Settings::mermaid` as last applied to this window (`apply_settings`).
     pub(crate) mermaid_shown: bool,
     /// Window-coordinate y of the bottom edge of the open find bar overlay, refreshed every
@@ -683,6 +685,7 @@ impl Editor {
             raw_chunk_cache: None,
             rendered_heights_cache: None,
             diagrams: Default::default(),
+            math_diagrams: Default::default(),
             mermaid_shown: settings.mermaid,
             find_bar_bottom: px(0.),
             caret_painted: false,

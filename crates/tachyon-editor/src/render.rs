@@ -2227,6 +2227,8 @@ impl Editor {
             .size_full(),
         );
         if let Some(inner) = math_preview_inner {
+            let math_svg = self.math_svg(&inner, cx);
+            let theme = &self.theme;
             let source_el = with_mouse(
                 element.font_family(theme.code_font.clone()).text_size(theme.code_size),
                 layout,
@@ -2244,7 +2246,7 @@ impl Editor {
                 .flex()
                 .flex_col()
                 .child(source_el)
-                .child(crate::math::render_live_math_preview(&inner, theme, cx))
+                .child(crate::math::render_live_math_preview(&inner, math_svg, theme, cx))
                 .into_any_element();
         }
         if !plain {
@@ -2423,8 +2425,11 @@ impl Editor {
                 });
             if display_math {
                 let offset = block_start + ir.visible_to_source(line.start);
+                let latex = &ir.text[line.start..end];
+                let svg = self.math_svg(latex, cx);
                 column = column.child(crate::math::render_display_math(
-                    &ir.text[line.start..end],
+                    latex,
+                    svg,
                     &self.theme,
                     offset,
                     cx,

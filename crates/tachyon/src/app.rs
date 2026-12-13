@@ -223,6 +223,7 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
         cx.set_global(tachyon_editor::OpenFolder(|cx, dir| cx.open_with_system(dir)));
         // A plain function pointer: nothing of the renderer runs until a diagram is drawn.
         cx.set_global(tachyon_editor::MermaidRenderer(render_mermaid));
+        cx.set_global(tachyon_editor::MathRenderer(render_math));
         if is_primary && resident {
             cx.set_global(tachyon_editor::StickyHotkeyRegistration { sync: sync_hotkey });
         }
@@ -1932,6 +1933,26 @@ fn render_mermaid(source: &str, dark: bool) -> Result<String, String> {
         // The renderer's messages are one line; keep the first in case one is not.
         error.to_string().lines().next().unwrap_or("could not be drawn").to_owned()
     })
+}
+
+/// [`tachyon_editor::MathRenderer`]: publication-grade TeX math layout (`latex-rust` with
+/// embedded STIX Two Math outlines) to self-contained SVG, run on the background executor.
+fn render_math(source: &str, dark: bool) -> Result<String, String> {
+    static FONT: std::sync::OnceLock<Result<latex_rust::MathFont, String>> =
+        std::sync::OnceLock::new();
+    let font = FONT
+        .get_or_init(|| latex_rust::MathFont::stix_two_math().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let mut opts = latex_rust::SvgOptions::new();
+    opts.font_size_pt = latex_rust::Dim::from_i64(16);
+    opts.display = true;
+    opts.color = if dark {
+        latex_rust::Color::rgb(0xeb, 0xf2, 0xfa)
+    } else {
+        latex_rust::Color::rgb(0x17, 0x23, 0x35)
+    };
+    latex_rust::latex_to_svg(source, font, &opts).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

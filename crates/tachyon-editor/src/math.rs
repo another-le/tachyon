@@ -6,13 +6,157 @@
 //!   [`render_display_math`] as a centered 2D GPUI element tree (stacked fractions, square roots
 //!   with overbars, stacked big-operator limits, superscripts/subscripts, matrices/cases/aligned).
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, Pixels,
-    SharedString, div, prelude::*, px,
+    AnyElement, Context, FontWeight, Global, Image, ImageFormat, IntoElement, MouseButton,
+    MouseDownEvent, ObjectFit, Pixels, SharedString, Size, StyledImage as _, div, img, prelude::*,
+    px, size,
 };
 
 use crate::editor::Editor;
 use crate::theme::Theme;
+
+/// Renders LaTeX math source to a self-contained SVG (using `latex-rust` + STIX Two Math).
+/// Installed by the application binary; when absent (or while a formula is still rendering /
+/// incomplete mid-keystroke), display math falls back to the native GPUI 2D renderer below.
+#[derive(Clone, Copy)]
+pub struct MathRenderer(pub fn(&str, bool) -> Result<String, String>);
+
+impl Global for MathRenderer {}
+
+const MATH_CACHE_LIMIT: usize = 128;
+const MATH_OVERSAMPLE: f32 = 2.;
+
+/// Cached state of one rendered LaTeX SVG formula.
+#[derive(Clone)]
+pub(crate) enum MathSvg {
+    Pending,
+    Ready(Arc<Image>, Size<Pixels>),
+    Failed,
+}
+
+/// Per-window cache of rendered LaTeX SVG formulas keyed by `(source, dark)`.
+#[derive(Default)]
+pub(crate) struct MathDiagrams {
+    entries: HashMap<u64, (MathSvg, u64)>,
+    clock: u64,
+}
+
+impl MathDiagrams {
+    fn make_room(&mut self) {
+        if self.entries.len() < MATH_CACHE_LIMIT {
+            return;
+        }
+        let mut stamps: Vec<u64> = self.entries.values().map(|&(_, stamp)| stamp).collect();
+        stamps.sort_unstable();
+        let cutoff = stamps[self.entries.len() - MATH_CACHE_LIMIT / 2]
+            .min(self.clock.saturating_sub(MATH_CACHE_LIMIT as u64));
+        self.entries.retain(|_, &mut (_, stamp)| stamp >= cutoff);
+    }
+}
+
+fn math_key(source: &str, dark: bool) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    dark.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Rewrites the `<svg>` root's `width`/`height` (in `pt` or `px`) to `MATH_OVERSAMPLE` times its
+/// logical pixel size so GPUI rasterizes it sharply on HiDPI screens while keeping `viewBox` intact.
+fn oversample_math_svg(svg: &str) -> Option<(String, Size<Pixels>)> {
+    let svg_start = svg.find("<svg")?;
+    let root_end = svg_start + svg[svg_start..].find('>')?;
+    let root = &svg[svg_start..root_end];
+    let attr = |name: &str| -> Option<(std::ops::Range<usize>, f32)> {
+        let start = root.find(&format!(" {name}=\""))? + name.len() + 3;
+        let len = root[start..].find('"')?;
+        let raw = &root[start..start + len];
+        let (num_str, scale) = if let Some(s) = raw.strip_suffix("pt") {
+            (s, 4.0 / 3.0)
+        } else {
+            (raw.trim_end_matches("px"), 1.0)
+        };
+        let value = num_str.parse::<f32>().ok()? * scale;
+        (value.is_finite() && value > 0.)
+            .then_some((svg_start + start..svg_start + start + len, value))
+    };
+    let (w_range, w_px) = attr("width")?;
+    let (h_range, h_px) = attr("height")?;
+    let shown = size(px(w_px), px(h_px));
+    let (first, second) = if w_range.start < h_range.start {
+        ((w_range, w_px), (h_range, h_px))
+    } else {
+        ((h_range, h_px), (w_range, w_px))
+    };
+    let mut out = String::with_capacity(svg.len() + 16);
+    out.push_str(&svg[..first.0.start]);
+    out.push_str(&(first.1 * MATH_OVERSAMPLE).to_string());
+    out.push_str(&svg[first.0.end..second.0.start]);
+    out.push_str(&(second.1 * MATH_OVERSAMPLE).to_string());
+    out.push_str(&svg[second.0.end..]);
+    Some((out, shown))
+}
+
+fn render_math_guarded(
+    render: fn(&str, bool) -> Result<String, String>,
+    source: &str,
+    dark: bool,
+) -> Option<(String, Size<Pixels>)> {
+    std::panic::catch_unwind(|| render(source, dark))
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|svg| oversample_math_svg(&svg))
+}
+
+impl Editor {
+    /// Returns the cached TeX-rendered SVG for `latex` (stripped of `\tag{...}`), scheduling a
+    /// background render on first sight so the UI thread never blocks.
+    pub(crate) fn math_svg(&mut self, latex: &str, cx: &mut Context<Self>) -> Option<MathSvg> {
+        let render = cx.try_global::<MathRenderer>()?.0;
+        let (cleaned, _) = extract_math_tag(latex);
+        let source = cleaned.trim();
+        if source.is_empty() {
+            return None;
+        }
+        let dark = self.theme.dark;
+        let key = math_key(source, dark);
+        self.math_diagrams.clock += 1;
+        let now = self.math_diagrams.clock;
+        if let Some((entry, stamp)) = self.math_diagrams.entries.get_mut(&key) {
+            *stamp = now;
+            return Some(entry.clone());
+        }
+        self.math_diagrams.make_room();
+        self.math_diagrams.entries.insert(key, (MathSvg::Pending, now));
+        let source_owned = source.to_owned();
+        cx.spawn(async move |editor, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { render_math_guarded(render, &source_owned, dark) })
+                .await;
+            let next = match result {
+                Some((svg, shown)) => MathSvg::Ready(
+                    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
+                    shown,
+                ),
+                None => MathSvg::Failed,
+            };
+            let _ = editor.update(cx, |editor, cx| {
+                if let Some((slot, _)) = editor.math_diagrams.entries.get_mut(&key) {
+                    *slot = next;
+                    editor.list.remeasure();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        Some(MathSvg::Pending)
+    }
+}
 
 #[derive(Clone, Debug)]
 enum MathNode {
@@ -341,25 +485,32 @@ fn extract_math_tag(latex: &str) -> (String, Option<String>) {
     (latex.to_owned(), None)
 }
 
-/// Renders a display math block (`$$...$$`) as a centered 2D GPUI formula card (with right-aligned
-/// `\tag{...}` equation numbering when present). Clicking enters raw editing at `offset`.
+/// Renders a display math block (`$$...$$`) as a centered formula card: uses the publication-grade
+/// TeX SVG (`MathSvg::Ready`) when available and falls back seamlessly to the native 2D renderer.
 pub(crate) fn render_display_math(
     latex: &str,
+    svg: Option<MathSvg>,
     theme: &Theme,
     offset: usize,
     cx: &mut Context<Editor>,
 ) -> AnyElement {
     let (cleaned, tag) = extract_math_tag(latex);
-    let nodes = parse_latex(&cleaned);
-    let base_sz = theme.text_size * 1.4;
-    let body = if nodes.is_empty() {
-        div()
-            .text_color(theme.text.muted)
-            .text_size(theme.text_size)
-            .child("空公式（点击编辑）")
-            .into_any_element()
+    let body = if let Some(MathSvg::Ready(image, shown)) = svg {
+        let w = shown.width * theme.zoom;
+        let h = shown.height * theme.zoom;
+        img(image).w(w).h(h).max_w_full().object_fit(ObjectFit::Contain).into_any_element()
     } else {
-        render_seq(&nodes, theme, base_sz, false, false)
+        let nodes = parse_latex(&cleaned);
+        let base_sz = theme.text_size * 1.4;
+        if nodes.is_empty() {
+            div()
+                .text_color(theme.text.muted)
+                .text_size(theme.text_size)
+                .child("空公式（点击编辑）")
+                .into_any_element()
+        } else {
+            render_seq(&nodes, theme, base_sz, false, false)
+        }
     };
     let editor = cx.entity();
     div()
@@ -395,10 +546,11 @@ pub(crate) fn render_display_math(
         .into_any_element()
 }
 
-/// Clean live 2D preview pane shown directly beneath an active `$$...$$` raw editing card.
-/// Typing `\` inside the formula triggers the vertical AxMath-style command autocomplete popup.
+/// Clean live preview pane shown directly beneath an active `$$...$$` raw editing card.
+/// Uses the TeX SVG renderer when valid and falls back to the native 2D renderer while typing.
 pub(crate) fn render_live_math_preview(
     latex: &str,
+    svg: Option<MathSvg>,
     theme: &Theme,
     _cx: &mut Context<Editor>,
 ) -> AnyElement {
@@ -412,6 +564,10 @@ pub(crate) fn render_live_math_preview(
             .text_color(theme.text.muted)
             .child("输入 LaTeX 公式实时预览，输入 \\ 触发候选符号列表")
             .into_any_element()
+    } else if let Some(MathSvg::Ready(image, shown)) = svg {
+        let w = shown.width * theme.zoom;
+        let h = shown.height * theme.zoom;
+        img(image).w(w).h(h).max_w_full().object_fit(ObjectFit::Contain).into_any_element()
     } else {
         let nodes = parse_latex(&cleaned);
         render_seq(&nodes, theme, base_sz, false, false)
@@ -476,6 +632,7 @@ const MATH_HINTS: &[MathHint] = &[
     h(r"\int", r"\int_{0}^{1}", 12, "\u{222b}", "积分"),
     h(r"\iint", r"\iint_{D}", 9, "\u{222c}", "二重积分"),
     h(r"\oint", r"\oint_{C}", 9, "\u{222e}", "环路积分"),
+    h(r"\oiint", r"\oiint_{\partial\Omega}", 23, "\u{222f}", "闭曲面积分"),
     h(r"\prod", r"\prod_{i=1}^{n}", 15, "\u{220f}", "连乘"),
     h(r"\lim", r"\lim_{x \to 0}", 14, "lim", "极限"),
     h(r"\tag", r"\tag{1}", 5, "(1)", "公式编号"),
@@ -494,6 +651,7 @@ const MATH_HINTS: &[MathHint] = &[
     h(r"\sigma", r"\sigma", 6, "\u{03c3}", "sigma"),
     h(r"\tau", r"\tau", 4, "\u{03c4}", "tau"),
     h(r"\varphi", r"\varphi", 7, "\u{03c6}", "phi"),
+    h(r"\varPhi", r"\varPhi", 7, "\u{03a6}", "Phi"),
     h(r"\omega", r"\omega", 6, "\u{03c9}", "omega"),
     h(r"\Omega", r"\Omega", 6, "\u{03a9}", "Omega"),
     h(r"\infty", r"\infty", 6, "\u{221e}", "无穷大"),
@@ -843,6 +1001,185 @@ fn node_tallness(nodes: &[MathNode]) -> f32 {
     max
 }
 
+/// Renders a tall stretchable mathematical delimiter (`{`, `}`, `(`, `)`, `[`, `]`, `|`, `‖`)
+/// using crisp vector borders that stretch cleanly to the exact height of multi-row equations,
+/// fractions, and matrices without font-scaling blur or thickness distortion.
+fn render_stretch_delim(delim: &str, color: gpui::Hsla, size: Pixels) -> AnyElement {
+    match delim {
+        "{" => div()
+            .w(px(12.))
+            .mr(px(4.))
+            .my(px(2.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .ml(px(5.))
+                            .w(px(6.))
+                            .flex_1()
+                            .min_h(px(8.))
+                            .border_l_1()
+                            .border_t_1()
+                            .rounded_tl(px(6.))
+                            .border_color(color),
+                    )
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(7.))
+                            .border_r_1()
+                            .border_b_1()
+                            .rounded_br(px(6.))
+                            .border_color(color),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(7.))
+                            .border_r_1()
+                            .border_t_1()
+                            .rounded_tr(px(6.))
+                            .border_color(color),
+                    )
+                    .child(
+                        div()
+                            .ml(px(5.))
+                            .w(px(6.))
+                            .flex_1()
+                            .min_h(px(8.))
+                            .border_l_1()
+                            .border_b_1()
+                            .rounded_bl(px(6.))
+                            .border_color(color),
+                    ),
+            )
+            .into_any_element(),
+        "}" => div()
+            .w(px(12.))
+            .ml(px(4.))
+            .my(px(2.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .flex_1()
+                            .min_h(px(8.))
+                            .border_r_1()
+                            .border_t_1()
+                            .rounded_tr(px(6.))
+                            .border_color(color),
+                    )
+                    .child(
+                        div()
+                            .ml(px(5.))
+                            .w(px(6.))
+                            .h(px(7.))
+                            .border_l_1()
+                            .border_b_1()
+                            .rounded_bl(px(6.))
+                            .border_color(color),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .ml(px(5.))
+                            .w(px(6.))
+                            .h(px(7.))
+                            .border_l_1()
+                            .border_t_1()
+                            .rounded_tl(px(6.))
+                            .border_color(color),
+                    )
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .flex_1()
+                            .min_h(px(8.))
+                            .border_r_1()
+                            .border_b_1()
+                            .rounded_br(px(6.))
+                            .border_color(color),
+                    ),
+            )
+            .into_any_element(),
+        "(" => div()
+            .w(px(8.))
+            .mr(px(2.))
+            .my(px(2.))
+            .border_l_2()
+            .rounded_tl(px(14.))
+            .rounded_bl(px(14.))
+            .border_color(color)
+            .into_any_element(),
+        ")" => div()
+            .w(px(8.))
+            .ml(px(2.))
+            .my(px(2.))
+            .border_r_2()
+            .rounded_tr(px(14.))
+            .rounded_br(px(14.))
+            .border_color(color)
+            .into_any_element(),
+        "[" => div()
+            .w(px(6.))
+            .mr(px(2.))
+            .my(px(2.))
+            .border_l_1()
+            .border_t_1()
+            .border_b_1()
+            .border_color(color)
+            .into_any_element(),
+        "]" => div()
+            .w(px(6.))
+            .ml(px(2.))
+            .my(px(2.))
+            .border_r_1()
+            .border_t_1()
+            .border_b_1()
+            .border_color(color)
+            .into_any_element(),
+        "|" => div().w(px(1.5)).mx(px(3.)).my(px(2.)).bg(color).into_any_element(),
+        "\u{2016}" => div()
+            .mx(px(3.))
+            .my(px(2.))
+            .flex()
+            .flex_row()
+            .gap(px(2.))
+            .child(div().w(px(1.5)).h_full().bg(color))
+            .child(div().w(px(1.5)).h_full().bg(color))
+            .into_any_element(),
+        other => div()
+            .flex()
+            .items_center()
+            .text_size(size * 1.65)
+            .text_color(color)
+            .child(SharedString::from(other.to_owned()))
+            .into_any_element(),
+    }
+}
+
 fn render_node(
     node: &MathNode,
     theme: &Theme,
@@ -951,34 +1288,50 @@ fn render_node(
             .into_any_element()
         }
         MathNode::SupSub { base, sup, sub } => {
-            let script_sz = (size * 0.7).max(px(10.));
+            let script_sz = (size * 0.68).max(px(10.));
             let base_el = render_node(base, theme, size, bold, upright);
-            let scripts = div()
-                .flex()
-                .flex_col()
-                .justify_between()
-                .items_start()
-                .line_height(gpui::relative(1.0))
-                .children(sup.as_ref().map(|s| {
-                    div().mb(size * 0.22).child(render_seq(s, theme, script_sz, bold, upright))
-                }))
-                .children(sub.as_ref().map(|s| {
-                    div().mt(size * 0.12).child(render_seq(s, theme, script_sz, bold, upright))
-                }));
-            div().flex().flex_row().items_center().child(base_el).child(scripts).into_any_element()
-        }
-        MathNode::BigOp { sym, sub, sup } => {
-            let lim_sz = (size * 0.68).max(px(10.));
-            let is_integral = matches!(*sym, "\u{222b}" | "\u{222c}" | "\u{222d}" | "\u{222e}");
-            if is_integral {
-                let op_sz = size * 2.05;
-                let scripts = div()
+            let scripts = match (sup, sub) {
+                (Some(s), Some(b)) => div()
                     .flex()
                     .flex_col()
                     .justify_between()
                     .items_start()
-                    .h(op_sz * 1.0)
                     .line_height(gpui::relative(1.0))
+                    .child(div().mb(size * 0.14).child(render_seq(s, theme, script_sz, bold, upright)))
+                    .child(div().mt(size * 0.08).child(render_seq(b, theme, script_sz, bold, upright))),
+                (Some(s), None) => div()
+                    .mb(size * 0.44)
+                    .line_height(gpui::relative(1.0))
+                    .child(render_seq(s, theme, script_sz, bold, upright)),
+                (None, Some(b)) => div()
+                    .mt(size * 0.44)
+                    .line_height(gpui::relative(1.0))
+                    .child(render_seq(b, theme, script_sz, bold, upright)),
+                (None, None) => div(),
+            };
+            div().flex().flex_row().items_center().child(base_el).child(scripts).into_any_element()
+        }
+        MathNode::BigOp { sym, sub, sup } => {
+            let lim_sz = (size * 0.66).max(px(10.));
+            let is_integral = matches!(
+                *sym,
+                "\u{222b}" | "\u{222c}" | "\u{222d}" | "\u{222e}" | "\u{222f}" | "\u{2230}"
+            );
+            if is_integral {
+                let op_sz = size * 2.05;
+                let mut scripts = div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .h(op_sz * 1.0)
+                    .line_height(gpui::relative(1.0));
+                scripts = match (sup, sub) {
+                    (Some(_), Some(_)) => scripts.justify_between(),
+                    (Some(_), None) => scripts.justify_start(),
+                    (None, Some(_)) => scripts.justify_end(),
+                    (None, None) => scripts,
+                };
+                scripts = scripts
                     .children(sup.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)))
                     .children(sub.as_ref().map(|s| render_seq(s, theme, lim_sz, bold, upright)));
                 return div()
@@ -1011,7 +1364,24 @@ fn render_node(
                 .into_any_element()
         }
         MathNode::Delim { left, right, body } => {
-            let delim_sz = size * (1.15 * node_tallness(body)).min(2.35);
+            let tall = node_tallness(body);
+            if tall >= 1.5 {
+                let mut row = div().flex().flex_row().items_stretch();
+                if !left.is_empty() {
+                    row = row.child(render_stretch_delim(left, color, size));
+                }
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(render_seq(body, theme, size, bold, upright)),
+                );
+                if !right.is_empty() {
+                    row = row.child(render_stretch_delim(right, color, size));
+                }
+                return row.into_any_element();
+            }
+            let delim_sz = size * (1.15 * tall).min(1.65);
             let mut row = div().flex().flex_row().items_center();
             if !left.is_empty() {
                 row = row.child(
@@ -1059,8 +1429,8 @@ fn render_node(
             }
         }
         MathNode::Matrix { left, right, aligned, rows } => {
-            let cell_sz = (size * 0.94).max(px(11.));
-            let mut col = div().flex().flex_col().gap_1p5().px_1();
+            let cell_sz = (size * 0.95).max(px(11.));
+            let mut col = div().flex().flex_col().items_start().gap_2().px_1();
             for row in rows {
                 let mut r_el = div().flex().flex_row().items_center();
                 r_el = if *aligned { r_el.gap_0p5() } else { r_el.gap_3() };
@@ -1069,14 +1439,13 @@ fn render_node(
                 }
                 col = col.child(r_el);
             }
-            let delim_sz = size * (1.2 + (rows.len().min(4) as f32 - 1.0).max(0.0) * 0.45);
-            let mut wrap = div().mx(size * 0.12).flex().flex_row().items_center();
+            let mut wrap = div().mx(size * 0.1).flex().flex_row().items_stretch();
             if !left.is_empty() {
-                wrap = wrap.child(div().text_size(delim_sz).text_color(color).child(*left));
+                wrap = wrap.child(render_stretch_delim(left, color, size));
             }
             wrap = wrap.child(col);
             if !right.is_empty() {
-                wrap = wrap.child(div().text_size(delim_sz).text_color(color).child(*right));
+                wrap = wrap.child(render_stretch_delim(right, color, size));
             }
             wrap.into_any_element()
         }
@@ -1347,9 +1716,13 @@ impl<'a> MathParser<'a> {
                 let text = self.parse_raw_braced();
                 Some(MathNode::Text(text))
             }
-            "mathbf" | "boldsymbol" | "bm" => {
+            "mathbf" => {
                 let body = self.parse_arg();
                 Some(MathNode::Styled { bold: true, upright: true, body })
+            }
+            "boldsymbol" | "bm" => {
+                let body = self.parse_arg();
+                Some(MathNode::Styled { bold: true, upright: false, body })
             }
             "mathbb" => {
                 let raw = self.parse_raw_braced();
@@ -1387,6 +1760,8 @@ impl<'a> MathParser<'a> {
             "iint" => Some(MathNode::BigOp { sym: "\u{222c}", sub: None, sup: None }),
             "iiint" => Some(MathNode::BigOp { sym: "\u{222d}", sub: None, sup: None }),
             "oint" => Some(MathNode::BigOp { sym: "\u{222e}", sub: None, sup: None }),
+            "oiint" => Some(MathNode::BigOp { sym: "\u{222f}", sub: None, sup: None }),
+            "oiiint" => Some(MathNode::BigOp { sym: "\u{2230}", sub: None, sup: None }),
             "bigcup" => Some(MathNode::BigOp { sym: "\u{22c3}", sub: None, sup: None }),
             "bigcap" => Some(MathNode::BigOp { sym: "\u{22c2}", sub: None, sup: None }),
             "lim" => Some(MathNode::BigOp { sym: "lim", sub: None, sup: None }),
@@ -1444,6 +1819,11 @@ impl<'a> MathParser<'a> {
     }
 
     fn parse_environment(&mut self, env: &str) -> MathNode {
+        // Environments like `\begin{array}{l}` take a mandatory column-spec group right after the
+        // environment name; consume it so it does not leak into the first cell.
+        if matches!(env, "array" | "tabular") {
+            let _ = self.parse_raw_braced();
+        }
         let end_tag = format!("\\end{{{env}}}");
         let mut rows: Vec<Vec<Vec<MathNode>>> = Vec::new();
         let mut cur_row: Vec<Vec<MathNode>> = Vec::new();
@@ -1595,16 +1975,17 @@ fn lookup_symbol(name: &str) -> Option<&'static str> {
         "chi" => "\u{03c7}",
         "psi" => "\u{03c8}",
         "omega" => "\u{03c9}",
-        "Gamma" => "\u{0393}",
-        "Delta" => "\u{0394}",
-        "Theta" => "\u{0398}",
-        "Lambda" => "\u{039b}",
-        "Xi" => "\u{039e}",
-        "Pi" => "\u{03a0}",
-        "Sigma" => "\u{03a3}",
-        "Phi" => "\u{03a6}",
-        "Psi" => "\u{03a8}",
-        "Omega" => "\u{03a9}",
+        "Gamma" | "varGamma" => "\u{0393}",
+        "Delta" | "varDelta" => "\u{0394}",
+        "Theta" | "varTheta" => "\u{0398}",
+        "Lambda" | "varLambda" => "\u{039b}",
+        "Xi" | "varXi" => "\u{039e}",
+        "Pi" | "varPi" => "\u{03a0}",
+        "Sigma" | "varSigma" => "\u{03a3}",
+        "Upsilon" | "varUpsilon" => "\u{03a5}",
+        "Phi" | "varPhi" => "\u{03a6}",
+        "Psi" | "varPsi" => "\u{03a8}",
+        "Omega" | "varOmega" => "\u{03a9}",
         "infty" => "\u{221e}",
         "partial" => "\u{2202}",
         "nabla" => "\u{2207}",
@@ -1664,5 +2045,12 @@ mod tests {
         assert!(matches!(nodes[1], MathNode::Binom { .. }));
         let lines = parse_latex(r"a = 1 \\ b = 2");
         assert!(lines.iter().any(|n| matches!(n, MathNode::Newline)));
+        // `\begin{array}{l}` consumes `{l}` column spec; `\oiint` and `\varPhi` resolve cleanly.
+        let maxwell = parse_latex(
+            r"\left\{\begin{array}{l}\oiint_{\partial\Omega} \varPhi\end{array}\right.",
+        );
+        assert_eq!(maxwell.len(), 1);
+        let inline = format_inline_latex(r"\oiint_{\partial\Omega} \varPhi");
+        assert!(inline.contains('\u{222f}') && inline.contains('\u{03a6}'));
     }
 }

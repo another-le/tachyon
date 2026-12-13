@@ -36,6 +36,7 @@ pub use crate::editor::{
     ClipboardReader, CloseWindow, Editor, HtmlClipboard, InsertTable, KEY_CONTEXT, OpenNote,
     OpenPaths, Save, SaveAs, key_bindings, key_bindings_for,
 };
+pub use crate::math::MathRenderer;
 pub use crate::mermaid::MermaidRenderer;
 pub use crate::notes::{
     NoteWindowState, NotesChanged, NotesDir, OpenFolder, existing_notes, read_notes_state,

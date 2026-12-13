@@ -39,11 +39,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
-- Upgraded display math rendering (`Times New Roman` serif math typography at 1.4x scale, tight
-  math line-height, side-script integral limits, `\limits`/`\nolimits` attachment, unary minus
-  spacing, adaptive `\left...\right` delimiter sizing, top-level `\\` line breaks, tight `aligned`
-  spacing, `\binom`/`\underline`/`\substack`, and right-aligned `\tag{...}` equation numbering)
-  plus vertical AxMath-style `\command` autocomplete popup with numbered 2D glyph previews.
+- Integrated pure-Rust publication-grade TeX math engine (`latex-rust` with embedded STIX Two Math
+  font outlines) rendered asynchronously to 2x-oversampled SVG (`MathRenderer`, zero startup impact,
+  with seamless fallback to the native 2D renderer while typing incomplete formulas), plus
+  right-aligned `\tag{...}` equation numbering and vertical AxMath-style `\command` autocomplete.
 - Bidirectional footnote cross-reference navigation: `Ctrl+click` (`Cmd+click` on macOS) on a
   footnote reference (`[^1]`) jumps to its definition (`[^1]: ...`), and `Ctrl+click` on the
   footnote definition's `[1]` badge or `[^1]:` jumps back to its reference in the document body.
