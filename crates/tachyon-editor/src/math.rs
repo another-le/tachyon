@@ -30,12 +30,7 @@ enum MathNode {
     Delim { left: String, right: String, body: Vec<MathNode> },
     Accent { glyph: &'static str, overbar: bool, body: Vec<MathNode> },
     Underline(Vec<MathNode>),
-    Matrix {
-        left: &'static str,
-        right: &'static str,
-        aligned: bool,
-        rows: Vec<Vec<Vec<MathNode>>>,
-    },
+    Matrix { left: &'static str, right: &'static str, aligned: bool, rows: Vec<Vec<Vec<MathNode>>> },
     Styled { bold: bool, upright: bool, body: Vec<MathNode> },
 }
 
@@ -1148,14 +1143,15 @@ impl<'a> MathParser<'a> {
                 break;
             }
             if let Some(node) = self.parse_scripted_atom(expect_unary) {
-                expect_unary =
-                    matches!(&node, MathNode::Op(_) | MathNode::Newline | MathNode::Space(_))
-                        || matches!(&node, MathNode::Ident(s) if matches!(s.as_str(), "(" | "[" | "{"))
-                        || matches!(
-                            &node,
-                            MathNode::Text(s)
-                                if s.ends_with(", ") || s.ends_with("; ") || s.ends_with(": ")
-                        );
+                expect_unary = matches!(
+                    &node,
+                    MathNode::Op(_) | MathNode::Newline | MathNode::Space(_)
+                ) || matches!(&node, MathNode::Ident(s) if matches!(s.as_str(), "(" | "[" | "{"))
+                    || matches!(
+                        &node,
+                        MathNode::Text(s)
+                            if s.ends_with(", ") || s.ends_with("; ") || s.ends_with(": ")
+                    );
                 out.push(node);
             }
         }
