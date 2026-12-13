@@ -268,6 +268,46 @@ impl Editor {
         .detach();
     }
 
+    /// Steps the highlighted candidate in the image path popup on `Up`/`Down`. Returns `true`
+    /// when the popup consumed the keystroke.
+    pub(crate) fn image_popup_step(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        if self.find.is_some() || self.picker.is_some() || self.settings_panel.is_some() {
+            return false;
+        }
+        let Some(slot) = self.active_image_path_slot() else { return false };
+        let ImageCandidates::Items(items) = list_image_candidates(&slot.typed, self.file.as_deref())
+        else {
+            return false;
+        };
+        if items.is_empty() {
+            return false;
+        }
+        let cur = self.image_candidate_selected.min(items.len() - 1) as isize;
+        self.image_candidate_selected = (cur + delta).rem_euclid(items.len() as isize) as usize;
+        cx.notify();
+        true
+    }
+
+    /// Confirms the highlighted candidate in the image path popup on `Enter`. Returns `true` when
+    /// the popup consumed the keystroke.
+    pub(crate) fn image_popup_confirm(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.find.is_some() || self.picker.is_some() || self.settings_panel.is_some() {
+            return false;
+        }
+        let Some(slot) = self.active_image_path_slot() else { return false };
+        let ImageCandidates::Items(items) = list_image_candidates(&slot.typed, self.file.as_deref())
+        else {
+            return false;
+        };
+        if items.is_empty() {
+            return false;
+        }
+        let idx = self.image_candidate_selected.min(items.len() - 1);
+        let item = &items[idx];
+        self.apply_image_candidate(item.insert.clone(), item.is_dir, cx);
+        true
+    }
+
     /// Applies a chosen autocomplete candidate (`insert`) into the active `![...](...)` slot.
     pub(crate) fn apply_image_candidate(
         &mut self,
@@ -275,6 +315,7 @@ impl Editor {
         is_dir: bool,
         cx: &mut Context<Self>,
     ) {
+        self.image_candidate_selected = 0;
         let Some(slot) = self.image_slot_at_caret() else { return };
         self.apply_image_path_in_slot(&slot, &insert, is_dir, cx);
     }
@@ -472,6 +513,7 @@ impl Editor {
                 );
             }
             ImageCandidates::Items(items) if !items.is_empty() => {
+                let selected = self.image_candidate_selected.min(items.len() - 1);
                 let mut list_col = div()
                     .id("img-cand-list")
                     .max_h(theme.scaled(px(200.)))
@@ -486,6 +528,7 @@ impl Editor {
                     let ed = cx.entity();
                     let insert = item.insert;
                     let is_dir = item.is_dir;
+                    let is_selected = i == selected;
                     let prefix = if is_dir { "\u{1f4c1} " } else { "\u{1f5bc} " };
                     list_col = list_col.child(
                         div()
@@ -495,9 +538,12 @@ impl Editor {
                             .py_0p5()
                             .rounded(radius)
                             .text_size(btn_sz)
-                            .text_color(primary)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(accent).text_color(on_accent))
+                            .when(is_selected, |d| d.bg(accent).text_color(on_accent))
+                            .when(!is_selected, |d| {
+                                d.text_color(primary)
+                                    .hover(move |s| s.bg(hover_bg).text_color(primary))
+                            })
                             .child(SharedString::from(format!("{prefix}{}", item.label)))
                             .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();

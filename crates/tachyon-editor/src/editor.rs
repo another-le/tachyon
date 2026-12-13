@@ -443,6 +443,8 @@ pub struct Editor {
     pub(crate) outline_follow_scroll: bool,
     /// Suppresses one programmatic `scrollbar_scrolled` callback triggered by `jump_to_outline`.
     pub(crate) outline_skip_scroll_sync: bool,
+    /// Highlighted row index in the caret-anchored image path autocomplete dropdown (`media.rs`).
+    pub(crate) image_candidate_selected: usize,
     /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
     pub(crate) outline_width_px: f32,
     /// Whether the user is currently dragging the left or right edge of the Markdown content
@@ -645,6 +647,7 @@ impl Editor {
             outline_collapsed: None,
             outline_follow_scroll: false,
             outline_skip_scroll_sync: false,
+            image_candidate_selected: 0,
             outline_width_px: settings.outline_width,
             content_resizing: false,
             content_resize_hover: false,
@@ -992,6 +995,7 @@ impl Editor {
         self.marked = None;
         self.moved_since_edit = true;
         self.outline_follow_scroll = false;
+        self.image_candidate_selected = 0;
         self.unfold_ancestors_of(offset);
         self.update_active();
         self.reveal_cursor();
@@ -1669,12 +1673,12 @@ impl Editor {
         }
     }
     pub(crate) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_step(-1, cx) {
+        if !self.picker_step(-1, cx) && !self.image_popup_step(-1, cx) {
             self.vertical(-1, false, cx);
         }
     }
     pub(crate) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_step(1, cx) {
+        if !self.picker_step(1, cx) && !self.image_popup_step(1, cx) {
             self.vertical(1, false, cx);
         }
     }
@@ -1890,7 +1894,7 @@ impl Editor {
         if self.bar_open() {
             return self.find_enter(window, cx);
         }
-        if self.list_newline(cx) || self.table_newline(cx) {
+        if self.image_popup_confirm(cx) || self.list_newline(cx) || self.table_newline(cx) {
             return;
         }
         self.replace(self.selection.clone(), "\n", cx);
