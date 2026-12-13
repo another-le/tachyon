@@ -793,7 +793,7 @@ impl Editor {
     /// Caret-anchored LaTeX command autocomplete popup.
     pub(crate) fn math_hint_popup(
         &self,
-        viewport: gpui::Size<Pixels>,
+        viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (range, hints) = self.active_math_hints()?;
