@@ -37,6 +37,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Automatic Markdown blockquote continuation on `Enter` (`> ...`, `> > ...`), stepping out one
+  nesting level on an empty quote line and exiting on a top-level empty quote line, plus
+  multi-level nested vertical bar rendering (`| | |`) for nested blockquotes.
+- Scroll-beyond-last-line bottom overscroll padding (45% of viewport height) on the document list so
+  writing on the last line can still be scrolled comfortably toward the middle of the window.
 - Auto-closing and auto-indenting fenced code blocks on `Enter` (e.g. typing `   ```bash` inside a
   list item automatically inserts the indented closing fence and preserves indentation on every
   subsequent line), plus right-click "插入代码块".

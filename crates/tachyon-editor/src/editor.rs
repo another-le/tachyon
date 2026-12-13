@@ -403,6 +403,9 @@ pub struct Editor {
     /// nothing else would tell it that this block's available width, and so its wrapped height,
     /// changed underneath it.
     pub(crate) resolved_content_width: Option<Pixels>,
+    /// Last viewport-derived bottom overscroll padding applied to the final block so the user can
+    /// scroll the last line comfortably above the bottom edge of the window.
+    pub(crate) resolved_bottom_overscroll: Pixels,
     /// The theme follows an [`AppearanceHint`] that GPUI's window appearance has not caught up
     /// with yet; until it does, the window's (default) appearance is ignored.
     appearance_unconfirmed: bool,
@@ -630,6 +633,7 @@ impl Editor {
                 .zoomed(settings.zoom),
             content_width: settings.content_width,
             resolved_content_width: None,
+            resolved_bottom_overscroll: px(0.),
             appearance_unconfirmed: settings.theme == crate::ThemeChoice::System
                 && hint.is_some_and(|dark| dark != reported),
             active: None,
@@ -1356,8 +1360,12 @@ impl Editor {
         let top = self.list.logical_scroll_top();
         let (mut item, mut offset) = (top.item_ix, top.offset_in_item);
         let mut displaced = false;
+        let mut count = self.list.item_count();
+        let mut remeasure_last: Option<usize> = None;
         for splice in splices {
             let Splice { old, new_len } = splice;
+            let removed_tail = old.end == count && new_len == 0;
+            let appended_tail = old.start == count && old.is_empty() && new_len > 0;
             if old.contains(&item) {
                 item = old.start;
                 // Only a one-for-one replacement (an edit inside the block)
@@ -1371,7 +1379,18 @@ impl Editor {
                 item = item - old.len() + new_len;
             }
             self.rendered = map_drawn(&self.rendered, &old, new_len);
-            self.list.splice(old, new_len);
+            self.list.splice(old.clone(), new_len);
+            count = count - old.len() + new_len;
+            if removed_tail {
+                remeasure_last = count.checked_sub(1);
+            } else if appended_tail {
+                remeasure_last = old.start.checked_sub(1);
+            }
+        }
+        if let Some(last) = remeasure_last
+            && last < self.list.item_count()
+        {
+            self.list.splice(last..last + 1, 1);
         }
         if displaced && let Some(index) = anchor.and_then(|at| self.doc.block_at(at)) {
             self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
@@ -1997,6 +2016,7 @@ impl Editor {
             || self.code_fence_newline(cx)
             || self.list_newline(cx)
             || self.table_newline(cx)
+            || self.blockquote_newline(cx)
         {
             return;
         }

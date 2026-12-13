@@ -233,6 +233,41 @@ impl Editor {
         true
     }
 
+    /// Enter in a Markdown blockquote (`> ...` or nested `> > ...`): continues with the same
+    /// quote depth. On an empty quote line it steps out one level (`> > ` -> `> `) or clears the
+    /// marker to exit the blockquote at level 1.
+    pub(crate) fn blockquote_newline(&mut self, cx: &mut Context<Self>) -> bool {
+        let caret = self.selection.start;
+        if !self.selection.is_empty()
+            || self.doc.mode() != tachyon_doc::DocMode::Markdown
+            || self.in_literal_block(caret)
+        {
+            return false;
+        }
+        let rope = self.doc.buffer().rope();
+        let (start, end) = (movement::home(rope, caret), movement::end(rope, caret));
+        let line = rope.byte_slice(start..end).to_string();
+        let Some((indent_len, prefix_len, level)) = parse_blockquote_prefix(&line) else {
+            return false;
+        };
+        if caret - start < prefix_len {
+            return false;
+        }
+        let indent = &line[..indent_len];
+        if line[prefix_len..].trim().is_empty() {
+            let replacement = if level > 1 {
+                format!("{indent}{}", "> ".repeat(level - 1))
+            } else {
+                String::new()
+            };
+            self.replace(start..end, &replacement, cx);
+            return true;
+        }
+        let text = format!("\n{indent}{}", "> ".repeat(level));
+        self.replace(caret..caret, &text, cx);
+        true
+    }
+
     /// Tab (or Shift+Tab, `outdent`) with the caret or selection on list items: nests each item
     /// under the previous one (or moves it up to its parent's level), renumbering ordered items
     /// for their new list. Returns whether it handled the key: it does when a touched line is a
@@ -439,6 +474,39 @@ fn number_at<'a>(previous: impl Iterator<Item = &'a str>, quote: &str, indent: u
     }
 }
 
+/// Parses a leading Markdown blockquote prefix (`> `, `> > `, `>> `, with up to 3 leading spaces),
+/// returning `(indent_len, prefix_len, nesting_level)`.
+fn parse_blockquote_prefix(line: &str) -> Option<(usize, usize, usize)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    if i > 3 || i >= bytes.len() || bytes[i] != b'>' {
+        return None;
+    }
+    let indent_len = i;
+    let mut level = 0;
+    let mut prefix_len = indent_len;
+    while i < bytes.len() {
+        let mut spaces = 0;
+        while i + spaces < bytes.len() && bytes[i + spaces] == b' ' {
+            spaces += 1;
+        }
+        if i + spaces < bytes.len() && bytes[i + spaces] == b'>' {
+            i += spaces + 1;
+            level += 1;
+            if i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+            prefix_len = i;
+        } else {
+            break;
+        }
+    }
+    (level > 0).then_some((indent_len, prefix_len, level))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,5 +581,16 @@ mod tests {
         ] {
             assert_eq!(task_mark(line), None, "{line:?}");
         }
+    }
+
+    #[test]
+    fn parses_blockquote_prefix_levels() {
+        assert_eq!(parse_blockquote_prefix("> hello"), Some((0, 2, 1)));
+        assert_eq!(parse_blockquote_prefix("> "), Some((0, 2, 1)));
+        assert_eq!(parse_blockquote_prefix("> > nested"), Some((0, 4, 2)));
+        assert_eq!(parse_blockquote_prefix(">> compact"), Some((0, 3, 2)));
+        assert_eq!(parse_blockquote_prefix("  > indented"), Some((2, 4, 1)));
+        assert_eq!(parse_blockquote_prefix("    > code"), None);
+        assert_eq!(parse_blockquote_prefix("plain"), None);
     }
 }

@@ -62,6 +62,10 @@ const EVICT_MARGIN_BLOCKS: usize = 200;
 /// ordinary window are far under this and unaffected (`ContentWidth::resolve`).
 const CONTENT_WIDTH_GAP_REMS: f32 = 3.;
 
+/// Extra scrollable breathing room below the last block, as a fraction of the viewport height,
+/// so typing on the last line does not stay pinned to the bottom edge of the window.
+const BOTTOM_OVERSCROLL_RATIO: f32 = 0.45;
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_title(window);
@@ -98,9 +102,22 @@ impl Render for Editor {
         // resize changing a percentage-based width, not just a settings save or zoom step (both
         // already remeasure explicitly). Comparing against last frame's resolved value catches
         // every cause in one place, including the very first frame (`None` always differs).
+        let mut remeasured = false;
         if self.resolved_content_width != Some(self.theme.content_width) {
             self.resolved_content_width = Some(self.theme.content_width);
             self.list.remeasure();
+            remeasured = true;
+        }
+        let bottom_overscroll = if self.is_note() {
+            px(0.)
+        } else {
+            (viewport.height * BOTTOM_OVERSCROLL_RATIO).max(px(0.))
+        };
+        if (bottom_overscroll - self.resolved_bottom_overscroll).abs() > px(1.) {
+            self.resolved_bottom_overscroll = bottom_overscroll;
+            if !remeasured && let Some(last) = self.list.item_count().checked_sub(1) {
+                self.list.splice(last..last + 1, 1);
+            }
         }
         // Snapshotted here, before `list(...)` below borrows `self.list`'s `ListState` for its
         // own layout pass: `render_window` (called from inside that pass, through `render_block`)
@@ -1639,10 +1656,15 @@ impl Editor {
             Some(r) => r.start.min(index)..r.end.max(index + 1),
             None => index..index + 1,
         });
+        let is_last = index + 1 == self.doc.blocks().len();
         if self.doc.mode() == tachyon_doc::DocMode::Markdown
             && self.block_hidden_by_folded_heading(index)
         {
-            return div().into_any_element();
+            return if is_last && self.resolved_bottom_overscroll > px(0.) {
+                div().pb(self.resolved_bottom_overscroll).into_any_element()
+            } else {
+                div().into_any_element()
+            };
         }
         let block_id = block.id();
         let range = self.doc.block_range(index);
@@ -1724,6 +1746,9 @@ impl Editor {
         let mut wrapper = div().w_full().flex().justify_center();
         if index == 0 && self.find.is_some() {
             wrapper = wrapper.pt(self.find_bar_bottom + OVERLAY_MARGIN);
+        }
+        if is_last && self.resolved_bottom_overscroll > px(0.) {
+            wrapper = wrapper.pb(self.resolved_bottom_overscroll);
         }
         wrapper
             .child(div().w_full().max_w(self.theme.content_width).px_4().child(content))
@@ -2460,13 +2485,6 @@ impl Editor {
         };
 
         let mut row = div().flex().w_full();
-        if line.quote > 0 {
-            row = row
-                .border_l_2()
-                .border_color(theme.border.subtle)
-                .pl(theme.scaled(px(12. * f32::from(line.quote))))
-                .text_color(theme.text.muted);
-        }
         let depth = line.indent.saturating_sub(u8::from(line.marker.is_some()));
         if depth > 0 {
             row = row.pl(theme.scaled(px(INDENT * f32::from(depth))));
@@ -2479,7 +2497,20 @@ impl Editor {
         } else if line.indent > 0 {
             row = row.pl(theme.scaled(px(INDENT * f32::from(line.indent))));
         }
-        row.child(content).into_any_element()
+        row = row.child(content);
+        if line.quote > 0 {
+            let mut quoted = row.text_color(theme.text.muted);
+            for _ in 0..line.quote {
+                quoted = div()
+                    .w_full()
+                    .border_l_2()
+                    .border_color(theme.border.subtle)
+                    .pl(theme.scaled(px(12.)))
+                    .child(quoted);
+            }
+            return quoted.into_any_element();
+        }
+        row.into_any_element()
     }
 
     fn marker(

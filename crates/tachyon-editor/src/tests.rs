@@ -4231,3 +4231,40 @@ fn insert_table_picker_and_table_enter_continuation(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "| A | B |\n| --- | --- |\n| 1 |  |\n\n");
 }
+
+#[gpui::test]
+fn last_block_has_bottom_overscroll_padding(cx: &mut TestAppContext) {
+    let text: String = (0..80).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    let (editor, cx) = open(&text, cx);
+    cx.simulate_keystrokes("ctrl-end");
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        let last = e.document().blocks().len() - 1;
+        let last_bounds = e.list.bounds_for_item(last).expect("last block drawn");
+        assert!(e.resolved_bottom_overscroll > gpui::px(0.), "bottom overscroll positive");
+        assert!(
+            last_bounds.size.height > e.resolved_bottom_overscroll,
+            "last block height ({:?}) should include bottom overscroll ({:?})",
+            last_bounds.size.height,
+            e.resolved_bottom_overscroll,
+        );
+    });
+}
+
+#[gpui::test]
+fn blockquote_enter_continues_and_exits_nested_quotes(cx: &mut TestAppContext) {
+    let (editor, cx) = open("> > nested", cx);
+    cx.simulate_keystrokes("end enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "> > nested\n> > ");
+
+    // Enter on an empty nested quote steps out one level (`> > ` -> `> `).
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "> > nested\n> ");
+
+    // Enter on an empty top-level quote exits the blockquote cleanly.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "> > nested\n");
+}
