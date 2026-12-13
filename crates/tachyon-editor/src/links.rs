@@ -215,8 +215,7 @@ impl Editor {
         });
         let Some(target_idx) = target_idx else { return false };
         let target_offset = self.doc.block_range(target_idx).start;
-        self.list
-            .scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+        self.list.scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
         self.move_to(target_offset, false, cx);
         true
     }
@@ -249,8 +248,7 @@ impl Editor {
             }
         }
         let Some((target_idx, target_offset)) = found else { return false };
-        self.list
-            .scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+        self.list.scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
         self.move_to(target_offset, false, cx);
         true
     }

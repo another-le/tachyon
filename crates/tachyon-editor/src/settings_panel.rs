@@ -389,13 +389,13 @@ impl Editor {
             .child(btn("tb-source", "源码", is_plain, "editor::ToggleTextMode", cx))
             .child(btn("tb-view", "预览", is_locked, "editor::ToggleViewMode", cx));
 
-        let right = div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_0p5()
-            .child(btn("tb-settings", "\u{2699}", settings_open, "editor::OpenPreferences", cx));
+        let right = div().flex_none().flex().flex_row().items_center().gap_0p5().child(btn(
+            "tb-settings",
+            "\u{2699}",
+            settings_open,
+            "editor::OpenPreferences",
+            cx,
+        ));
 
         Some(
             div()
@@ -1015,8 +1015,16 @@ impl Editor {
         let ext_ctrl = self.segmented(
             "external-change-choice",
             &[
-                ("自动更新", settings.external_change == ExternalChangeMode::AutoReload, "\"auto\""),
-                ("顶部提示栏", settings.external_change == ExternalChangeMode::Prompt, "\"prompt\""),
+                (
+                    "自动更新",
+                    settings.external_change == ExternalChangeMode::AutoReload,
+                    "\"auto\"",
+                ),
+                (
+                    "顶部提示栏",
+                    settings.external_change == ExternalChangeMode::Prompt,
+                    "\"prompt\"",
+                ),
             ],
             |_, val, cx| {
                 apply_setting(cx, "external_change", val, move |s| {

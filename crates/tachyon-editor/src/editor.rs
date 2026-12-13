@@ -2822,16 +2822,14 @@ impl Editor {
         }
         let ch = text.as_bytes()[0] as char;
         let head = self.head();
-        if self.in_code_block_at(head) {
-            return false;
-        }
         let rope = self.doc.buffer().rope();
         let prev = prev_char_at(rope, head);
         let prev2 = prev.and_then(|c| prev_char_at(rope, head.saturating_sub(c.len_utf8())));
         let next = next_char_at(rope, head);
         let next2 = next.and_then(|c| next_char_at(rope, head + c.len_utf8()));
 
-        // Typing a 3rd backtick inside `` ``|`` `` turns it into `` ```| `` for a code fence.
+        // Typing a 3rd backtick inside `` ``|`` `` turns it into `` ```| `` for a code fence
+        // (checked before `in_code_block_at` because 4 backticks already parse as a code block).
         if ch == '`'
             && prev == Some('`')
             && prev2 == Some('`')
@@ -2840,6 +2838,9 @@ impl Editor {
         {
             self.replace(head..head + 2, "`", cx);
             return true;
+        }
+        if self.in_code_block_at(head) {
+            return false;
         }
 
         // Skip over an already-inserted closing bracket.

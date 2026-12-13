@@ -315,7 +315,8 @@ fn extract_math_tag(latex: &str) -> (String, Option<String>) {
                 }
                 if depth == 0 {
                     let raw_tag = latex[content_start..j - 1].trim();
-                    let formatted = if starred { raw_tag.to_owned() } else { format!("({raw_tag})") };
+                    let formatted =
+                        if starred { raw_tag.to_owned() } else { format!("({raw_tag})") };
                     let mut body = String::with_capacity(latex.len());
                     body.push_str(&latex[..i]);
                     body.push_str(&latex[j..]);
@@ -841,9 +842,13 @@ fn render_node(
                 .flex_col()
                 .items_center()
                 .line_height(gpui::relative(1.08))
-                .child(div().px_1().pb(px(1.5)).child(render_seq(num, theme, sub_sz, bold, upright)))
+                .child(
+                    div().px_1().pb(px(1.5)).child(render_seq(num, theme, sub_sz, bold, upright)),
+                )
                 .child(div().w_full().h(px(1.)).bg(color))
-                .child(div().px_1().pt(px(1.5)).child(render_seq(den, theme, sub_sz, bold, upright)))
+                .child(
+                    div().px_1().pt(px(1.5)).child(render_seq(den, theme, sub_sz, bold, upright)),
+                )
                 .into_any_element()
         }
         MathNode::Sqrt { index, body } => {
