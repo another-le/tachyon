@@ -337,10 +337,8 @@ impl Editor {
 
         // Anchor the autocomplete popup directly below the caret (falling back to top-center).
         let (left, top) = if let Some(caret_pos) = self.position_for_offset(self.head()) {
-            let line_h = self
-                .active_layout
-                .as_ref()
-                .map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
+            let line_h =
+                self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
             let x = caret_pos
                 .x
                 .min((viewport.width - panel_w - OVERLAY_MARGIN).max(OVERLAY_MARGIN))
