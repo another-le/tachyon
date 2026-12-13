@@ -2065,11 +2065,10 @@ impl Editor {
                         // no caret in it would silently steal it and misdirect Up/Down.
                         let mut need_frame = false;
                         if caret_position.is_some() {
-                            let layout_changed = editor.active_layout.as_ref().is_none_or(
-                                |(old, old_base)| {
+                            let layout_changed =
+                                editor.active_layout.as_ref().is_none_or(|(old, old_base)| {
                                     *old_base != base || old.len() != paint_layout.len()
-                                },
-                            );
+                                });
                             if layout_changed
                                 && (editor.active_image_path_slot().is_some()
                                     || editor.active_math_hints().is_some())

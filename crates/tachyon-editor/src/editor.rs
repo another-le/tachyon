@@ -1685,9 +1685,7 @@ impl Editor {
         }
     }
     pub(crate) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_step(1, cx)
-            && !self.image_popup_step(1, cx)
-            && !self.math_hint_step(1, cx)
+        if !self.picker_step(1, cx) && !self.image_popup_step(1, cx) && !self.math_hint_step(1, cx)
         {
             self.vertical(1, false, cx);
         }
@@ -1954,8 +1952,7 @@ impl Editor {
         {
             let indent: String = line.chars().take_while(|&c| c == ' ' || c == '\t').collect();
             let already_closed = block_after.lines().any(|l| {
-                parse_fence_line(l)
-                    .is_some_and(|(c, n, has_info)| c == ch && n >= len && !has_info)
+                parse_fence_line(l).is_some_and(|(c, n, has_info)| c == ch && n >= len && !has_info)
             });
             let (insert, caret) = if already_closed {
                 let s = format!("\n{indent}");

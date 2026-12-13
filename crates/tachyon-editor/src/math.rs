@@ -475,21 +475,15 @@ const MATH_HINTS: &[MathHint] = &[
     h(r"\mathbf", r"\mathbf{}", 8, "x", "粗体"),
     h(r"\text", r"\text{}", 6, "abc", "正体文本"),
     h(r"\left", r"\left(  \right)", 7, "( )", "自适应括号"),
+    h(r"\begin{pmatrix}", r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}", 16, "(M)", "圆括号矩阵"),
+    h(r"\begin{bmatrix}", r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}", 16, "[M]", "方括号矩阵"),
     h(
-        r"\begin{pmatrix}",
-        r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
-        16,
-        "(M)",
-        "圆括号矩阵",
+        r"\begin{cases}",
+        r"\begin{cases} x, & x \ge 0 \\ -x, & x < 0 \end{cases}",
+        14,
+        "{",
+        "分段函数",
     ),
-    h(
-        r"\begin{bmatrix}",
-        r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}",
-        16,
-        "[M]",
-        "方括号矩阵",
-    ),
-    h(r"\begin{cases}", r"\begin{cases} x, & x \ge 0 \\ -x, & x < 0 \end{cases}", 14, "{", "分段函数"),
     h(r"\begin{aligned}", r"\begin{aligned} a &= b \\ c &= d \end{aligned}", 16, "=", "多行对齐"),
 ];
 
@@ -662,12 +656,7 @@ impl Editor {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .w(theme.scaled(px(28.)))
-                                    .text_center()
-                                    .child(hint.preview),
-                            )
+                            .child(div().w(theme.scaled(px(28.))).text_center().child(hint.preview))
                             .child(hint.cmd),
                     )
                     .child(
