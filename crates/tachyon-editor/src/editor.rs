@@ -445,6 +445,8 @@ pub struct Editor {
     pub(crate) outline_skip_scroll_sync: bool,
     /// Highlighted row index in the caret-anchored image path autocomplete dropdown (`media.rs`).
     pub(crate) image_candidate_selected: usize,
+    /// Highlighted row index in the caret-anchored LaTeX math hint popup (`math.rs`).
+    pub(crate) math_hint_selected: usize,
     /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
     pub(crate) outline_width_px: f32,
     /// Whether the user is currently dragging the left or right edge of the Markdown content
@@ -648,6 +650,7 @@ impl Editor {
             outline_follow_scroll: false,
             outline_skip_scroll_sync: false,
             image_candidate_selected: 0,
+            math_hint_selected: 0,
             outline_width_px: settings.outline_width,
             content_resizing: false,
             content_resize_hover: false,
@@ -996,6 +999,7 @@ impl Editor {
         self.moved_since_edit = true;
         self.outline_follow_scroll = false;
         self.image_candidate_selected = 0;
+        self.math_hint_selected = 0;
         self.unfold_ancestors_of(offset);
         self.update_active();
         self.reveal_cursor();
@@ -1673,12 +1677,18 @@ impl Editor {
         }
     }
     pub(crate) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_step(-1, cx) && !self.image_popup_step(-1, cx) {
+        if !self.picker_step(-1, cx)
+            && !self.image_popup_step(-1, cx)
+            && !self.math_hint_step(-1, cx)
+        {
             self.vertical(-1, false, cx);
         }
     }
     pub(crate) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_step(1, cx) && !self.image_popup_step(1, cx) {
+        if !self.picker_step(1, cx)
+            && !self.image_popup_step(1, cx)
+            && !self.math_hint_step(1, cx)
+        {
             self.vertical(1, false, cx);
         }
     }
@@ -1865,8 +1875,8 @@ impl Editor {
         self.move_to(self.doc.len(), true, cx);
     }
 
-    /// Inserts a display math block (`$$\n\n$$\n`) at the caret and places the caret inside so the
-    /// user can type LaTeX immediately; losing focus renders the 2D formula.
+    /// Inserts a display math block (`$$  $$\n`) as a single block at the caret and places the
+    /// caret inside so the Typora-style live preview box opens immediately.
     pub(crate) fn insert_display_math(&mut self, cx: &mut Context<Self>) {
         if self.refuse_edit(cx) {
             return;
@@ -1875,8 +1885,8 @@ impl Editor {
         let at_line_start =
             start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
         let prefix = if at_line_start { "" } else { "\n" };
-        let snippet = format!("{prefix}$$\n\n$$\n");
-        let caret = start + prefix.len() + 3; // right inside `$$\n|\n$$\n`
+        let snippet = format!("{prefix}$$  $$\n");
+        let caret = start + prefix.len() + 3; // right inside `$$ | $$`
         let range = self.selection.clone();
         self.replace_selection_with(range, &snippet, cx);
         self.move_to(caret, false, cx);
@@ -1887,6 +1897,97 @@ impl Editor {
         self.move_to(0, false, cx);
         self.move_to(self.doc.len(), true, cx);
     }
+    /// Inserts a fenced code block inheriting the current line's indentation, placing the caret
+    /// right after the opening fence so a language tag (e.g. `bash`) can be typed immediately.
+    pub(crate) fn insert_code_block(&mut self, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let start = self.selection.start;
+        let rope = self.doc.buffer().rope();
+        let line_start = movement::home(rope, start);
+        let line_prefix = rope.byte_slice(line_start..start).to_string();
+        let indent: String = line_prefix.chars().take_while(|&c| c == ' ' || c == '\t').collect();
+        let needs_newline = !line_prefix.trim().is_empty();
+        let prefix = if needs_newline { format!("\n{indent}") } else { String::new() };
+        let snippet = format!("{prefix}```\n{indent}\n{indent}```\n");
+        let caret = start + prefix.len() + 3; // right after opening ```
+        let range = self.selection.clone();
+        self.replace_selection_with(range, &snippet, cx);
+        self.move_to(caret, false, cx);
+    }
+
+    /// Handles `Enter` on an opening code fence (auto-closes with matching indentation) or inside
+    /// an indented fenced code block (preserves leading whitespace on each new line).
+    fn code_fence_newline(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.locked || !self.selection.is_empty() || self.doc.mode() != DocMode::Markdown {
+            return false;
+        }
+        let head = self.head();
+        let Some(block_idx) = self.active_block() else { return false };
+        let block_range = self.doc.block_range(block_idx);
+        let rope = self.doc.buffer().rope();
+        let line_start = movement::home(rope, head);
+        let line_end = movement::end(rope, head);
+        let line = rope.byte_slice(line_start..line_end).to_string();
+        let block_before = rope.byte_slice(block_range.start..line_start).to_string();
+        let block_after = rope.byte_slice(line_end..block_range.end).to_string();
+
+        // Determine if we are currently inside an unclosed fence opened earlier in this block.
+        let mut open_fence: Option<(char, usize)> = None;
+        for prev in block_before.lines() {
+            if let Some((ch, len, has_info)) = parse_fence_line(prev) {
+                match open_fence {
+                    None => open_fence = Some((ch, len)),
+                    Some((och, olen)) if ch == och && len >= olen && !has_info => {
+                        open_fence = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Case A: caret at end of an opening fence line (`   ```bash|`).
+        if open_fence.is_none()
+            && head == line_end
+            && let Some((ch, len, _)) = parse_fence_line(&line)
+        {
+            let indent: String = line.chars().take_while(|&c| c == ' ' || c == '\t').collect();
+            let already_closed = block_after.lines().any(|l| {
+                parse_fence_line(l)
+                    .is_some_and(|(c, n, has_info)| c == ch && n >= len && !has_info)
+            });
+            let (insert, caret) = if already_closed {
+                let s = format!("\n{indent}");
+                let pos = head + s.len();
+                (s, pos)
+            } else {
+                let closing: String = std::iter::repeat_n(ch, len).collect();
+                let s = format!("\n{indent}\n{indent}{closing}");
+                let pos = head + 1 + indent.len();
+                (s, pos)
+            };
+            self.replace_selection_with(head..head, &insert, cx);
+            self.move_to(caret, false, cx);
+            return true;
+        }
+
+        // Case B: inside an open fenced code block — preserve current line's leading indentation.
+        if open_fence.is_some() {
+            let rel = head.saturating_sub(line_start).min(line.len());
+            let indent: String =
+                line[..rel].chars().take_while(|&c| c == ' ' || c == '\t').collect();
+            if !indent.is_empty() {
+                let insert = format!("\n{indent}");
+                let caret = head + insert.len();
+                self.replace_selection_with(head..head, &insert, cx);
+                self.move_to(caret, false, cx);
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
         // Enter can continue or end a list, which is not simple to queue like plain typed text
         // (see `replace_text_in_range`): flush a pending paste first, like the edits below.
@@ -1894,7 +1995,12 @@ impl Editor {
         if self.bar_open() {
             return self.find_enter(window, cx);
         }
-        if self.image_popup_confirm(cx) || self.list_newline(cx) || self.table_newline(cx) {
+        if self.image_popup_confirm(cx)
+            || self.math_hint_confirm(cx)
+            || self.code_fence_newline(cx)
+            || self.list_newline(cx)
+            || self.table_newline(cx)
+        {
             return;
         }
         self.replace(self.selection.clone(), "\n", cx);
@@ -2580,6 +2686,24 @@ impl Editor {
         let local = offset.checked_sub(*base).filter(|&l| l <= layout.len())?;
         visual_caret_position(layout, local, next_char_at(self.doc.buffer().rope(), offset))
     }
+}
+
+/// Parses a fenced code delimiter line (`   ```bash` or `~~~`), returning `(char, count, has_info)`.
+fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let first = trimmed.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
+    }
+    let count = trimmed.chars().take_while(|&c| c == first).count();
+    if count < 3 {
+        return None;
+    }
+    let rest = trimmed[count..].trim();
+    if first == '`' && rest.contains('`') {
+        return None;
+    }
+    Some((first, count, !rest.is_empty()))
 }
 
 /// First Unicode scalar value starting at byte `offset` in `rope`, if any.

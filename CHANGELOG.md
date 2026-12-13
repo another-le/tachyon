@@ -37,6 +37,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Added
 
+- Auto-closing and auto-indenting fenced code blocks on `Enter` (e.g. typing `   ```bash` inside a
+  list item automatically inserts the indented closing fence and preserves indentation on every
+  subsequent line), plus right-click "插入代码块".
+- Typora-style live 2D math preview while editing `$$...$$` display formulas, plus caret-anchored
+  LaTeX `\command` autocomplete (`↑`/`↓`/`Enter`) and quick-insert formula chips.
 - Inline `<u>...</u>` underline rendering, multi-level unordered list markers (`•` / `◦` / `▪` /
   `▫`), and styled footnote definitions with `[label]` badges.
 - Native LaTeX math rendering for inline (`$...$`) and 2D display (`$$...$$`) formulas (fractions,

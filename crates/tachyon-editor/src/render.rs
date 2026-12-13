@@ -396,6 +396,7 @@ impl Render for Editor {
             .children(self.autoscroll_layer(cx))
             .children(self.find_bar(viewport, cx))
             .children(self.image_helper_bar(viewport, cx))
+            .children(self.math_hint_popup(viewport, cx))
             .children(self.picker_bar(viewport, cx))
             .children(self.context_menu_layer(viewport, cx))
             .children(self.settings_panel_overlay(viewport, cx))
@@ -1100,7 +1101,7 @@ impl Editor {
         }
         let menu_w = px(184.);
         let menu_h = px(12.)
-            + if can_insert { px(128.) } else { px(0.) }
+            + if can_insert { px(160.) } else { px(0.) }
             + if in_table { px(38.) } else { px(0.) }
             + if in_image { px(38.) } else { px(0.) }
             + if has_selection { px(32.) } else { px(0.) };
@@ -1207,6 +1208,14 @@ impl Editor {
                                 "ctx-insert-math",
                                 "插入行间公式",
                                 |e, _, cx| e.insert_display_math(cx),
+                                cx,
+                            )
+                        }))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-insert-code",
+                                "插入代码块",
+                                |e, _, cx| e.insert_code_block(cx),
                                 cx,
                             )
                         }))
@@ -2029,6 +2038,8 @@ impl Editor {
         let head = self.head();
         let caret = (head >= base && head <= base + len).then(|| head - base);
         let caret_next_char = caret.and_then(|c| text.get(c..)?.chars().next());
+        let math_preview_inner =
+            (!plain).then(|| Self::display_math_inner(&text).map(str::to_owned)).flatten();
         let styled = StyledText::new(text).with_highlights(highlights);
         let layout = styled.layout().clone();
         let editor = cx.entity();
@@ -2059,7 +2070,10 @@ impl Editor {
                                     *old_base != base || old.len() != paint_layout.len()
                                 },
                             );
-                            if layout_changed && editor.active_image_path_slot().is_some() {
+                            if layout_changed
+                                && (editor.active_image_path_slot().is_some()
+                                    || editor.active_math_hints().is_some())
+                            {
                                 need_frame = true;
                             }
                             editor.active_layout = Some((paint_layout.clone(), base));
@@ -2089,6 +2103,27 @@ impl Editor {
             .left_0()
             .size_full(),
         );
+        if let Some(inner) = math_preview_inner {
+            let source_el = with_mouse(
+                element.font_family(theme.code_font.clone()).text_size(theme.code_size),
+                layout,
+                TextTarget::Raw { base },
+                cx,
+            );
+            return div()
+                .my_1()
+                .px(theme.scaled(RAW_INSET) - px(1.))
+                .py_1()
+                .rounded(theme.radius_small)
+                .border_1()
+                .border_color(theme.border.focus)
+                .bg(theme.surface.raised)
+                .flex()
+                .flex_col()
+                .child(source_el)
+                .child(crate::math::render_live_math_preview(&inner, theme, cx))
+                .into_any_element();
+        }
         if !plain {
             // The raw editing card: only Markdown's block-swap shows this (the active block
             // looks editable, distinct from rendered ones). A plain chunk is always "raw", so it

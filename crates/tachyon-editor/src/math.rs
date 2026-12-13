@@ -289,7 +289,11 @@ pub(crate) fn render_display_math(
     let nodes = parse_latex(latex);
     let base_sz = theme.text_size * 1.15;
     let body = if nodes.is_empty() {
-        div().text_color(theme.text.muted).text_size(theme.text_size).child("$$").into_any_element()
+        div()
+            .text_color(theme.text.muted)
+            .text_size(theme.text_size)
+            .child("空公式（点击编辑）")
+            .into_any_element()
     } else {
         render_seq(&nodes, theme, base_sz, false, false)
     };
@@ -314,6 +318,411 @@ pub(crate) fn render_display_math(
             cx.stop_propagation();
         })
         .into_any_element()
+}
+
+/// Live 2D preview pane shown directly beneath an active `$$...$$` raw editing card (Typora
+/// style), plus quick-insert LaTeX syntax chips when the formula is empty or as a compact bar.
+pub(crate) fn render_live_math_preview(
+    latex: &str,
+    theme: &Theme,
+    cx: &mut Context<Editor>,
+) -> AnyElement {
+    let trimmed = latex.trim();
+    let base_sz = theme.text_size * 1.15;
+    let preview_body = if trimmed.is_empty() {
+        div()
+            .text_size(theme.scaled(px(12.5)))
+            .text_color(theme.text.muted)
+            .child("输入 LaTeX 公式实时预览，输入 `\\` 触发语法提示（↑/↓ 选择，Enter 插入）")
+            .into_any_element()
+    } else {
+        let nodes = parse_latex(trimmed);
+        render_seq(&nodes, theme, base_sz, false, false)
+    };
+
+    let quick_chips: &[(&str, &str, usize)] = &[
+        ("分式", r"\frac{}{}", 6),
+        ("根号", r"\sqrt{}", 6),
+        ("求和", r"\sum_{i=1}^{n}", 14),
+        ("积分", r"\int_{a}^{b}", 12),
+        ("极限", r"\lim_{x \to 0}", 14),
+        ("矩阵", r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}", 16),
+        ("分段", r"\begin{cases} x, & x \ge 0 \\ -x, & x < 0 \end{cases}", 14),
+    ];
+    let chip_sz = theme.scaled(px(11.));
+    let border = theme.border.control;
+    let hover_bg = theme.surface.code;
+    let primary = theme.text.primary;
+    let muted = theme.text.muted;
+    let radius = theme.radius_small;
+
+    let mut chips = div().flex().flex_wrap().items_center().gap_1().pt_1p5();
+    for (i, &(label, snippet, caret_offset)) in quick_chips.iter().enumerate() {
+        let ed = cx.entity();
+        chips = chips.child(
+            div()
+                .id(("math-chip", i))
+                .px_1p5()
+                .py_0p5()
+                .rounded(radius)
+                .border_1()
+                .border_color(border)
+                .text_size(chip_sz)
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).text_color(primary))
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    ed.update(cx, |editor, cx| {
+                        editor.insert_latex_snippet(snippet, caret_offset, cx);
+                    });
+                }),
+        );
+    }
+
+    div()
+        .w_full()
+        .mt_1()
+        .pt_2()
+        .pb_1()
+        .px_2()
+        .border_t_1()
+        .border_color(theme.border.subtle)
+        .flex()
+        .flex_col()
+        .items_center()
+        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .w_full()
+                .min_h(theme.scaled(px(32.)))
+                .flex()
+                .justify_center()
+                .items_center()
+                .child(preview_body),
+        )
+        .child(chips)
+        .into_any_element()
+}
+
+/// One LaTeX autocomplete suggestion.
+pub(crate) struct MathHint {
+    pub(crate) cmd: &'static str,
+    pub(crate) insert: &'static str,
+    /// Byte offset inside `insert` where the caret should land after insertion.
+    pub(crate) caret_offset: usize,
+    pub(crate) preview: &'static str,
+    pub(crate) desc: &'static str,
+}
+
+const fn h(
+    cmd: &'static str,
+    insert: &'static str,
+    caret_offset: usize,
+    preview: &'static str,
+    desc: &'static str,
+) -> MathHint {
+    MathHint { cmd, insert, caret_offset, preview, desc }
+}
+
+const MATH_HINTS: &[MathHint] = &[
+    h(r"\frac", r"\frac{}{}", 6, "a/b", "分式"),
+    h(r"\sqrt", r"\sqrt{}", 6, "\u{221a}x", "平方根"),
+    h(r"\sum", r"\sum_{i=1}^{n}", 14, "\u{2211}", "求和"),
+    h(r"\int", r"\int_{a}^{b}", 12, "\u{222b}", "积分"),
+    h(r"\prod", r"\prod_{i=1}^{n}", 15, "\u{220f}", "连乘"),
+    h(r"\lim", r"\lim_{x \to 0}", 14, "lim", "极限"),
+    h(r"\alpha", r"\alpha", 6, "\u{03b1}", "alpha"),
+    h(r"\beta", r"\beta", 5, "\u{03b2}", "beta"),
+    h(r"\gamma", r"\gamma", 6, "\u{03b3}", "gamma"),
+    h(r"\delta", r"\delta", 6, "\u{03b4}", "delta"),
+    h(r"\Delta", r"\Delta", 6, "\u{0394}", "Delta"),
+    h(r"\theta", r"\theta", 6, "\u{03b8}", "theta"),
+    h(r"\lambda", r"\lambda", 7, "\u{03bb}", "lambda"),
+    h(r"\mu", r"\mu", 3, "\u{03bc}", "mu"),
+    h(r"\pi", r"\pi", 3, "\u{03c0}", "pi"),
+    h(r"\sigma", r"\sigma", 6, "\u{03c3}", "sigma"),
+    h(r"\omega", r"\omega", 6, "\u{03c9}", "omega"),
+    h(r"\infty", r"\infty", 6, "\u{221e}", "无穷大"),
+    h(r"\pm", r"\pm", 3, "\u{00b1}", "正负号"),
+    h(r"\times", r"\times", 6, "\u{00d7}", "乘号"),
+    h(r"\div", r"\div", 4, "\u{00f7}", "除号"),
+    h(r"\cdot", r"\cdot", 5, "\u{00b7}", "点乘"),
+    h(r"\le", r"\le", 3, "\u{2264}", "小于等于"),
+    h(r"\ge", r"\ge", 3, "\u{2265}", "大于等于"),
+    h(r"\ne", r"\ne", 3, "\u{2260}", "不等于"),
+    h(r"\approx", r"\approx", 7, "\u{2248}", "约等于"),
+    h(r"\equiv", r"\equiv", 6, "\u{2261}", "恒等于"),
+    h(r"\to", r"\to", 3, "\u{2192}", "右箭头"),
+    h(r"\Rightarrow", r"\Rightarrow", 11, "\u{21d2}", "推出"),
+    h(r"\Leftrightarrow", r"\Leftrightarrow", 15, "\u{21d4}", "等价"),
+    h(r"\in", r"\in", 3, "\u{2208}", "属于"),
+    h(r"\notin", r"\notin", 6, "\u{2209}", "不属于"),
+    h(r"\subset", r"\subset", 7, "\u{2282}", "子集"),
+    h(r"\cup", r"\cup", 4, "\u{222a}", "并集"),
+    h(r"\cap", r"\cap", 4, "\u{2229}", "交集"),
+    h(r"\forall", r"\forall", 7, "\u{2200}", "任意"),
+    h(r"\exists", r"\exists", 7, "\u{2203}", "存在"),
+    h(r"\partial", r"\partial", 8, "\u{2202}", "偏导"),
+    h(r"\nabla", r"\nabla", 6, "\u{2207}", "梯度"),
+    h(r"\vec", r"\vec{}", 5, "x\u{20d7}", "向量"),
+    h(r"\hat", r"\hat{}", 5, "x\u{0302}", "尖帽"),
+    h(r"\overline", r"\overline{}", 10, "x\u{0304}", "上划线"),
+    h(r"\mathbb", r"\mathbb{R}", 9, "\u{211d}", "黑板粗体"),
+    h(r"\mathbf", r"\mathbf{}", 8, "x", "粗体"),
+    h(r"\text", r"\text{}", 6, "abc", "正体文本"),
+    h(r"\left", r"\left(  \right)", 7, "( )", "自适应括号"),
+    h(
+        r"\begin{pmatrix}",
+        r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+        16,
+        "(M)",
+        "圆括号矩阵",
+    ),
+    h(
+        r"\begin{bmatrix}",
+        r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}",
+        16,
+        "[M]",
+        "方括号矩阵",
+    ),
+    h(r"\begin{cases}", r"\begin{cases} x, & x \ge 0 \\ -x, & x < 0 \end{cases}", 14, "{", "分段函数"),
+    h(r"\begin{aligned}", r"\begin{aligned} a &= b \\ c &= d \end{aligned}", 16, "=", "多行对齐"),
+];
+
+impl Editor {
+    /// Extracts the inner LaTeX if `raw` is a `$$...$$` display math block.
+    pub(crate) fn display_math_inner(raw: &str) -> Option<&str> {
+        let trimmed = raw.trim();
+        let inner = trimmed.strip_prefix("$$")?.strip_suffix("$$")?;
+        Some(inner)
+    }
+
+    /// Inserts `snippet` at the caret and places the caret at `start + caret_offset`.
+    pub(crate) fn insert_latex_snippet(
+        &mut self,
+        snippet: &str,
+        caret_offset: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let start = self.selection.start;
+        let range = self.selection.clone();
+        self.replace_selection_with(range, snippet, cx);
+        self.move_to(start + caret_offset.min(snippet.len()), false, cx);
+    }
+
+    /// Detects an active `\prefix` command being typed inside `$...$` or `$$...$$`.
+    /// Returns `(replace_range, matching_hints)`.
+    pub(crate) fn active_math_hints(
+        &self,
+    ) -> Option<(std::ops::Range<usize>, Vec<&'static MathHint>)> {
+        if !self.editing || self.locked || !self.selection.is_empty() {
+            return None;
+        }
+        if self.find.is_some() || self.picker.is_some() || self.settings_panel.is_some() {
+            return None;
+        }
+        let head = self.head();
+        let block_idx = self.active_block()?;
+        let block_range = self.doc.block_range(block_idx);
+        let block_text = self.doc.buffer().rope().byte_slice(block_range.clone()).to_string();
+        let rel = head.checked_sub(block_range.start)?;
+        if rel == 0 || rel > block_text.len() {
+            return None;
+        }
+        // Check if caret is inside `$$...$$` or `$...$`.
+        let in_display = Self::display_math_inner(&block_text).is_some();
+        let in_inline = !in_display && is_inside_inline_dollar(&block_text, rel);
+        if !in_display && !in_inline {
+            return None;
+        }
+        // Scan backward for `\command` (ASCII letters only after `\`).
+        let before = &block_text[..rel];
+        let bs = before.rfind('\\')?;
+        let after_bs = &before[bs + 1..];
+        if !after_bs.chars().all(|c| c.is_ascii_alphabetic() || c == '{') {
+            return None;
+        }
+        let prefix = &before[bs..];
+        let prefix_lower = prefix.to_ascii_lowercase();
+        let matches: Vec<&'static MathHint> = MATH_HINTS
+            .iter()
+            .filter(|h| h.cmd.to_ascii_lowercase().starts_with(&prefix_lower))
+            .take(12)
+            .collect();
+        if matches.is_empty() {
+            return None;
+        }
+        Some(((block_range.start + bs)..head, matches))
+    }
+
+    pub(crate) fn math_hint_step(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some((_, hints)) = self.active_math_hints() else { return false };
+        let cur = self.math_hint_selected.min(hints.len() - 1) as isize;
+        self.math_hint_selected = (cur + delta).rem_euclid(hints.len() as isize) as usize;
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn math_hint_confirm(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((range, hints)) = self.active_math_hints() else { return false };
+        let idx = self.math_hint_selected.min(hints.len() - 1);
+        let hint = hints[idx];
+        self.apply_math_hint(range, hint, cx);
+        true
+    }
+
+    fn apply_math_hint(
+        &mut self,
+        range: std::ops::Range<usize>,
+        hint: &'static MathHint,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        self.math_hint_selected = 0;
+        let start = range.start;
+        self.replace_selection_with(range, hint.insert, cx);
+        self.move_to(start + hint.caret_offset.min(hint.insert.len()), false, cx);
+    }
+
+    /// Caret-anchored LaTeX command autocomplete popup.
+    pub(crate) fn math_hint_popup(
+        &self,
+        viewport: gpui::Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (range, hints) = self.active_math_hints()?;
+        let caret_pos = self.position_for_offset(self.head())?;
+        let theme = &self.theme;
+        let panel_w =
+            (viewport.width - crate::render::OVERLAY_MARGIN * 2.).min(theme.scaled(px(280.)));
+        let line_h =
+            self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
+        let left = caret_pos
+            .x
+            .min(
+                (viewport.width - panel_w - crate::render::OVERLAY_MARGIN)
+                    .max(crate::render::OVERLAY_MARGIN),
+            )
+            .max(crate::render::OVERLAY_MARGIN);
+        let below = caret_pos.y + line_h + px(6.);
+        let top = if below + px(210.) <= viewport.height {
+            below
+        } else {
+            (caret_pos.y - px(210.)).max(px(40.))
+        };
+
+        let selected = self.math_hint_selected.min(hints.len() - 1);
+        let btn_sz = theme.scaled(px(12.));
+        let accent = theme.accent;
+        let on_accent = theme.text.on_accent;
+        let hover_bg = theme.surface.code;
+        let primary = theme.text.primary;
+        let muted = theme.text.muted;
+        let radius = theme.radius_small;
+
+        let mut list_col = div()
+            .id("math-hint-list")
+            .max_h(theme.scaled(px(200.)))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_0p5();
+        for (i, hint) in hints.into_iter().enumerate() {
+            let ed = cx.entity();
+            let r = range.clone();
+            let is_sel = i == selected;
+            list_col = list_col.child(
+                div()
+                    .id(("math-hint", i))
+                    .w_full()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(radius)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_size(btn_sz)
+                    .cursor_pointer()
+                    .when(is_sel, |d| d.bg(accent).text_color(on_accent))
+                    .when(!is_sel, |d| {
+                        d.text_color(primary).hover(move |s| s.bg(hover_bg).text_color(primary))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(theme.scaled(px(28.)))
+                                    .text_center()
+                                    .child(hint.preview),
+                            )
+                            .child(hint.cmd),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme.scaled(px(11.)))
+                            .text_color(if is_sel { on_accent } else { muted })
+                            .child(hint.desc),
+                    )
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let rng = r.clone();
+                        ed.update(cx, |editor, cx| editor.apply_math_hint(rng, hint, cx));
+                    }),
+            );
+        }
+
+        Some(
+            div()
+                .id("math-hint-popup")
+                .occlude()
+                .cursor_default()
+                .absolute()
+                .left(left)
+                .top(top)
+                .w(panel_w)
+                .p_1p5()
+                .rounded(theme.radius_medium)
+                .bg(theme.surface.raised)
+                .border_1()
+                .border_color(theme.border.control)
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(list_col)
+                .into_any_element(),
+        )
+    }
+}
+
+fn is_inside_inline_dollar(text: &str, rel: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut dollars_before = 0usize;
+    let mut i = 0;
+    while i < rel {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' {
+            dollars_before += 1;
+        }
+        i += 1;
+    }
+    dollars_before % 2 == 1
 }
 
 fn render_seq(
