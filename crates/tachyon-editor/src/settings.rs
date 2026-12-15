@@ -496,7 +496,7 @@ impl Settings {
                 }
                 self.code_font_family = unquoted.trim().to_owned();
             }
-            "banner_timeout_secs" => match raw.parse::<u64>() {
+            "banner_timeout_secs" => match unquoted.parse::<u64>() {
                 Ok(secs) if (1..=60).contains(&secs) => self.banner_timeout_secs = secs,
                 _ => return Err("banner_timeout_secs is an integer from 1 to 60".into()),
             },
