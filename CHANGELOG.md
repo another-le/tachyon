@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Opening a file now reuses the current window when it is an empty, unmodified blank document, and
+  opens a new window when the current document already has content.
+- Fixed Settings panel right-edge clipping and aligned the font dropdowns cleanly beneath their
+  selectors.
 - Added VS Code-style code folding for all fenced code blocks (matching multi-line `{...}`,
   `[...]`, `(...)` and indentation-based blocks like Python/YAML, with per-line `▾`/`▸` gutter
   arrows, syntax highlighting preserved, and 全部折叠/全部展开/复制/编辑 header controls).

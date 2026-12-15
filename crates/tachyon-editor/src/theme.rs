@@ -69,10 +69,35 @@ const PREFERRED_CODE_FONT_ORDER: &[&str] = &[
     "Courier New",
 ];
 
+/// Filters out internal, vertical (`@`), and symbol/icon/dingbat fonts that map ASCII letters to
+/// pictograms and are unsuitable for document or code text.
+fn is_readable_font_family(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('.') || name.starts_with('@') {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    const SKIP: &[&str] = &[
+        "wingdings",
+        "webdings",
+        "symbol",
+        "marlett",
+        "mdl2",
+        "fluent icons",
+        "emoji",
+        "mt extra",
+        "ms outlook",
+        "specialty",
+        "dingbat",
+        "barcode",
+        "historic",
+    ];
+    !SKIP.iter().any(|bad| lower.contains(bad))
+}
+
 fn ordered_selectable_fonts(window: &Window, preferred: &[&str]) -> Vec<String> {
     let mut names: Vec<String> = all_installed_fonts(window)
         .iter()
-        .filter(|name| !name.is_empty() && !name.starts_with('.') && !name.starts_with('@'))
+        .filter(|name| is_readable_font_family(name))
         .cloned()
         .collect();
     names.sort_by_key(|a| a.to_lowercase());

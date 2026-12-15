@@ -698,9 +698,7 @@ impl Editor {
                                 .h_full()
                                 .overflow_y_scroll()
                                 .track_scroll(&scroll_handle)
-                                .p_4()
-                                .pr_5()
-                                .child(div().w_full().min_w_0().child(body_content)),
+                                .child(div().w_full().min_w_0().p_4().pr_6().child(body_content)),
                         )
                         .children(scrollbar_layer),
                 ),
@@ -753,7 +751,7 @@ impl Editor {
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
+            .items_start()
             .justify_between()
             .gap_2()
             .child(
@@ -892,7 +890,7 @@ impl Editor {
         installed: &'static [String],
         panel: &SettingsPanelState,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<AnyElement>) {
+    ) -> AnyElement {
         let is_open = panel.open_font_dropdown == Some(which);
         let current_label = if current_value.trim().is_empty() {
             default_label.to_owned()
@@ -918,7 +916,7 @@ impl Editor {
         let ed_toggle = cx.entity();
         let trigger = div()
             .id(trigger_id)
-            .w(px(230.))
+            .w(px(220.))
             .px_2p5()
             .py_1()
             .rounded(radius)
@@ -963,15 +961,16 @@ impl Editor {
         let dropdown = is_open.then(|| {
             let mut list = div()
                 .id(list_id)
-                .w(px(260.))
+                .w(px(220.))
                 .max_h(px(220.))
                 .overflow_y_scroll()
                 .track_scroll(&panel.font_dropdown_scroll)
                 .p_1()
+                .mt_1()
                 .rounded(radius)
                 .bg(theme.surface.canvas)
                 .border_1()
-                .border_color(border)
+                .border_color(theme.accent)
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -1020,7 +1019,6 @@ impl Editor {
             for (idx, name) in installed.iter().enumerate() {
                 let selected = current_value.eq_ignore_ascii_case(name);
                 let chosen = name.clone();
-                let preview_font = gpui::SharedString::from(name.clone());
                 let ed_pick = cx.entity();
                 list = list.child(
                     div()
@@ -1031,7 +1029,6 @@ impl Editor {
                         .rounded(radius)
                         .cursor_pointer()
                         .text_size(px(12.))
-                        .font_family(preview_font)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1068,10 +1065,11 @@ impl Editor {
                 );
             }
 
-            div().w_full().flex().justify_end().pb_2().child(list).into_any_element()
+            list.into_any_element()
         });
 
-        (trigger, dropdown)
+        let control = div().flex().flex_col().items_end().child(trigger).children(dropdown);
+        control.into_any_element()
     }
 
     fn render_appearance_tab(
@@ -1096,7 +1094,7 @@ impl Editor {
             cx,
         );
 
-        let (font_trigger, font_dropdown_list) = self.font_dropdown(
+        let font_ctrl = self.font_dropdown(
             FontDropdown::Body,
             "font_family",
             &settings.font_family,
@@ -1105,7 +1103,7 @@ impl Editor {
             panel,
             cx,
         );
-        let (code_font_trigger, code_font_dropdown_list) = self.font_dropdown(
+        let code_font_ctrl = self.font_dropdown(
             FontDropdown::Code,
             "code_font_family",
             &settings.code_font_family,
@@ -1116,6 +1114,11 @@ impl Editor {
         );
 
         let theme = &self.theme;
+        let shown_body_font = if theme.text_font.as_ref() == ".SystemUIFont" {
+            "系统默认"
+        } else {
+            theme.text_font.as_ref()
+        };
         let font_preview_card = div()
             .id("font-preview-card")
             .w_full()
@@ -1126,18 +1129,14 @@ impl Editor {
             .bg(theme.surface.canvas)
             .border_1()
             .border_color(theme.border.subtle)
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.text.muted)
-                    .child(format!(
-                        "实时预览 · 正文：{} / 代码：{}",
-                        theme.text_font, theme.code_font
-                    )),
-            )
+            .child(div().text_size(px(11.)).text_color(theme.text.muted).child(format!(
+                "实时预览 · 正文：{shown_body_font} / 代码：{}",
+                theme.code_font
+            )))
             .child(
                 div()
                     .font_family(theme.text_font.clone())
@@ -1220,15 +1219,13 @@ impl Editor {
             .child(self.setting_row(
                 "正文字体",
                 "从系统已安装字体中下拉切换正文显示字体",
-                font_trigger,
+                font_ctrl,
             ))
-            .children(font_dropdown_list)
             .child(self.setting_row(
                 "代码字体",
                 "从系统已安装字体中下拉切换代码块与行内代码字体",
-                code_font_trigger,
+                code_font_ctrl,
             ))
-            .children(code_font_dropdown_list)
             .child(font_preview_card)
             .child(self.setting_row(
                 "代码高亮配色",

@@ -817,6 +817,39 @@ impl Editor {
         cx.notify();
     }
 
+    /// Whether this editor window is an unmodified, empty, unnamed document (not a sticky note)
+    /// that can be reused in-place when opening a file.
+    pub fn is_empty_blank(&self) -> bool {
+        self.file.is_none() && !self.is_modified() && self.doc.is_empty() && !self.is_note()
+    }
+
+    /// Loads `path` off the UI thread and replaces this window's buffer in-place.
+    pub fn open_file_in_place(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_file_prompt = None;
+        self._last_file_timer = None;
+        let breaks = self.soft_breaks();
+        cx.spawn_in(window, async move |this, cx| {
+            let read_path = path.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { crate::disk::load_document(&read_path, breaks) })
+                .await;
+            let _ = this.update_in(cx, |editor, window, cx| {
+                if let Ok(crate::disk::LoadOutcome::Loaded(loaded)) = outcome {
+                    editor.set_loaded(*loaded, cx);
+                    editor.set_file(path, cx);
+                    editor.sync_title(window);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Accepts the startup last-file banner: if this window is still an unmodified blank buffer,
     /// loads the file directly in-place; otherwise opens it via `OpenPaths` (focusing any
     /// existing window that already has it open).
@@ -824,23 +857,8 @@ impl Editor {
         let Some(path) = self.last_file_prompt.take() else { return };
         self._last_file_timer = None;
         cx.notify();
-        if self.file.is_none() && !self.is_modified() && self.doc.is_empty() {
-            let breaks = self.soft_breaks();
-            cx.spawn_in(window, async move |this, cx| {
-                let read_path = path.clone();
-                let outcome = cx
-                    .background_executor()
-                    .spawn(async move { crate::disk::load_document(&read_path, breaks) })
-                    .await;
-                let _ = this.update_in(cx, |editor, window, cx| {
-                    if let Ok(crate::disk::LoadOutcome::Loaded(loaded)) = outcome {
-                        editor.set_loaded(*loaded, cx);
-                        editor.set_file(path, cx);
-                        editor.sync_title(window);
-                    }
-                });
-            })
-            .detach();
+        if self.is_empty_blank() {
+            self.open_file_in_place(path, window, cx);
             return;
         }
         if let Some(open) = cx.try_global::<OpenPaths>().map(|o| o.0.clone()) {

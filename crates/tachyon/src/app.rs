@@ -1032,14 +1032,45 @@ fn focus_existing_file(path: &Path, cx: &mut App) -> Option<WindowHandle<Editor>
     None
 }
 
+/// If the active window (or any visible open editor window) is still an empty, unmodified blank
+/// document, loads `path` into it in-place instead of spawning an extra window.
+fn reuse_blank_window(path: &Path, cx: &mut App) -> Option<WindowHandle<Editor>> {
+    let ready = cx.try_global::<ReadyWindow>().and_then(|r| r.0);
+    let active = cx.active_window().and_then(|w| w.downcast::<Editor>());
+    let candidates = active
+        .into_iter()
+        .chain(cx.windows().into_iter().filter_map(|w| w.downcast::<Editor>()));
+    for handle in candidates {
+        if ready == Some(handle) {
+            continue;
+        }
+        let blank = handle.read_with(cx, |editor, _| editor.is_empty_blank()).unwrap_or(false);
+        if blank {
+            let file = path.to_path_buf();
+            let _ = handle.update(cx, |editor, window, cx| {
+                editor.open_file_in_place(file, window, cx);
+                window.activate_window();
+            });
+            cx.activate(true);
+            return Some(handle);
+        }
+    }
+    None
+}
+
 /// Opens `opening` and brings it to the front: in the ready window if there is one, else in a
 /// new window. If `opening` targets a file already open in another window, activates that window
-/// instead of opening a duplicate.
+/// instead of opening a duplicate; if the current window is an empty blank document, reuses it.
 fn show_window(opening: Opening, cx: &mut App) -> Option<WindowHandle<Editor>> {
-    if let Source::File(ref path) = opening.source
-        && let Some(existing) = focus_existing_file(path, cx)
-    {
-        return Some(existing);
+    if let Source::File(ref path) = opening.source {
+        if let Some(existing) = focus_existing_file(path, cx) {
+            return Some(existing);
+        }
+        if opening.state.is_none()
+            && let Some(reused) = reuse_blank_window(path, cx)
+        {
+            return Some(reused);
+        }
     }
     let handle = if opening.state.is_some() {
         open_window(opening, cx)
