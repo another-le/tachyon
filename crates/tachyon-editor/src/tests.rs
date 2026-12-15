@@ -1101,6 +1101,11 @@ fn zoom_steps_scale_layout_and_stop_at_the_ends(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-= secondary-=");
     let (zoom, zoomed_line) = state(cx);
     assert_eq!(zoom, 1.25);
+    assert_eq!(
+        cx.update(|window, _| window.rem_size()),
+        gpui::px(16.),
+        "UI chrome rem size stays unscaled when document text zooms"
+    );
     assert!(
         (zoomed_line / line - 1.25).abs() < 0.02,
         "lines are laid out larger: {line} -> {zoomed_line}"
@@ -4384,4 +4389,103 @@ fn footnote_ctrl_click_cross_references_jump_both_ways(cx: &mut TestAppContext) 
     let jumped_back = editor.update(cx, |e, cx| e.follow_link(def_off + 2, cx));
     assert!(jumped_back, "Ctrl+click on [^fn1]: jumps back to reference");
     assert_eq!(editor.read_with(cx, |e, _| e.head()), ref_off);
+}
+
+#[gpui::test]
+fn last_file_startup_banner_auto_dismisses_and_loads_on_accept(cx: &mut TestAppContext) {
+    let dir = backup_dir("last-file-banner");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("prev.md");
+    std::fs::write(&path, "# Previous Doc\n").expect("write");
+
+    // Ignored for 5 seconds -> disappears automatically, staying on the blank new document.
+    let (editor, cx) = open("", cx);
+    editor.update_in(cx, |e, window, cx| e.offer_last_file(path.clone(), window, cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.last_file_prompt.as_deref()), Some(path.as_path()));
+    cx.executor().advance_clock(std::time::Duration::from_secs(6));
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.last_file_prompt.is_none()), "banner auto-dismissed");
+    assert_eq!(text(&editor, cx), "");
+
+    // Clicking "打开" loads the previous file directly into the blank window.
+    editor.update_in(cx, |e, window, cx| e.offer_last_file(path.clone(), window, cx));
+    editor.update_in(cx, |e, window, cx| e.accept_last_file_prompt(window, cx));
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.last_file_prompt.is_none()));
+    assert_eq!(text(&editor, cx), "# Previous Doc\n");
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.file().map(std::path::Path::to_path_buf)),
+        Some(path),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn save_and_export_default_filename_uses_first_h1_heading(cx: &mut TestAppContext) {
+    use tachyon_doc::DocMode;
+
+    let (editor, cx) = open("## Subheading\n\n# 项目总结: 2026/12\n\nBody.\n", cx);
+    let h1 = editor.update(cx, |e, _| e.first_h1_title());
+    assert_eq!(h1.as_deref(), Some("项目总结: 2026/12"));
+    assert_eq!(
+        super::editor::suggested_name_for_heading(DocMode::Markdown, h1.as_deref()),
+        "项目总结 2026 12.md",
+    );
+
+    let (no_h1, cx) = open("## Only H2\n\nParagraph.\n", cx);
+    let none = no_h1.update(cx, |e, _| e.first_h1_title());
+    assert_eq!(none, None);
+    assert_eq!(
+        super::editor::suggested_name_for_heading(DocMode::Markdown, none.as_deref()),
+        "untitled.md",
+    );
+    assert_eq!(
+        super::editor::suggested_name_for_heading(DocMode::Markdown, Some("CON")),
+        "untitled.md",
+    );
+}
+
+#[gpui::test]
+fn font_family_setting_round_trips_and_applies_live(cx: &mut TestAppContext) {
+    let mut settings = crate::Settings::default();
+    assert_eq!(settings.font_family, "");
+    settings.set("font_family", "\"Georgia\"").expect("valid font name");
+    settings.set("code_font_family", "\"Consolas\"").expect("valid code font name");
+    assert_eq!(settings.font_family, "Georgia");
+    assert_eq!(settings.code_font_family, "Consolas");
+    assert_eq!(settings.value("font_family").as_deref(), Some("\"Georgia\""));
+    assert_eq!(settings.value("code_font_family").as_deref(), Some("\"Consolas\""));
+    assert!(settings.set("font_family", "\"Bad\nFont\"").is_err());
+    assert!(settings.set("code_font_family", "\"Bad\nFont\"").is_err());
+
+    let (editor, cx) = open("# Hello\n", cx);
+    cx.update(|_, cx| {
+        cx.set_global(settings);
+    });
+    editor.update_in(cx, |e, window, cx| e.apply_settings(window, cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.theme.text_font.to_string()), "Georgia");
+    assert_eq!(editor.read_with(cx, |e, _| e.theme.code_font.to_string()), "Consolas");
+
+    cx.update(|_, cx| {
+        cx.set_global(crate::Settings::default());
+    });
+    editor.update_in(cx, |e, window, cx| e.apply_settings(window, cx));
+    assert_ne!(editor.read_with(cx, |e, _| e.theme.text_font.to_string()), "Georgia");
+}
+
+#[gpui::test]
+fn code_block_auto_pairs_brackets_and_quotes_but_not_markdown_delims(cx: &mut TestAppContext) {
+    let (editor, cx) = open("```rust\n\n```\n", cx);
+    editor.update(cx, |e, cx| e.move_to(8, false, cx));
+    type_text(&editor, "(", cx);
+    assert_eq!(text(&editor, cx), "```rust\n()\n```\n");
+    type_text(&editor, "[", cx);
+    assert_eq!(text(&editor, cx), "```rust\n([])\n```\n");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(text(&editor, cx), "```rust\n()\n```\n");
+    type_text(&editor, "\"", cx);
+    assert_eq!(text(&editor, cx), "```rust\n(\"\")\n```\n");
+    // Markdown-only delimiters like `*` and `=` must NOT auto-pair inside code blocks.
+    type_text(&editor, "a = b * c", cx);
+    assert_eq!(text(&editor, cx), "```rust\n(\"a = b * c\")\n```\n");
 }

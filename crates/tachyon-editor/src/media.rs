@@ -368,8 +368,8 @@ impl Editor {
         }
         let slot = self.active_image_path_slot()?;
         let theme = &self.theme;
-        let panel_w = (viewport.width - OVERLAY_MARGIN * 2.).min(theme.scaled(px(420.)));
-        let btn_sz = theme.scaled(px(12.));
+        let panel_w = (viewport.width - OVERLAY_MARGIN * 2.).min(px(420.));
+        let btn_sz = px(12.);
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
         let hover_bg = theme.surface.code;
@@ -513,7 +513,7 @@ impl Editor {
                 let selected = self.image_candidate_selected.min(items.len() - 1);
                 let mut list_col = div()
                     .id("img-cand-list")
-                    .max_h(theme.scaled(px(200.)))
+                    .max_h(px(200.))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()

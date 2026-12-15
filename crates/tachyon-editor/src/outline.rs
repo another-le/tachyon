@@ -138,7 +138,7 @@ impl Editor {
         if self.outline.is_none() || self.is_note() {
             return px(0.);
         }
-        self.theme.scaled(px(self.outline_width_px)).min(viewport_width * OUTLINE_MAX_SHARE)
+        px(self.outline_width_px).min(viewport_width * OUTLINE_MAX_SHARE)
     }
 
     /// Opens or closes the left outline sidebar, remembering both per-window fold state and
@@ -348,7 +348,7 @@ impl Editor {
     /// Dragging left past [`OUTLINE_CLOSE_THRESHOLD`] closes the sidebar while preserving its
     /// previous width for the next time it opens.
     pub(crate) fn outline_resize_to(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
-        let raw_width = pointer_x.as_f32() / self.theme.zoom;
+        let raw_width = pointer_x.as_f32();
         if raw_width < OUTLINE_CLOSE_THRESHOLD {
             if let Some(prev) = self.outline.take() {
                 self.outline_collapsed = Some(prev.collapsed);
@@ -456,14 +456,14 @@ impl Editor {
             div()
                 .id("outline-fold-all")
                 .flex_none()
-                .h(theme.scaled(px(20.)))
+                .h(px(20.))
                 .px_1()
                 .rounded(theme.radius_small)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .text_size(theme.scaled(px(11.)))
+                .text_size(px(11.))
                 .text_color(theme.text.muted)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .child(if any_collapsed { "Expand" } else { "Collapse" })
@@ -484,7 +484,7 @@ impl Editor {
             .border_color(theme.border.subtle)
             .child(
                 div()
-                    .text_size(theme.scaled(px(11.)))
+                    .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text.muted)
                     .child(HEADER_LABEL),
@@ -494,13 +494,13 @@ impl Editor {
                     div()
                         .id("outline-close")
                         .flex_none()
-                        .size(theme.scaled(px(20.)))
+                        .size(px(20.))
                         .rounded(theme.radius_small)
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_size(theme.scaled(px(12.)))
+                        .text_size(px(12.))
                         .text_color(theme.text.muted)
                         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                         .child("\u{2715}")
@@ -523,7 +523,7 @@ impl Editor {
                 .flex_1()
                 .px_3()
                 .py_3()
-                .text_size(theme.scaled(px(13.)))
+                .text_size(px(13.))
                 .text_color(theme.text.muted)
                 .child("No headings")
                 .into_any_element()
@@ -687,7 +687,7 @@ impl Editor {
         let active = self.active_visible_outline_row() == Some(row);
         let collapsed = outline.collapsed.contains(&entry.block_id);
         let indent = entry.level.saturating_sub(1);
-        let left_pad = theme.scaled(px(4. + 12. * f32::from(indent)));
+        let left_pad = px(4. + 12. * f32::from(indent));
         let hover_bg = theme.surface.code;
         let label = if entry.title.is_empty() {
             SharedString::from("(untitled)")
@@ -700,14 +700,14 @@ impl Editor {
             div()
                 .id(("outline-fold", entry_index))
                 .flex_none()
-                .w(theme.scaled(px(16.)))
-                .h(theme.scaled(px(18.)))
+                .w(px(16.))
+                .h(px(18.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(theme.radius_small)
                 .cursor_pointer()
-                .text_size(theme.scaled(px(11.)))
+                .text_size(px(11.))
                 .text_color(chevron_color)
                 .child(if collapsed { "\u{25b8}" } else { "\u{25be}" })
                 .on_mouse_down(
@@ -719,7 +719,7 @@ impl Editor {
                 )
                 .into_any_element()
         } else {
-            div().flex_none().w(theme.scaled(px(16.))).into_any_element()
+            div().flex_none().w(px(16.)).into_any_element()
         };
 
         div()
@@ -737,7 +737,7 @@ impl Editor {
                     .rounded(theme.radius_small)
                     .cursor_pointer()
                     .overflow_hidden()
-                    .text_size(theme.scaled(px(13.)))
+                    .text_size(px(13.))
                     .when(entry.level == 1, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .when(active, |d| d.bg(theme.accent).text_color(theme.text.on_accent))
                     .when(!active, |d| {

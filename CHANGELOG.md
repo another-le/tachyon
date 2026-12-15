@@ -8,6 +8,25 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added body (`font_family`) and code (`code_font_family`) font dropdown selectors plus a live
+  font preview card in Settings → 外观与布局, listing installed system fonts with live per-option
+  previews and system-default fallbacks.
+- Auto-pairing inside fenced code blocks now pairs code brackets and quotes (`()`, `[]`, `{}`,
+  `""`, `''`, with closing-character skip-over and paired Backspace) while continuing to skip
+  Markdown-only delimiters (`*`, `~`, `=`, `$`, `_`).
+- Zooming (`Ctrl`+scroll / `Ctrl+=` / `Ctrl+-`) now scales only the document content (text,
+  headings, code blocks, math, images, lists) while keeping all UI chrome (toolbar icons, settings
+  panel, outline sidebar, find bar, banners, and menus) at a steady 100% scale.
+- Saving or exporting an unsaved document now defaults the filename to the document's first
+  level-1 heading (`# ...`, sanitized for cross-platform filenames), falling back to `untitled`
+  only when no level-1 heading is present.
+- Launching Tachyon directly with no file arguments now opens a clean new document and shows a
+  5-second auto-dismissing top banner displaying the last opened file's name (clicking「打开」
+  loads it into the window; ignoring it for 5 seconds dismisses the banner and keeps the new
+  document).
+- Fixed duplicate windows when opening the same file a second time (via Explorer double-click,
+  Open dialog, Recent Files, drag-and-drop, or links): Tachyon now activates and jumps directly to
+  the existing window holding that document while still exiting cleanly when the last window closes.
 - Removed in-app "更新日志" (What's New) and "关于" (About) toolbar buttons, Settings toggle, and
   automatic startup What's New popup.
 - Editor windows now always open maximized by default.

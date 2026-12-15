@@ -160,6 +160,10 @@ pub struct Settings {
     pub external_change: ExternalChangeMode,
     /// Code syntax highlighting color scheme (`tachyon`, `github`, `onedark`, `monokai`, `nord`).
     pub code_theme: CodeTheme,
+    /// Document body font family name (`""` = system default).
+    pub font_family: String,
+    /// Code block & inline code font family name (`""` = system default monospace).
+    pub code_font_family: String,
     /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
     /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -190,6 +194,8 @@ impl Default for Settings {
             auto_pair_markdown: true,
             external_change: ExternalChangeMode::AutoReload,
             code_theme: CodeTheme::Tachyon,
+            font_family: String::new(),
+            code_font_family: String::new(),
             shortcuts: std::collections::BTreeMap::new(),
             outline_open: false,
             outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
@@ -276,6 +282,12 @@ external_change = \"auto\"
 # Syntax highlighting color scheme for code blocks: \"tachyon\", \"github\", \"onedark\", \"monokai\",
 # or \"nord\".
 code_theme = \"tachyon\"
+
+# Document body font family name (empty for the system default font).
+font_family = \"\"
+
+# Code block and inline code font family name (empty for the system default monospace font).
+code_font_family = \"\"
 ";
 
 /// How the Preferences panel edits a setting.
@@ -317,6 +329,8 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
         "Code highlight theme",
         Kind::Choice(&["\"tachyon\"", "\"github\"", "\"onedark\"", "\"monokai\"", "\"nord\""]),
     ),
+    ("font_family", "Document font family", Kind::Value),
+    ("code_font_family", "Code font family", Kind::Value),
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
@@ -463,6 +477,18 @@ impl Settings {
                     }
                 }
             }
+            "font_family" => {
+                if unquoted.contains('\n') || unquoted.contains('\r') {
+                    return Err("font_family cannot contain line breaks".into());
+                }
+                self.font_family = unquoted.trim().to_owned();
+            }
+            "code_font_family" => {
+                if unquoted.contains('\n') || unquoted.contains('\r') {
+                    return Err("code_font_family cannot contain line breaks".into());
+                }
+                self.code_font_family = unquoted.trim().to_owned();
+            }
             "outline_open" => self.outline_open = flag(key)?,
             // Legacy key: kept accepted so existing settings.toml files do not warn on startup.
             "outline_expanded" => {
@@ -533,6 +559,8 @@ impl Settings {
                 CodeTheme::Monokai => "monokai",
                 CodeTheme::Nord => "nord",
             }),
+            "font_family" => quoted(&self.font_family),
+            "code_font_family" => quoted(&self.code_font_family),
             "outline_open" => flag(self.outline_open),
             "outline_width" => self.outline_width.to_string(),
             other => {

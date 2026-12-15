@@ -528,6 +528,10 @@ pub struct Editor {
     pub(crate) disk_banner_dismissed: Option<crate::disk::DiskStamp>,
     /// Periodic background disk-stamp watcher started after the first frame.
     pub(crate) _disk_watch: Option<Task<()>>,
+    /// Transient startup prompt offering to reopen the last opened file (auto-dismisses in 5 s).
+    pub(crate) last_file_prompt: Option<PathBuf>,
+    /// 5-second auto-dismiss timer for `last_file_prompt`.
+    pub(crate) _last_file_timer: Option<Task<()>>,
     /// This document's backup file, once it has had unsaved changes (see `backup`).
     pub(crate) backup_slot: Option<PathBuf>,
     /// Buffer version last written to the backup.
@@ -642,7 +646,8 @@ impl Editor {
             list,
             focus,
             theme: Theme::for_dark(settings.dark(hint.unwrap_or(reported)))
-                .with_text_font(window)
+                .with_font_family(&settings.font_family, window)
+                .with_code_font_family(&settings.code_font_family)
                 .with_code_theme(settings.code_theme)
                 .zoomed(settings.zoom),
             content_width: settings.content_width,
@@ -696,6 +701,8 @@ impl Editor {
             disk_banner: None,
             disk_banner_dismissed: None,
             _disk_watch: None,
+            last_file_prompt: None,
+            _last_file_timer: None,
             backup_slot: None,
             backed_up_version: None,
             backup_task: None,
@@ -782,6 +789,8 @@ impl Editor {
         self.disk_changed = false;
         self.disk_banner = None;
         self.disk_banner_dismissed = None;
+        self.last_file_prompt = None;
+        self._last_file_timer = None;
         self.file = Some(path);
         self.saved_history_position = self.doc.buffer().history_position();
         cx.notify();
@@ -789,6 +798,54 @@ impl Editor {
 
     pub fn file(&self) -> Option<&Path> {
         self.file.as_deref()
+    }
+
+    /// Shows a 5-second top banner asking whether to reopen `path` (the last opened document).
+    /// If ignored for 5 seconds, the banner disappears automatically and the user stays in the
+    /// new blank document.
+    pub fn offer_last_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_file_prompt = Some(path);
+        self._last_file_timer = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |editor, cx| {
+                if editor.last_file_prompt.take().is_some() {
+                    editor._last_file_timer = None;
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Accepts the startup last-file banner: if this window is still an unmodified blank buffer,
+    /// loads the file directly in-place; otherwise opens it via `OpenPaths` (focusing any
+    /// existing window that already has it open).
+    pub(crate) fn accept_last_file_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.last_file_prompt.take() else { return };
+        self._last_file_timer = None;
+        cx.notify();
+        if self.file.is_none() && !self.is_modified() && self.doc.len() == 0 {
+            let breaks = self.soft_breaks();
+            cx.spawn_in(window, async move |this, cx| {
+                let read_path = path.clone();
+                let outcome = cx
+                    .background_executor()
+                    .spawn(async move { crate::disk::load_document(&read_path, breaks) })
+                    .await;
+                let _ = this.update_in(cx, |editor, window, cx| {
+                    if let Ok(crate::disk::LoadOutcome::Loaded(loaded)) = outcome {
+                        editor.set_loaded(*loaded, cx);
+                        editor.set_file(path, cx);
+                        editor.sync_title(window);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        if let Some(open) = cx.try_global::<OpenPaths>().map(|o| o.0.clone()) {
+            open(vec![path], cx);
+        }
     }
 
     /// Edited since the last save or load.
@@ -981,6 +1038,26 @@ impl Editor {
             self.theme = self.theme.clone().with_code_theme(settings.code_theme);
             cx.notify();
         }
+        let target_font = if settings.font_family.trim().is_empty() {
+            crate::theme::default_text_font(window)
+        } else {
+            gpui::SharedString::from(settings.font_family.trim().to_owned())
+        };
+        if target_font != self.theme.text_font {
+            self.theme.text_font = target_font;
+            self.list.remeasure();
+            cx.notify();
+        }
+        let target_code_font = if settings.code_font_family.trim().is_empty() {
+            crate::theme::default_code_font(window)
+        } else {
+            gpui::SharedString::from(settings.code_font_family.trim().to_owned())
+        };
+        if target_code_font != self.theme.code_font {
+            self.theme.code_font = target_code_font;
+            self.list.remeasure();
+            cx.notify();
+        }
         if settings.content_width != self.content_width {
             self.content_width = settings.content_width;
             // `Editor::render` remeasures the list itself once the resolved width actually
@@ -999,6 +1076,19 @@ impl Editor {
     }
 
     fn resolve_code_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let custom = cx
+            .try_global::<crate::Settings>()
+            .map(|s| s.code_font_family.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        if let Some(family) = custom {
+            warm_fonts(window, &self.theme, None);
+            if self.theme.code_font.as_ref() != family.as_str() {
+                self.theme.code_font = family.into();
+                self.list.remeasure();
+                cx.notify();
+            }
+            return;
+        }
         warm_fonts(window, &self.theme, installed_code_font(window));
         if let Some(family) = installed_code_font(window)
             && self.theme.code_font != family
@@ -2588,10 +2678,13 @@ impl Editor {
             .map(Path::to_path_buf)
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
-        let name = self.file.as_ref().and_then(|p| p.file_name()).map_or_else(
-            || suggested_name(self.doc.mode()).to_owned(),
-            |n| n.to_string_lossy().into_owned(),
-        );
+        let name = match self.file.as_ref().and_then(|p| p.file_name()) {
+            Some(n) => n.to_string_lossy().into_owned(),
+            None => {
+                let h1 = self.first_h1_title();
+                suggested_name_for_heading(self.doc.mode(), h1.as_deref())
+            }
+        };
         let chosen = cx.prompt_for_new_path(&directory, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = chosen.await else { return };
@@ -2600,6 +2693,19 @@ impl Editor {
             });
         })
         .detach();
+    }
+
+    /// Returns the plain text of the first level-1 heading (`# ...`) in the document, if any.
+    pub(crate) fn first_h1_title(&mut self) -> Option<String> {
+        let index = self
+            .doc
+            .blocks()
+            .iter()
+            .position(|block| matches!(block.parsed().kind, BlockKind::Heading(1)))?;
+        self.doc.ensure_ir(index);
+        let ir = &self.doc.blocks()[index].parsed().ir;
+        let title = ir.text.lines().next().unwrap_or("").trim();
+        (!title.is_empty()).then(|| title.to_owned())
     }
 
     /// Writes the text (original line endings restored) off the UI thread. Unless `force`, asks
@@ -2843,7 +2949,40 @@ impl Editor {
             return true;
         }
         if self.in_code_block_at(head) {
-            return false;
+            // Inside fenced code blocks, pair code brackets and quotes (`()`, `[]`, `{}`, `""`,
+            // `''`) without interfering with Markdown delimiters (`*`, `~`, `=`, `$`, `_`, `` ` ``).
+            if matches!(ch, ']' | ')' | '}') && next == Some(ch) {
+                self.move_to(head + 1, false, cx);
+                return true;
+            }
+            if matches!(ch, '"' | '\'') {
+                if next == Some(ch) {
+                    self.move_to(head + 1, false, cx);
+                    return true;
+                }
+                if next.is_some_and(char::is_alphanumeric)
+                    || prev.is_some_and(char::is_alphanumeric)
+                {
+                    return false;
+                }
+                let pair = format!("{ch}{ch}");
+                self.replace(head..head, &pair, cx);
+                self.move_to(head + 1, false, cx);
+                return true;
+            }
+            let close = match ch {
+                '[' => ']',
+                '(' => ')',
+                '{' => '}',
+                _ => return false,
+            };
+            if next.is_some_and(char::is_alphanumeric) {
+                return false;
+            }
+            let pair = format!("{ch}{close}");
+            self.replace(head..head, &pair, cx);
+            self.move_to(head + 1, false, cx);
+            return true;
         }
 
         // Skip over an already-inserted closing bracket.
@@ -2908,26 +3047,32 @@ impl Editor {
             return false;
         }
         let head = self.head();
-        if self.in_code_block_at(head) {
-            return false;
-        }
+        let in_code = self.in_code_block_at(head);
         let rope = self.doc.buffer().rope();
         let (Some(prev), Some(next)) = (prev_char_at(rope, head), next_char_at(rope, head)) else {
             return false;
         };
-        if matches!(
-            (prev, next),
-            ('*', '*')
-                | ('~', '~')
-                | ('=', '=')
-                | ('`', '`')
-                | ('$', '$')
-                | ('_', '_')
-                | ('"', '"')
-                | ('[', ']')
-                | ('(', ')')
-                | ('{', '}')
-        ) {
+        let is_pair = if in_code {
+            matches!(
+                (prev, next),
+                ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('\'', '\'')
+            )
+        } else {
+            matches!(
+                (prev, next),
+                ('*', '*')
+                    | ('~', '~')
+                    | ('=', '=')
+                    | ('`', '`')
+                    | ('$', '$')
+                    | ('_', '_')
+                    | ('"', '"')
+                    | ('[', ']')
+                    | ('(', ')')
+                    | ('{', '}')
+            )
+        };
+        if is_pair {
             self.flush_pending_paste(cx);
             self.replace(head - prev.len_utf8()..head + next.len_utf8(), "", cx);
             return true;
@@ -3127,6 +3272,76 @@ pub(crate) fn suggested_name(mode: DocMode) -> &'static str {
     match mode {
         DocMode::Markdown => "untitled.md",
         DocMode::Plain => "untitled.txt",
+    }
+}
+
+/// Sanitizes a heading string into a safe filename stem (cross-platform, including Windows).
+/// Returns `None` when nothing usable remains (or if the result is a reserved Windows device name).
+pub(crate) fn sanitize_filename_stem(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        let invalid = matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || ch.is_control();
+        if invalid || ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+        if out.chars().count() >= 80 {
+            break;
+        }
+    }
+    let trimmed = out.trim().trim_end_matches('.').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    let reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if reserved {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Suggests a filename for an unsaved document: uses the first level-1 heading when present and
+/// valid as a filename, otherwise falls back to [`suggested_name`].
+pub(crate) fn suggested_name_for_heading(mode: DocMode, heading: Option<&str>) -> String {
+    let ext = match mode {
+        DocMode::Markdown => "md",
+        DocMode::Plain => "txt",
+    };
+    match heading.and_then(sanitize_filename_stem) {
+        Some(stem) => format!("{stem}.{ext}"),
+        None => suggested_name(mode).to_owned(),
     }
 }
 

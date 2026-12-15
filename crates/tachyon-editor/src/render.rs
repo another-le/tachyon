@@ -79,8 +79,9 @@ impl Render for Editor {
         self.caret_painted = false;
         let editor = cx.entity();
         let focus = self.focus.clone();
-        // Spacing given in rems (padding, gaps) follows the zoom.
-        window.set_rem_size(self.theme.scaled(BASE_REM_SIZE));
+        // Keep UI chrome (`rem`-based toolbars, icons, settings panel, banners, dialogs) at a
+        // steady 100 % scale while `self.theme.zoom` scales only the document content.
+        window.set_rem_size(BASE_REM_SIZE);
         let viewport = window.viewport_size();
         let sidebar_width = self.outline_width(viewport.width);
         let editor_width = (viewport.width - sidebar_width).max(px(0.));
@@ -174,7 +175,7 @@ impl Render for Editor {
             .bg(self.theme.surface.canvas)
             .text_color(self.theme.text.primary)
             .font_family(self.theme.text_font.clone())
-            .text_size(self.theme.text_size)
+            .text_size(BASE_REM_SIZE)
             .line_height(relative(1.6))
             .opacity(note_opacity)
             .on_action(cx.listener(Self::backspace))
@@ -326,6 +327,7 @@ impl Render for Editor {
             .children(self.note_header(cx))
             .children(self.top_toolbar(cx))
             .children(self.mode_notice(cx))
+            .children(self.last_file_banner(cx))
             .children(self.disk_change_banner(cx))
             .child(
                 div()
@@ -343,6 +345,7 @@ impl Render for Editor {
                             .h_full()
                             .flex()
                             .flex_col()
+                            .text_size(self.theme.text_size)
                             .child(
                                 list(
                                     self.list.clone(),
@@ -417,7 +420,7 @@ impl Render for Editor {
             .children(self.math_hint_popup(viewport, cx))
             .children(self.picker_bar(viewport, cx))
             .children(self.context_menu_layer(viewport, cx))
-            .children(self.settings_panel_overlay(viewport, cx))
+            .children(self.settings_panel_overlay(viewport, window, cx))
     }
 }
 
@@ -598,7 +601,7 @@ impl Editor {
                 .bg(theme.surface.raised)
                 .border_1()
                 .border_color(theme.border.subtle)
-                .text_size(theme.scaled(px(11.)))
+                .text_size(px(11.))
                 .text_color(theme.text.muted)
                 .child(label)
                 .into_any_element(),
@@ -611,14 +614,14 @@ impl Editor {
         let find = self.find.as_ref()?;
         let theme = &self.theme;
         let max_width = viewport.width - OVERLAY_MARGIN * 2.;
-        let field_width = |width: f32| theme.scaled(px(width)).min(max_width - px(64.));
+        let field_width = |width: f32| px(width).min(max_width - px(64.));
         let editor = cx.entity();
         let hover_bg = theme.surface.code;
         let primary = theme.text.primary;
         let muted = theme.text.muted;
         let border = theme.border.control;
         let radius = theme.radius_small;
-        let btn_sz = theme.scaled(px(12.));
+        let btn_sz = px(12.);
         let top_offset = if self.is_note() { px(8.) } else { px(40.) };
 
         let bar_btn = |id: &'static str,
@@ -747,7 +750,7 @@ impl Editor {
                         ))
                         .child(
                             div()
-                                .min_w(theme.scaled(px(56.)))
+                                .min_w(px(56.))
                                 .text_center()
                                 .text_size(btn_sz)
                                 .text_color(muted)
@@ -859,13 +862,12 @@ impl Editor {
         // anchoring the top rather than centering the whole box keeps it from jumping as typing
         // shrinks the list. Rows that fit under it: line height plus the 4 px row gap, with the
         // bottom margin, padding and header taken off. A short window falls back to the margin.
-        let row_height = theme.text_size * 1.6 + theme.scaled(px(4.));
-        let full_height =
-            theme.scaled(px(16.)) + row_height * (crate::picker::VISIBLE_ROWS as f32 + 1.);
+        let row_height = BASE_REM_SIZE * 1.6 + px(4.);
+        let full_height = px(16.) + row_height * (crate::picker::VISIBLE_ROWS as f32 + 1.);
         let top = (viewport.height * 0.2)
             .min(viewport.height - OVERLAY_MARGIN - full_height)
             .max(OVERLAY_MARGIN);
-        let room = viewport.height - top - OVERLAY_MARGIN - theme.scaled(px(16.)) - row_height;
+        let room = viewport.height - top - OVERLAY_MARGIN - px(16.) - row_height;
         let fit = (room / row_height).floor().max(1.) as usize;
         let rows = picker.window(fit.min(crate::picker::VISIBLE_ROWS)).map(|row| {
             let item = &picker.items[picker.matches[row]];
@@ -879,7 +881,7 @@ impl Editor {
                 .gap_2()
                 .px_2()
                 .rounded(theme.radius_small)
-                .pl(self.theme.scaled(px(8. + 14. * f32::from(item.indent))))
+                .pl(px(8. + 14. * f32::from(item.indent)))
                 .overflow_hidden()
                 .when(selected, |d| d.bg(theme.accent).text_color(theme.text.on_accent))
                 .on_hover(cx.listener(move |editor, hovered: &bool, _, cx| {
@@ -933,7 +935,7 @@ impl Editor {
             let on_accent = theme.text.on_accent;
             let border = theme.border.control;
             let radius = theme.radius_small;
-            let font_sz = theme.scaled(px(12.));
+            let font_sz = px(12.);
             let options = [
                 ("左对齐 :---", TableAlign::Left),
                 ("居中 :---:", TableAlign::Center),
@@ -985,7 +987,7 @@ impl Editor {
             let on_accent = theme.text.on_accent;
             let border = theme.border.control;
             let radius = theme.radius_small;
-            let font_sz = theme.scaled(px(12.));
+            let font_sz = px(12.);
             let ed = cx.entity();
             div()
                 .flex()
@@ -1128,7 +1130,7 @@ impl Editor {
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
         let radius = theme.radius_small;
-        let font_sz = theme.scaled(px(13.));
+        let font_sz = px(13.);
 
         let item = |id: &'static str,
                     label: &'static str,
@@ -1268,7 +1270,7 @@ impl Editor {
                                         .border_1()
                                         .border_color(border)
                                         .text_center()
-                                        .text_size(theme.scaled(px(11.)))
+                                        .text_size(px(11.))
                                         .text_color(theme.text.primary)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(hover_bg))
@@ -1318,7 +1320,7 @@ impl Editor {
                                         .border_1()
                                         .border_color(border)
                                         .text_center()
-                                        .text_size(theme.scaled(px(11.)))
+                                        .text_size(px(11.))
                                         .text_color(theme.text.primary)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(hover_bg))
@@ -1485,6 +1487,93 @@ impl Editor {
         )
     }
 
+    /// Transient 5-second startup banner asking whether to reopen the last opened document
+    /// (displaying its file name directly so the user can tell at a glance).
+    fn last_file_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let path = self.last_file_prompt.as_ref()?;
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+        let msg = format!("是否打开上一次的文档「{name}」？");
+        let theme = &self.theme;
+        let hover_bg = theme.surface.code;
+        let hover_fg = theme.text.primary;
+        let ed_open = cx.entity();
+        let ed_close = cx.entity();
+        Some(
+            div()
+                .id("last-file-banner")
+                .w_full()
+                .flex_none()
+                .px_4()
+                .py_1()
+                .text_size(px(12.))
+                .bg(theme.surface.raised)
+                .text_color(theme.text.primary)
+                .border_b_1()
+                .border_color(theme.border.control)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(div().flex_1().min_w_0().child(msg))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id("last-file-open-btn")
+                                .px_2()
+                                .py_0p5()
+                                .rounded(theme.radius_small)
+                                .bg(theme.accent)
+                                .text_color(theme.text.on_accent)
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .child("打开")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        ed_open.update(cx, |editor, cx| {
+                                            editor.accept_last_file_prompt(window, cx);
+                                        });
+                                    },
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("last-file-close-btn")
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(theme.radius_small)
+                                .cursor_pointer()
+                                .text_color(theme.text.muted)
+                                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                                .child("\u{2715}")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        ed_close.update(cx, |editor, cx| {
+                                            editor.last_file_prompt = None;
+                                            editor._last_file_timer = None;
+                                            cx.notify();
+                                        });
+                                    },
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Persistent top banner shown when the open file was modified by another program (in `Prompt`
     /// mode, or when the buffer has unsaved local edits). Never auto-dismisses; offers a clickable
     /// "重新加载" button and a right-aligned close (`✕`) button.
@@ -1597,7 +1686,7 @@ impl Editor {
             .flex()
             .flex_none()
             .items_center()
-            .h(theme.scaled(px(28.)))
+            .h(px(28.))
             .px_2()
             .gap_2()
             .bg(theme.surface.raised)
@@ -1620,7 +1709,7 @@ impl Editor {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .text_size(theme.scaled(px(12.)))
+                    .text_size(px(12.))
                     .text_color(theme.text.muted)
                     .child(SharedString::from(self.title())),
             );
@@ -1633,14 +1722,14 @@ impl Editor {
                 .id("note-mode")
                 .debug_selector(|| "note-mode".to_owned())
                 .flex_none()
-                .h(theme.scaled(px(20.)))
+                .h(px(20.))
                 .px_1()
                 .rounded(theme.radius_small)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .text_size(theme.scaled(px(11.)))
+                .text_size(px(11.))
                 .when(plain, |d| d.bg(theme.accent).text_color(theme.text.on_accent))
                 .when(!plain, |d| d.text_color(theme.text.muted))
                 .child(if plain { "TXT" } else { "MD" })
@@ -1661,14 +1750,14 @@ impl Editor {
                 .id("note-view")
                 .debug_selector(|| "note-view".to_owned())
                 .flex_none()
-                .h(theme.scaled(px(20.)))
+                .h(px(20.))
                 .px_1()
                 .rounded(theme.radius_small)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .text_size(theme.scaled(px(11.)))
+                .text_size(px(11.))
                 .when(locked, |d| d.bg(theme.accent).text_color(theme.text.on_accent))
                 .when(!locked, |d| d.text_color(theme.text.muted))
                 .child(if locked { "VIEW" } else { "EDIT" })
@@ -1685,7 +1774,7 @@ impl Editor {
                 div()
                     .id("note-pin")
                     .flex_none()
-                    .size(theme.scaled(px(20.)))
+                    .size(px(20.))
                     .rounded(theme.radius_small)
                     .flex()
                     .items_center()
@@ -1710,7 +1799,7 @@ impl Editor {
             div()
                 .id("note-close")
                 .flex_none()
-                .size(theme.scaled(px(20.)))
+                .size(px(20.))
                 .rounded(theme.radius_small)
                 .flex()
                 .items_center()

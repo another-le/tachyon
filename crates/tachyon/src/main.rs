@@ -56,7 +56,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let listener = if cli.new_instance || !cli.resident() {
+    let listener = if cli.new_instance {
         None
     } else {
         match claim_instance(&cli) {

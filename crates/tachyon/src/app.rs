@@ -1,5 +1,5 @@
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use futures::StreamExt as _;
@@ -446,10 +446,16 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
         if let Some(backups) = primary_backups {
             cx.set_global(backups);
         }
-        // With `restore_session` off, behavior is exactly as before this feature: only the
-        // hot-exit backups come back, in the order `Backups::restore` returns them.
+        let had_unsaved_backups = !restored_backups.is_empty();
+        // With `restore_session` off, only hot-exit backups come back. With `restore_session` on
+        // and no file arguments, open a fresh blank document and offer the last opened file in a
+        // 5-second top banner rather than automatically reopening it.
         let mut missing = Vec::new();
-        let mut session_openings: Vec<Opening> = if restore_session {
+        let last_session_file = session_windows.iter().find_map(|w| match &w.target {
+            tachyon_editor::Target::File(path) if path.exists() => Some(path.clone()),
+            _ => None,
+        });
+        let mut session_openings: Vec<Opening> = if restore_session && had_unsaved_backups {
             restore_sources(session_windows, restored_backups, &mut missing)
         } else {
             restored_backups.into_iter().map(|r| Opening::plain(Source::Restored(r))).collect()
@@ -465,6 +471,7 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
         let about = cli.about;
         let note = cli.note;
         let windowless_background = resident && cli.background && cli.opens_nothing();
+        let mut offer_last: Option<PathBuf> = None;
         let mut openings: Vec<Opening> = if windowless_background {
             cx.set_global(PendingRestore(session_openings));
             // No window will open to carry the theme to the tray's context menu (Windows) the
@@ -486,15 +493,14 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
             session_openings
         } else if had_session_openings && cli.opens_nothing() {
             session_openings
-        } else if !had_session_openings
-            && restore_session
-            && cli.opens_nothing()
-            && !cli.startup_report
-            && let Some(last_file) = cx
-                .try_global::<tachyon_editor::RecentFiles>()
-                .and_then(tachyon_editor::RecentFiles::latest)
-        {
-            vec![Opening::plain(Source::File(last_file))]
+        } else if !had_session_openings && cli.opens_nothing() && !cli.startup_report && !note {
+            if restore_session {
+                offer_last = cx
+                    .try_global::<tachyon_editor::RecentFiles>()
+                    .and_then(tachyon_editor::RecentFiles::latest)
+                    .or(last_session_file);
+            }
+            vec![Opening::plain(Source::Blank)]
         } else {
             session_openings
                 .into_iter()
@@ -529,6 +535,11 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
             // window, the same resilience the original single-pass loop had.
         }
         if let Some(handle) = first_handle {
+            if let Some(last_file) = offer_last {
+                let _ = handle.update(cx, |editor, window, cx| {
+                    editor.offer_last_file(last_file, window, cx);
+                });
+            }
             cx.global_mut::<Startup>().mark("window_open");
             // Set synchronously, before any forwarded launch reaching `show_window` could
             // possibly race it (both run on this same executor, but only one at a time): a
@@ -999,11 +1010,37 @@ fn take_ready_window(opening: Opening, cx: &mut App) -> Result<WindowHandle<Edit
     Ok(handle)
 }
 
+/// If any open editor window already holds `path`, activates that window and returns its handle
+/// so the same document is never opened twice.
+fn focus_existing_file(path: &Path, cx: &mut App) -> Option<WindowHandle<Editor>> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    for window in cx.windows() {
+        let Some(handle) = window.downcast::<Editor>() else { continue };
+        let matches = handle
+            .read_with(cx, |editor, _| {
+                editor.file().is_some_and(|open| {
+                    std::fs::canonicalize(open).unwrap_or_else(|_| open.to_path_buf()) == target
+                })
+            })
+            .unwrap_or(false);
+        if matches {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
+            return Some(handle);
+        }
+    }
+    None
+}
+
 /// Opens `opening` and brings it to the front: in the ready window if there is one, else in a
-/// new window. A session-restored window (one with recorded state) always opens in a new window
-/// at its own recorded bounds (`open_window`), giving up the ready window's resident-mode speedup
-/// for correct placement.
+/// new window. If `opening` targets a file already open in another window, activates that window
+/// instead of opening a duplicate.
 fn show_window(opening: Opening, cx: &mut App) -> Option<WindowHandle<Editor>> {
+    if let Source::File(ref path) = opening.source
+        && let Some(existing) = focus_existing_file(path, cx)
+    {
+        return Some(existing);
+    }
     let handle = if opening.state.is_some() {
         open_window(opening, cx)
     } else {
@@ -1895,6 +1932,8 @@ fn serve_forwarded_launches(listener: Listener, cx: &mut App) {
                 let pending = take_pending_restore(cx);
                 let openings: Vec<Opening> = if !pending.is_empty() && cli.opens_nothing() {
                     pending
+                } else if pending.is_empty() && cli.opens_nothing() && !cli.note {
+                    vec![Opening::plain(Source::Blank)]
                 } else {
                     pending
                         .into_iter()

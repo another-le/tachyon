@@ -323,12 +323,18 @@ impl Editor {
             .map(Path::to_path_buf)
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
-        let stem = self
+        let file_stem = self
             .file
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        let stem = file_stem
+            .or_else(|| {
+                self.first_h1_title()
+                    .as_deref()
+                    .and_then(crate::editor::sanitize_filename_stem)
+            })
             .unwrap_or_else(|| "untitled".to_owned());
         let suggested = format!("{stem}.{}", format.extension());
         let title = stem;

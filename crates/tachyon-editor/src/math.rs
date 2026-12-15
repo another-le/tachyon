@@ -800,7 +800,7 @@ impl Editor {
         let caret_pos = self.position_for_offset(self.head())?;
         let theme = &self.theme;
         let panel_w =
-            (viewport.width - crate::render::OVERLAY_MARGIN * 2.).min(theme.scaled(px(280.)));
+            (viewport.width - crate::render::OVERLAY_MARGIN * 2.).min(px(280.));
         let line_h =
             self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
         let left = caret_pos
@@ -818,7 +818,7 @@ impl Editor {
         };
 
         let selected = self.math_hint_selected.min(hints.len() - 1);
-        let btn_sz = theme.scaled(px(12.));
+        let btn_sz = px(12.);
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
         let hover_bg = theme.surface.code;
@@ -828,7 +828,7 @@ impl Editor {
 
         let mut list_col = div()
             .id("math-hint-list")
-            .max_h(theme.scaled(px(240.)))
+            .max_h(px(240.))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -841,8 +841,8 @@ impl Editor {
             let glyph_color = if is_sel { on_accent } else { primary };
             let glyph_box = if matches!(hint.cmd, r"\frac" | r"\dfrac" | r"\tfrac") {
                 div()
-                    .w(theme.scaled(px(30.)))
-                    .h(theme.scaled(px(24.)))
+                    .w(px(30.))
+                    .h(px(24.))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -853,14 +853,14 @@ impl Editor {
                     .into_any_element()
             } else {
                 div()
-                    .w(theme.scaled(px(30.)))
-                    .h(theme.scaled(px(24.)))
+                    .w(px(30.))
+                    .h(px(24.))
                     .font_family("Times New Roman")
                     .line_height(gpui::relative(1.1))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(theme.scaled(px(15.)))
+                    .text_size(px(15.))
                     .child(hint.preview)
                     .into_any_element()
             };
@@ -888,8 +888,8 @@ impl Editor {
                             .gap_1p5()
                             .child(
                                 div()
-                                    .w(theme.scaled(px(18.)))
-                                    .text_size(theme.scaled(px(11.)))
+                                    .w(px(18.))
+                                    .text_size(px(11.))
                                     .text_color(if is_sel { on_accent } else { muted })
                                     .child(num_label),
                             )
@@ -897,13 +897,13 @@ impl Editor {
                             .child(
                                 div()
                                     .font_family(theme.code_font.clone())
-                                    .text_size(theme.scaled(px(12.)))
+                                    .text_size(px(12.))
                                     .child(hint.cmd),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(theme.scaled(px(11.)))
+                            .text_size(px(11.))
                             .text_color(if is_sel { on_accent } else { muted })
                             .child(hint.desc),
                     )

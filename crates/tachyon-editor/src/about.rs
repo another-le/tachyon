@@ -302,7 +302,7 @@ impl Render for AboutView {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(theme.scaled(px(12.)))
+                            .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.accent)
                             .child(DIVIDER_LABEL),

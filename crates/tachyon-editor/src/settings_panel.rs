@@ -55,6 +55,13 @@ pub(crate) struct ValueEditState {
     pub(crate) error: Option<String>,
 }
 
+/// Which font dropdown in the Appearance tab is currently expanded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FontDropdown {
+    Body,
+    Code,
+}
+
 /// Live state of the open Settings panel; `None` on `Editor` while closed.
 #[derive(Clone)]
 pub(crate) struct SettingsPanelState {
@@ -67,6 +74,10 @@ pub(crate) struct SettingsPanelState {
     pub(crate) scroll: ScrollHandle,
     pub(crate) scrollbar_dragging: bool,
     pub(crate) scrollbar_drag_offset: Pixels,
+    /// Which font-family dropdown selector in the Appearance tab is currently expanded.
+    pub(crate) open_font_dropdown: Option<FontDropdown>,
+    /// Scroll handle for the expanded font-family dropdown list.
+    pub(crate) font_dropdown_scroll: ScrollHandle,
 }
 
 impl SettingsPanelState {
@@ -79,6 +90,8 @@ impl SettingsPanelState {
             scroll: ScrollHandle::new(),
             scrollbar_dragging: false,
             scrollbar_drag_offset: px(0.),
+            open_font_dropdown: None,
+            font_dropdown_scroll: ScrollHandle::new(),
         }
     }
 }
@@ -280,6 +293,10 @@ impl Editor {
             cx.notify();
             return true;
         }
+        if panel.open_font_dropdown.take().is_some() {
+            cx.notify();
+            return true;
+        }
         self.settings_panel = None;
         cx.notify();
         true
@@ -337,7 +354,7 @@ impl Editor {
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
         let radius = theme.radius_small;
-        let font_sz = theme.scaled(px(12.));
+        let font_sz = px(12.);
         let is_plain = self.doc.mode() == tachyon_doc::DocMode::Plain;
         let is_locked = self.locked;
         let settings_open = self.settings_panel.is_some();
@@ -446,7 +463,7 @@ impl Editor {
                 .bg(theme.surface.raised)
                 .border_1()
                 .border_color(theme.border.control)
-                .text_size(theme.scaled(px(12.)))
+                .text_size(px(12.))
                 .text_color(theme.text.muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
@@ -465,6 +482,7 @@ impl Editor {
     pub(crate) fn settings_panel_overlay(
         &self,
         viewport: Size<Pixels>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self.settings_panel.as_ref()?;
@@ -501,7 +519,7 @@ impl Editor {
                         .py_2()
                         .rounded(theme.radius_small)
                         .cursor_pointer()
-                        .text_size(theme.scaled(px(13.)))
+                        .text_size(px(13.))
                         .when(active, |d| {
                             d.bg(theme.accent)
                                 .text_color(theme.text.on_accent)
@@ -520,6 +538,7 @@ impl Editor {
                                     p.recording_shortcut = None;
                                     p.shortcut_error = None;
                                     p.scrollbar_dragging = false;
+                                    p.open_font_dropdown = None;
                                     p.scroll.set_offset(point(px(0.), px(0.)));
                                 }
                                 cx.notify();
@@ -530,7 +549,7 @@ impl Editor {
         );
 
         let body_content = match panel.tab {
-            SettingsTab::Appearance => self.render_appearance_tab(&settings, cx),
+            SettingsTab::Appearance => self.render_appearance_tab(&settings, panel, window, cx),
             SettingsTab::Editor => self.render_editor_tab(&settings, cx),
             SettingsTab::Files => self.render_files_tab(&settings, cx),
             SettingsTab::Shortcuts => self.render_shortcuts_tab(&settings, panel, cx),
@@ -555,13 +574,13 @@ impl Editor {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(theme.scaled(px(15.)))
+                            .text_size(px(15.))
                             .font_weight(FontWeight::BOLD)
                             .child("设置"),
                     )
                     .child(
                         div()
-                            .text_size(theme.scaled(px(12.)))
+                            .text_size(px(12.))
                             .text_color(theme.text.muted)
                             .child(panel.tab.label()),
                     ),
@@ -573,7 +592,7 @@ impl Editor {
                     .py_1()
                     .rounded(theme.radius_small)
                     .cursor_pointer()
-                    .text_size(theme.scaled(px(13.)))
+                    .text_size(px(13.))
                     .text_color(theme.text.muted)
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .child("\u{2715}")
@@ -718,7 +737,7 @@ impl Editor {
     fn section_title(&self, title: &'static str) -> AnyElement {
         div()
             .pt_1()
-            .text_size(self.theme.scaled(px(11.)))
+            .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(self.theme.text.muted)
             .child(title)
@@ -749,10 +768,10 @@ impl Editor {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_size(self.theme.scaled(px(13.))).child(title))
+                    .child(div().text_size(px(13.)).child(title))
                     .child(
                         div()
-                            .text_size(self.theme.scaled(px(11.)))
+                            .text_size(px(11.))
                             .text_color(self.theme.text.muted)
                             .child(desc),
                     ),
@@ -778,7 +797,7 @@ impl Editor {
             .rounded(theme.radius_small)
             .border_1()
             .cursor_pointer()
-            .text_size(theme.scaled(px(12.)))
+            .text_size(px(12.))
             .when(on, |d| {
                 d.bg(theme.accent)
                     .border_color(theme.accent)
@@ -817,7 +836,7 @@ impl Editor {
             .border_1()
             .border_color(theme.border.control)
             .bg(theme.surface.canvas)
-            .text_size(theme.scaled(px(12.)))
+            .text_size(px(12.))
             .text_color(theme.text.primary)
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
@@ -850,7 +869,7 @@ impl Editor {
                     .rounded(theme.radius_small)
                     .border_1()
                     .cursor_pointer()
-                    .text_size(theme.scaled(px(12.)))
+                    .text_size(px(12.))
                     .when(selected, |d| {
                         d.bg(theme.accent)
                             .border_color(theme.accent)
@@ -873,7 +892,209 @@ impl Editor {
         row.into_any_element()
     }
 
-    fn render_appearance_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+    fn font_dropdown(
+        &self,
+        which: FontDropdown,
+        setting_key: &'static str,
+        current_value: &str,
+        default_label: &'static str,
+        installed: &'static [String],
+        panel: &SettingsPanelState,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<AnyElement>) {
+        let is_open = panel.open_font_dropdown == Some(which);
+        let current_label = if current_value.trim().is_empty() {
+            default_label.to_owned()
+        } else {
+            current_value.to_owned()
+        };
+        let theme = &self.theme;
+        let hover_bg = theme.surface.code;
+        let border = theme.border.control;
+        let radius = theme.radius_small;
+        let trigger_id = match which {
+            FontDropdown::Body => "font-family-dropdown",
+            FontDropdown::Code => "code-font-family-dropdown",
+        };
+        let list_id = match which {
+            FontDropdown::Body => "font-dropdown-list",
+            FontDropdown::Code => "code-font-dropdown-list",
+        };
+        let opt_prefix = match which {
+            FontDropdown::Body => "font-opt",
+            FontDropdown::Code => "code-font-opt",
+        };
+        let ed_toggle = cx.entity();
+        let trigger = div()
+            .id(trigger_id)
+            .w(px(230.))
+            .px_2p5()
+            .py_1()
+            .rounded(radius)
+            .border_1()
+            .border_color(if is_open { theme.accent } else { border })
+            .bg(theme.surface.canvas)
+            .text_size(px(12.))
+            .text_color(theme.text.primary)
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .hover(move |s| s.bg(hover_bg))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(current_label),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(10.))
+                    .text_color(theme.text.muted)
+                    .child(if is_open { "▲" } else { "▼" }),
+            )
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                ed_toggle.update(cx, |editor, cx| {
+                    if let Some(p) = &mut editor.settings_panel {
+                        if p.open_font_dropdown == Some(which) {
+                            p.open_font_dropdown = None;
+                        } else {
+                            p.open_font_dropdown = Some(which);
+                            p.font_dropdown_scroll.set_offset(point(px(0.), px(0.)));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+
+        let dropdown = is_open.then(|| {
+            let mut list = div()
+                .id(list_id)
+                .w(px(260.))
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .track_scroll(&panel.font_dropdown_scroll)
+                .p_1()
+                .rounded(radius)
+                .bg(theme.surface.canvas)
+                .border_1()
+                .border_color(border)
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .on_scroll_wheel(|_: &ScrollWheelEvent, _, cx| {
+                    cx.stop_propagation();
+                });
+
+            let is_default = current_value.trim().is_empty();
+            let accent = theme.accent;
+            let on_accent = theme.text.on_accent;
+            let primary = theme.text.primary;
+            let ed_default = cx.entity();
+            list = list.child(
+                div()
+                    .id((opt_prefix, usize::MAX))
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded(radius)
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .when(is_default, |d| {
+                        d.bg(accent).text_color(on_accent).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!is_default, |d| d.text_color(primary).hover(move |s| s.bg(hover_bg)))
+                    .child(default_label)
+                    .when(is_default, |d| d.child("✓"))
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        apply_setting(cx, setting_key, "\"\"", move |s| {
+                            let _ = s.set(setting_key, "\"\"");
+                        });
+                        ed_default.update(cx, |editor, cx| {
+                            if let Some(p) = &mut editor.settings_panel {
+                                p.open_font_dropdown = None;
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+
+            for (idx, name) in installed.iter().enumerate() {
+                let selected = current_value.eq_ignore_ascii_case(name);
+                let chosen = name.clone();
+                let preview_font = gpui::SharedString::from(name.clone());
+                let ed_pick = cx.entity();
+                list = list.child(
+                    div()
+                        .id((opt_prefix, idx))
+                        .w_full()
+                        .px_2()
+                        .py_1()
+                        .rounded(radius)
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .font_family(preview_font)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .when(selected, |d| {
+                            d.bg(accent).text_color(on_accent).font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(!selected, |d| d.text_color(primary).hover(move |s| s.bg(hover_bg)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(name.clone()),
+                        )
+                        .when(selected, |d| d.child("✓"))
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let escaped = chosen.replace('\\', "\\\\").replace('"', "\\\"");
+                            let file_val = format!("\"{escaped}\"");
+                            let to_set = file_val.clone();
+                            apply_setting(cx, setting_key, &file_val, move |s| {
+                                let _ = s.set(setting_key, &to_set);
+                            });
+                            ed_pick.update(cx, |editor, cx| {
+                                if let Some(p) = &mut editor.settings_panel {
+                                    p.open_font_dropdown = None;
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+
+            div().w_full().flex().justify_end().pb_2().child(list).into_any_element()
+        });
+
+        (trigger, dropdown)
+    }
+
+    fn render_appearance_tab(
+        &self,
+        settings: &Settings,
+        panel: &SettingsPanelState,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme_ctrl = self.segmented(
             "theme-choice",
             &[
@@ -888,6 +1109,82 @@ impl Editor {
             },
             cx,
         );
+
+        let (font_trigger, font_dropdown_list) = self.font_dropdown(
+            FontDropdown::Body,
+            "font_family",
+            &settings.font_family,
+            "跟随系统默认",
+            crate::theme::selectable_font_names(window),
+            panel,
+            cx,
+        );
+        let (code_font_trigger, code_font_dropdown_list) = self.font_dropdown(
+            FontDropdown::Code,
+            "code_font_family",
+            &settings.code_font_family,
+            "跟随系统等宽",
+            crate::theme::selectable_code_font_names(window),
+            panel,
+            cx,
+        );
+
+        let theme = &self.theme;
+        let font_preview_card = div()
+            .id("font-preview-card")
+            .w_full()
+            .mt_1()
+            .mb_2()
+            .p_3()
+            .rounded(theme.radius_small)
+            .bg(theme.surface.canvas)
+            .border_1()
+            .border_color(theme.border.subtle)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.text.muted)
+                    .child(format!(
+                        "实时预览 · 正文：{} / 代码：{}",
+                        theme.text_font, theme.code_font
+                    )),
+            )
+            .child(
+                div()
+                    .font_family(theme.text_font.clone())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text.primary)
+                            .child("一级标题效果 · Markdown Typography 12345"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.text.primary)
+                            .child(
+                                "春风得意马蹄疾，一日看尽长安花。The quick brown fox jumps over the lazy dog.",
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(theme.radius_small)
+                    .bg(theme.surface.code)
+                    .font_family(theme.code_font.clone())
+                    .text_size(px(12.))
+                    .text_color(theme.text.primary)
+                    .child("fn main() { let arr = [0, 1, \"O0 l1I != -> =>\"]; }"),
+            );
 
         let code_theme_ctrl = self.segmented(
             "code-theme-choice",
@@ -934,6 +1231,19 @@ impl Editor {
             .flex_col()
             .gap_1()
             .child(self.setting_row("界面主题", "选择跟随系统或固定浅色 / 深色主题", theme_ctrl))
+            .child(self.setting_row(
+                "正文字体",
+                "从系统已安装字体中下拉切换正文显示字体",
+                font_trigger,
+            ))
+            .children(font_dropdown_list)
+            .child(self.setting_row(
+                "代码字体",
+                "从系统已安装字体中下拉切换代码块与行内代码字体",
+                code_font_trigger,
+            ))
+            .children(code_font_dropdown_list)
+            .child(font_preview_card)
             .child(self.setting_row(
                 "代码高亮配色",
                 "切换代码块语法高亮主题（同时适配浅色与深色模式）",
@@ -1096,7 +1406,7 @@ impl Editor {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(theme.scaled(px(12.)))
+                        .text_size(px(12.))
                         .text_color(theme.text.muted)
                         .child("点击右侧快捷键后直接按下新组合键即可修改（按 Esc 取消）"),
                 )
@@ -1142,7 +1452,7 @@ impl Editor {
                     .border_1()
                     .cursor_pointer()
                     .text_center()
-                    .text_size(theme.scaled(px(12.)))
+                    .text_size(px(12.))
                     .when(recording, |d| {
                         d.bg(theme.accent)
                             .border_color(theme.accent)
@@ -1187,7 +1497,7 @@ impl Editor {
                         .rounded(theme.radius_small)
                         .border_1()
                         .border_color(theme.border.subtle)
-                        .text_size(theme.scaled(px(11.)))
+                        .text_size(px(11.))
                         .text_color(theme.text.muted)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
@@ -1215,7 +1525,7 @@ impl Editor {
                         .rounded(theme.radius_small)
                         .border_1()
                         .border_color(theme.border.subtle)
-                        .text_size(theme.scaled(px(11.)))
+                        .text_size(px(11.))
                         .text_color(theme.text.muted)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
@@ -1243,7 +1553,7 @@ impl Editor {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().text_size(theme.scaled(px(13.))).child(spec.label))
+                    .child(div().text_size(px(13.)).child(spec.label))
                     .child(controls),
             );
         }

@@ -21,17 +21,95 @@ impl Global for AppearanceHint {}
 /// GPUI's name for the platform's UI font.
 const SYSTEM_FONT: &str = ".SystemUIFont";
 
+/// All installed system font names, cached once per process.
+fn all_installed_fonts(window: &Window) -> &'static [String] {
+    static INSTALLED: OnceLock<Vec<String>> = OnceLock::new();
+    INSTALLED.get_or_init(|| window.text_system().all_font_names())
+}
+
 /// The first installed family among `candidates`. The system fonts are listed once per process:
 /// that walks the whole font collection, and a resident instance opens many windows.
 pub(crate) fn installed_font(window: &Window, candidates: &[&'static str]) -> Option<&'static str> {
-    static INSTALLED: OnceLock<Vec<String>> = OnceLock::new();
-    let installed = INSTALLED.get_or_init(|| window.text_system().all_font_names());
+    let installed = all_installed_fonts(window);
     candidates.iter().find(|family| installed.iter().any(|name| name == *family)).copied()
 }
 
-/// The family for body text (see `tachyon_platform::text_font_candidates`).
-fn text_font(window: &Window) -> SharedString {
+/// Preferred reading fonts hoisted to the top of the Settings font dropdown (when installed).
+const PREFERRED_FONT_ORDER: &[&str] = &[
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "PingFang SC",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+    "LXGW WenKai",
+    "SimSun",
+    "FangSong",
+    "KaiTi",
+    "Segoe UI",
+    "Inter",
+    "Georgia",
+    "Times New Roman",
+    "Consolas",
+    "Cascadia Code",
+];
+
+/// Preferred monospace fonts hoisted to the top of the Settings code-font dropdown.
+const PREFERRED_CODE_FONT_ORDER: &[&str] = &[
+    "Cascadia Code",
+    "Cascadia Mono",
+    "JetBrains Mono",
+    "Fira Code",
+    "Consolas",
+    "Sarasa Mono SC",
+    "SF Mono",
+    "Menlo",
+    "Source Code Pro",
+    "Hack",
+    "Iosevka",
+    "Courier New",
+];
+
+fn ordered_selectable_fonts(window: &Window, preferred: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = all_installed_fonts(window)
+        .iter()
+        .filter(|name| !name.is_empty() && !name.starts_with('.') && !name.starts_with('@'))
+        .cloned()
+        .collect();
+    names.sort_by_key(|a| a.to_lowercase());
+    names.dedup();
+    let mut ordered = Vec::with_capacity(names.len());
+    for &pref in preferred {
+        if let Some(pos) = names.iter().position(|n| n.eq_ignore_ascii_case(pref)) {
+            ordered.push(names.remove(pos));
+        }
+    }
+    ordered.extend(names);
+    ordered
+}
+
+/// User-selectable system font families for the Settings body-font dropdown: common reading fonts
+/// first (when installed), followed by all remaining installed fonts in alphabetical order.
+pub(crate) fn selectable_font_names(window: &Window) -> &'static [String] {
+    static SELECTABLE: OnceLock<Vec<String>> = OnceLock::new();
+    SELECTABLE.get_or_init(|| ordered_selectable_fonts(window, PREFERRED_FONT_ORDER))
+}
+
+/// User-selectable system font families for the Settings code-font dropdown: common monospace
+/// fonts first (when installed), followed by all remaining installed fonts in alphabetical order.
+pub(crate) fn selectable_code_font_names(window: &Window) -> &'static [String] {
+    static SELECTABLE_CODE: OnceLock<Vec<String>> = OnceLock::new();
+    SELECTABLE_CODE.get_or_init(|| ordered_selectable_fonts(window, PREFERRED_CODE_FONT_ORDER))
+}
+
+/// The default family for body text (see `tachyon_platform::text_font_candidates`).
+pub(crate) fn default_text_font(window: &Window) -> SharedString {
     installed_font(window, tachyon_platform::text_font_candidates()).unwrap_or(SYSTEM_FONT).into()
+}
+
+/// The default monospace family for code blocks (see `tachyon_platform::monospace_font_candidates`).
+pub(crate) fn default_code_font(window: &Window) -> SharedString {
+    let candidates = tachyon_platform::monospace_font_candidates();
+    installed_font(window, candidates).unwrap_or(candidates[0]).into()
 }
 
 pub(crate) fn is_dark(appearance: WindowAppearance) -> bool {
@@ -164,7 +242,28 @@ impl Theme {
 
     /// This theme with the text font installed on the system.
     pub fn with_text_font(self, window: &Window) -> Self {
-        Theme { text_font: text_font(window), ..self }
+        Theme { text_font: default_text_font(window), ..self }
+    }
+
+    /// Sets the body font family to `family` when non-empty, or the platform default otherwise.
+    pub fn with_font_family(self, family: &str, window: &Window) -> Self {
+        let trimmed = family.trim();
+        let text_font = if trimmed.is_empty() {
+            default_text_font(window)
+        } else {
+            SharedString::from(trimmed.to_owned())
+        };
+        Theme { text_font, ..self }
+    }
+
+    /// Sets the code font family to `family` when non-empty, leaving the default otherwise.
+    pub fn with_code_font_family(self, family: &str) -> Self {
+        let trimmed = family.trim();
+        if trimmed.is_empty() {
+            self
+        } else {
+            Theme { code_font: SharedString::from(trimmed.to_owned()), ..self }
+        }
     }
 
     /// The dark or light theme with this theme's fonts, code highlight scheme, and zoom.
