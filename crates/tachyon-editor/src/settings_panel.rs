@@ -1348,7 +1348,7 @@ impl Editor {
             ))
             .child(self.setting_row(
                 "启动时恢复上次会话",
-                "直接打开软件时自动恢复上一次打开的文件与窗口状态",
+                "直接打开软件时在顶部提示是否打开上一次的文档",
                 self.toggle_pill(
                     "restore-session-toggle",
                     restore_session,
