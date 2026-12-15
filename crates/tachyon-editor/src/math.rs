@@ -799,8 +799,7 @@ impl Editor {
         let (range, hints) = self.active_math_hints()?;
         let caret_pos = self.position_for_offset(self.head())?;
         let theme = &self.theme;
-        let panel_w =
-            (viewport.width - crate::render::OVERLAY_MARGIN * 2.).min(px(280.));
+        let panel_w = (viewport.width - crate::render::OVERLAY_MARGIN * 2.).min(px(280.));
         let line_h =
             self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
         let left = caret_pos

@@ -572,12 +572,7 @@ impl Editor {
                     .flex_row()
                     .items_baseline()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("设置"),
-                    )
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("设置"))
                     .child(
                         div()
                             .text_size(px(12.))
@@ -769,12 +764,7 @@ impl Editor {
                     .flex_col()
                     .gap_0p5()
                     .child(div().text_size(px(13.)).child(title))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(self.theme.text.muted)
-                            .child(desc),
-                    ),
+                    .child(div().text_size(px(11.)).text_color(self.theme.text.muted).child(desc)),
             )
             .child(div().flex_none().child(control))
             .into_any_element()
@@ -944,12 +934,7 @@ impl Editor {
             .gap_2()
             .hover(move |s| s.bg(hover_bg))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(current_label),
+                div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(current_label),
             )
             .child(
                 div()
@@ -1019,10 +1004,10 @@ impl Editor {
                     .when(is_default, |d| d.child("✓"))
                     .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        apply_setting(cx, setting_key, "\"\"", move |s| {
-                            let _ = s.set(setting_key, "\"\"");
-                        });
                         ed_default.update(cx, |editor, cx| {
+                            apply_setting(cx, setting_key, "\"\"", move |s| {
+                                let _ = s.set(setting_key, "\"\"");
+                            });
                             if let Some(p) = &mut editor.settings_panel {
                                 p.open_font_dropdown = None;
                             }
@@ -1068,11 +1053,11 @@ impl Editor {
                             cx.stop_propagation();
                             let escaped = chosen.replace('\\', "\\\\").replace('"', "\\\"");
                             let file_val = format!("\"{escaped}\"");
-                            let to_set = file_val.clone();
-                            apply_setting(cx, setting_key, &file_val, move |s| {
-                                let _ = s.set(setting_key, &to_set);
-                            });
                             ed_pick.update(cx, |editor, cx| {
+                                let to_set = file_val.clone();
+                                apply_setting(cx, setting_key, &file_val, move |s| {
+                                    let _ = s.set(setting_key, &to_set);
+                                });
                                 if let Some(p) = &mut editor.settings_panel {
                                     p.open_font_dropdown = None;
                                 }

@@ -8,6 +8,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added VS Code-style code folding for all fenced code blocks (matching multi-line `{...}`,
+  `[...]`, `(...)` and indentation-based blocks like Python/YAML, with per-line `▾`/`▸` gutter
+  arrows, syntax highlighting preserved, and 全部折叠/全部展开/复制/编辑 header controls).
+- Added live bracket matching: placing or clicking the caret next to `(`, `)`, `[`, `]`, `{`, or
+  `}` highlights both the bracket and its matching partner.
 - Added body (`font_family`) and code (`code_font_family`) font dropdown selectors plus a live
   font preview card in Settings → 外观与布局, listing installed system fonts with live per-option
   previews and system-default fallbacks.

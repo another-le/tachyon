@@ -4401,7 +4401,7 @@ fn last_file_startup_banner_auto_dismisses_and_loads_on_accept(cx: &mut TestAppC
     // Ignored for 5 seconds -> disappears automatically, staying on the blank new document.
     let (editor, cx) = open("", cx);
     editor.update_in(cx, |e, window, cx| e.offer_last_file(path.clone(), window, cx));
-    assert_eq!(editor.read_with(cx, |e, _| e.last_file_prompt.as_deref()), Some(path.as_path()));
+    assert_eq!(editor.read_with(cx, |e, _| e.last_file_prompt.clone()), Some(path.clone()));
     cx.executor().advance_clock(std::time::Duration::from_secs(6));
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.last_file_prompt.is_none()), "banner auto-dismissed");
@@ -4415,7 +4415,7 @@ fn last_file_startup_banner_auto_dismisses_and_loads_on_accept(cx: &mut TestAppC
     assert_eq!(text(&editor, cx), "# Previous Doc\n");
     assert_eq!(
         editor.read_with(cx, |e, _| e.file().map(std::path::Path::to_path_buf)),
-        Some(path),
+        Some(path)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -4477,15 +4477,26 @@ fn font_family_setting_round_trips_and_applies_live(cx: &mut TestAppContext) {
 fn code_block_auto_pairs_brackets_and_quotes_but_not_markdown_delims(cx: &mut TestAppContext) {
     let (editor, cx) = open("```rust\n\n```\n", cx);
     editor.update(cx, |e, cx| e.move_to(8, false, cx));
-    type_text(&editor, "(", cx);
+    cx.simulate_input("(");
     assert_eq!(text(&editor, cx), "```rust\n()\n```\n");
-    type_text(&editor, "[", cx);
+    cx.simulate_input("[");
     assert_eq!(text(&editor, cx), "```rust\n([])\n```\n");
     cx.simulate_keystrokes("backspace");
     assert_eq!(text(&editor, cx), "```rust\n()\n```\n");
-    type_text(&editor, "\"", cx);
+    cx.simulate_input("\"");
     assert_eq!(text(&editor, cx), "```rust\n(\"\")\n```\n");
     // Markdown-only delimiters like `*` and `=` must NOT auto-pair inside code blocks.
-    type_text(&editor, "a = b * c", cx);
+    cx.simulate_input("a = b * c");
     assert_eq!(text(&editor, cx), "```rust\n(\"a = b * c\")\n```\n");
+}
+
+#[test]
+fn bracket_matching_finds_nested_pairs_forward_and_backward() {
+    let rope = ropey::Rope::from_str("fn f(a: [i32; 2]) { a[0] }");
+    assert_eq!(super::render::find_matching_bracket(&rope, 4), Some((4, 16)));
+    assert_eq!(super::render::find_matching_bracket(&rope, 17), Some((16, 4)));
+    assert_eq!(super::render::find_matching_bracket(&rope, 8), Some((8, 15)));
+    assert_eq!(super::render::find_matching_bracket(&rope, 18), Some((18, 25)));
+    assert_eq!(super::render::find_matching_bracket(&rope, 26), Some((25, 18)));
+    assert_eq!(super::render::find_matching_bracket(&rope, 0), None);
 }

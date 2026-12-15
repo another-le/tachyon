@@ -1402,6 +1402,26 @@ impl Editor {
             let style =
                 HighlightStyle { background_color: Some(editing.selection), ..Default::default() };
             marks.push((self.selection.clone(), style));
+        } else if self.editing
+            && self.selection.is_empty()
+            && let Some((a, b)) = find_matching_bracket(self.doc.buffer().rope(), self.head())
+        {
+            let style = HighlightStyle {
+                background_color: Some(editing.find_match),
+                font_weight: Some(FontWeight::BOLD),
+                underline: Some(UnderlineStyle {
+                    thickness: px(2.),
+                    color: Some(self.theme.accent),
+                    wavy: false,
+                }),
+                ..Default::default()
+            };
+            if a >= block.start && a < block.end {
+                marks.push((a..a + 1, style));
+            }
+            if b >= block.start && b < block.end {
+                marks.push((b..b + 1, style));
+            }
         }
         marks
     }
@@ -1867,9 +1887,17 @@ impl Editor {
             {
                 self.render_mermaid(index, range.start, parsed.clone(), diagram, window, cx)
             } else if let BlockKind::CodeBlock { fenced: true, lang } = &parsed.kind
-                && crate::json_fold::is_json_lang(lang.as_deref())
+                && parsed.ir.lines.len() <= LINE_SPLIT_THRESHOLD
             {
-                self.render_json_block(index, block_id, range.start, parsed.clone(), window, cx)
+                self.render_json_block(
+                    index,
+                    block_id,
+                    range.start,
+                    parsed.clone(),
+                    lang.as_deref(),
+                    window,
+                    cx,
+                )
             } else if let BlockKind::Heading(level) = parsed.kind
                 && self.heading_has_section_content(index, level)
             {
@@ -3007,6 +3035,59 @@ fn field_at(theme: &Theme, text: &str, cursor: usize, active: bool) -> AnyElemen
 /// Horizontal padding of the active block's card: raw text sits this much to
 /// the right of the same text rendered.
 pub(crate) const RAW_INSET: Pixels = px(8.);
+
+/// Finds the matching bracket `(`, `)`, `[`, `]`, `{`, `}` for the character at or immediately
+/// before `head` in `rope` (bounded to 64 KiB so it never stalls a frame on huge files).
+pub(crate) fn find_matching_bracket(rope: &ropey::Rope, head: usize) -> Option<(usize, usize)> {
+    const MAX_SCAN: usize = 64 * 1024;
+    let len = rope.len_bytes();
+    let probe = |off: usize| -> Option<(usize, u8)> {
+        if off >= len {
+            return None;
+        }
+        let b = rope.byte(off);
+        matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}').then_some((off, b))
+    };
+    let (start, ch) = probe(head).or_else(|| head.checked_sub(1).and_then(probe))?;
+    let (partner, forward) = match ch {
+        b'(' => (b')', true),
+        b'[' => (b']', true),
+        b'{' => (b'}', true),
+        b')' => (b'(', false),
+        b']' => (b'[', false),
+        b'}' => (b'{', false),
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    if forward {
+        let end = (start + MAX_SCAN).min(len);
+        for off in start..end {
+            let b = rope.byte(off);
+            if b == ch {
+                depth += 1;
+            } else if b == partner {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start, off));
+                }
+            }
+        }
+    } else {
+        let min = start.saturating_sub(MAX_SCAN);
+        for off in (min..=start).rev() {
+            let b = rope.byte(off);
+            if b == ch {
+                depth += 1;
+            } else if b == partner {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start, off));
+                }
+            }
+        }
+    }
+    None
+}
 
 /// A highlight over an absolute source range (find match, selection).
 pub(crate) type Mark = (Range<usize>, HighlightStyle);

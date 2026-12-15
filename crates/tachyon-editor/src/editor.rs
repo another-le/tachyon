@@ -3053,10 +3053,7 @@ impl Editor {
             return false;
         };
         let is_pair = if in_code {
-            matches!(
-                (prev, next),
-                ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('\'', '\'')
-            )
+            matches!((prev, next), ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('\'', '\''))
         } else {
             matches!(
                 (prev, next),
@@ -3281,8 +3278,8 @@ pub(crate) fn sanitize_filename_stem(raw: &str) -> Option<String> {
     let mut out = String::new();
     let mut prev_space = false;
     for ch in raw.chars() {
-        let invalid = matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-            || ch.is_control();
+        let invalid =
+            matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || ch.is_control();
         if invalid || ch.is_whitespace() {
             if !prev_space && !out.is_empty() {
                 out.push(' ');

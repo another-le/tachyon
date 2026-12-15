@@ -331,9 +331,7 @@ impl Editor {
             .filter(|s| !s.is_empty());
         let stem = file_stem
             .or_else(|| {
-                self.first_h1_title()
-                    .as_deref()
-                    .and_then(crate::editor::sanitize_filename_stem)
+                self.first_h1_title().as_deref().and_then(crate::editor::sanitize_filename_stem)
             })
             .unwrap_or_else(|| "untitled".to_owned());
         let suggested = format!("{stem}.{}", format.extension());

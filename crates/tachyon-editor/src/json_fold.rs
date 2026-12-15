@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, Window, div, prelude::*, px,
+    AnyElement, Context, FontWeight, HighlightStyle, MouseButton, MouseDownEvent, StyledText,
+    Window, div, prelude::*, px,
 };
 use tachyon_doc::BlockId;
 use tachyon_md::ParsedBlock;
@@ -35,9 +36,171 @@ pub(crate) struct JsonFoldRange {
 }
 
 impl JsonFoldRange {
-    fn close_char(self) -> char {
-        if self.open == '{' { '}' } else { ']' }
+    fn close_char(self) -> Option<char> {
+        match self.open {
+            '{' => Some('}'),
+            '[' => Some(']'),
+            '(' => Some(')'),
+            _ => None,
+        }
     }
+}
+
+/// Scans `text` for VS Code-style foldable regions across any programming language:
+/// 1. Multi-line `{ ... }`, `[ ... ]`, and `( ... )` blocks (ignoring strings and comments).
+/// 2. Indentation-based blocks (e.g. Python `def`/`class`/`if`, YAML mappings) for lines that
+///    open a deeper-indented block without an explicit bracket fold.
+pub(crate) fn code_fold_ranges(text: &str, lang: Option<&str>) -> HashMap<usize, JsonFoldRange> {
+    if is_json_lang(lang) {
+        return json_fold_ranges(text);
+    }
+    let hash_comments = lang.is_some_and(|l| {
+        matches!(
+            l.trim().to_ascii_lowercase().as_str(),
+            "py" | "python"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "shell"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "rb"
+                | "ruby"
+                | "ps1"
+                | "powershell"
+                | "pwsh"
+                | "dockerfile"
+                | "docker"
+                | "ini"
+                | "env"
+        )
+    });
+    let mut ranges: HashMap<usize, JsonFoldRange> = HashMap::new();
+    let mut stack: Vec<(usize, char)> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut idx = 0usize;
+    let mut line = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b == b'\n' {
+            line += 1;
+            in_line_comment = false;
+            if quote != Some(b'`') {
+                quote = None;
+            }
+            idx += 1;
+            continue;
+        }
+        if in_line_comment {
+            idx += 1;
+            continue;
+        }
+        if in_block_comment {
+            if b == b'*' && bytes.get(idx + 1) == Some(&b'/') {
+                in_block_comment = false;
+                idx += 2;
+            } else {
+                idx += 1;
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' && idx + 1 < bytes.len() {
+                idx += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            idx += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(idx + 1) == Some(&b'/') {
+            in_line_comment = true;
+            idx += 2;
+            continue;
+        }
+        if b == b'/' && bytes.get(idx + 1) == Some(&b'*') {
+            in_block_comment = true;
+            idx += 2;
+            continue;
+        }
+        if hash_comments && b == b'#' {
+            in_line_comment = true;
+            idx += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' | b'`' => quote = Some(b),
+            b'{' | b'[' | b'(' => stack.push((line, b as char)),
+            b'}' | b']' | b')' => {
+                let want = match b {
+                    b'}' => '{',
+                    b']' => '[',
+                    _ => '(',
+                };
+                if let Some(pos) = stack.iter().rposition(|&(_, c)| c == want) {
+                    let (start_line, open) = stack.remove(pos);
+                    if line > start_line {
+                        ranges
+                            .entry(start_line)
+                            .and_modify(|existing| {
+                                if line > existing.end_line {
+                                    *existing = JsonFoldRange { start_line, end_line: line, open };
+                                }
+                            })
+                            .or_insert(JsonFoldRange { start_line, end_line: line, open });
+                    }
+                }
+            }
+            _ => {}
+        }
+        idx += 1;
+    }
+
+    // Pass 2: indentation-based folding for lines without a bracket fold (Python, YAML, etc.).
+    let lines: Vec<&str> = text.lines().collect();
+    let indents: Vec<Option<usize>> = lines
+        .iter()
+        .map(|l| {
+            if l.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    l.bytes()
+                        .take_while(|&b| b == b' ' || b == b'\t')
+                        .map(|b| if b == b'\t' { 4 } else { 1 })
+                        .sum(),
+                )
+            }
+        })
+        .collect();
+    for i in 0..lines.len() {
+        if ranges.contains_key(&i) {
+            continue;
+        }
+        let Some(base_indent) = indents[i] else { continue };
+        let mut last_child = None;
+        for (j, indent_opt) in indents.iter().enumerate().skip(i + 1) {
+            let Some(ind) = *indent_opt else { continue };
+            if ind > base_indent {
+                last_child = Some(j);
+            } else {
+                break;
+            }
+        }
+        if let Some(end_line) = last_child
+            && end_line > i
+        {
+            ranges.insert(i, JsonFoldRange { start_line: i, end_line, open: ' ' });
+        }
+    }
+    ranges
 }
 
 /// Scans `text` and returns a map from `start_line` to its outermost multi-line [`JsonFoldRange`]
@@ -130,19 +293,23 @@ impl Editor {
         cx.notify();
     }
 
-    /// Renders a non-active ```json fenced code block with interactive `{...}`/`[...]` folding.
+    /// Renders a non-active fenced code block with syntax highlighting, copy button, and VS Code-
+    /// style interactive code folding (`{...}`, `[...]`, `(...)`, and indented blocks).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_json_block(
         &self,
         index: usize,
         block_id: BlockId,
         block_start: usize,
         parsed: Arc<ParsedBlock>,
+        lang: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let text = &parsed.ir.text;
+        let ir = &parsed.ir;
+        let text = &ir.text;
         let lines: Vec<&str> = text.lines().collect();
-        let ranges = json_fold_ranges(text);
+        let ranges = code_fold_ranges(text, lang);
         let folded = self.folded_json_lines.get(&block_id);
         let any_folded = folded.is_some_and(|s| !s.is_empty());
         let has_foldable = !ranges.is_empty();
@@ -154,16 +321,19 @@ impl Editor {
         let primary = theme.text.primary;
         let accent = theme.accent;
         let radius = theme.radius_small;
-        let edit_offset = block_start + parsed.ir.visible_to_source(0);
+        let edit_offset = block_start + ir.visible_to_source(0);
         let ed_edit = cx.entity();
         let ed_all = cx.entity();
         let ed_body = cx.entity();
+        let lang_label = lang.filter(|s| !s.trim().is_empty()).unwrap_or("code").to_owned();
+        let code_copy = text.clone();
         let _ = window;
 
         let mut header = div()
             .w_full()
             .px_3()
             .py_1()
+            .bg(theme.surface.raised)
             .border_b_1()
             .border_color(theme.border.subtle)
             .flex()
@@ -176,7 +346,7 @@ impl Editor {
                     .text_size(theme.scaled(px(11.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(muted)
-                    .child("JSON"),
+                    .child(lang_label),
             );
 
         let mut right_btns = div().flex().flex_row().items_center().gap_1();
@@ -199,31 +369,61 @@ impl Editor {
                     }),
             );
         }
-        right_btns = right_btns.child(
-            div()
-                .id(("json-edit", index))
-                .px_1p5()
-                .py_0p5()
-                .rounded(radius)
-                .cursor_pointer()
-                .text_size(theme.scaled(px(11.)))
-                .text_color(muted)
-                .hover(move |s| s.bg(hover_bg).text_color(primary))
-                .child("编辑")
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    ed_edit.update(cx, |editor, cx| {
-                        editor.mouse_down(
-                            edit_offset,
-                            event.modifiers,
-                            event.click_count,
-                            window,
-                            cx,
-                        );
-                    });
-                }),
-        );
+        right_btns = right_btns
+            .child(
+                div()
+                    .id(("code-copy", index))
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded(radius)
+                    .cursor_pointer()
+                    .text_size(theme.scaled(px(11.)))
+                    .text_color(muted)
+                    .hover(move |s| s.bg(hover_bg).text_color(primary))
+                    .child("复制")
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(code_copy.clone()));
+                    }),
+            )
+            .child(
+                div()
+                    .id(("json-edit", index))
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded(radius)
+                    .cursor_pointer()
+                    .text_size(theme.scaled(px(11.)))
+                    .text_color(muted)
+                    .hover(move |s| s.bg(hover_bg).text_color(primary))
+                    .child("编辑")
+                    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        ed_edit.update(cx, |editor, cx| {
+                            editor.mouse_down(
+                                edit_offset,
+                                event.modifiers,
+                                event.click_count,
+                                window,
+                                cx,
+                            );
+                        });
+                    }),
+            );
         header = header.child(right_btns);
+
+        let mut line_starts = Vec::with_capacity(lines.len());
+        let mut cursor = 0usize;
+        for l in &lines {
+            line_starts.push(cursor);
+            cursor += l.len();
+            if text.as_bytes().get(cursor) == Some(&b'\r') {
+                cursor += 1;
+            }
+            if text.as_bytes().get(cursor) == Some(&b'\n') {
+                cursor += 1;
+            }
+        }
 
         let mut body = div()
             .w_full()
@@ -265,26 +465,50 @@ impl Editor {
                 div().w(px(18.)).flex_none().into_any_element()
             };
 
+            let line_str = lines[i];
+            let line_start = line_starts[i];
+            let line_end = line_start + line_str.len();
+            let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ir
+                .styles
+                .iter()
+                .filter_map(|run| {
+                    let s = run.range.start.max(line_start);
+                    let e = run.range.end.min(line_end);
+                    (s < e).then(|| (s - line_start..e - line_start, theme.highlight(run.style)))
+                })
+                .collect();
+            let shown_line = if line_str.is_empty() {
+                StyledText::new(" ")
+            } else {
+                StyledText::new(line_str.to_owned()).with_highlights(highlights)
+            };
+
             let line_el = if let (true, Some(r)) = (is_folded, range) {
                 let hidden = r.end_line - r.start_line;
-                let close = r.close_char();
-                let trailing_comma =
-                    lines.get(r.end_line).is_some_and(|l| l.trim_end().ends_with(','));
-                let suffix = if trailing_comma {
-                    format!(" ... {close},  ({hidden} 行)")
-                } else {
-                    format!(" ... {close}  ({hidden} 行)")
+                let suffix = match r.close_char() {
+                    Some(close) => {
+                        let trailing_comma =
+                            lines.get(r.end_line).is_some_and(|l| l.trim_end().ends_with(','));
+                        if trailing_comma {
+                            format!(" ... {close},  ({hidden} 行)")
+                        } else {
+                            format!(" ... {close}  ({hidden} 行)")
+                        }
+                    }
+                    None => format!(" ...  ({hidden} 行)"),
                 };
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().whitespace_nowrap().child(lines[i].to_owned()))
+                    .child(div().whitespace_nowrap().child(shown_line))
                     .child(div().text_color(muted).whitespace_nowrap().child(suffix))
             } else {
-                div().whitespace_nowrap().child(lines[i].to_owned())
+                div().whitespace_nowrap().child(shown_line)
             };
 
+            let line_edit_offset = block_start + ir.visible_to_source(line_start);
+            let ed_line = cx.entity();
             body = body.child(
                 div()
                     .w_full()
@@ -292,7 +516,28 @@ impl Editor {
                     .flex_row()
                     .items_start()
                     .child(gutter)
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(line_el)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(line_el)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |event: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    ed_line.update(cx, |editor, cx| {
+                                        editor.mouse_down(
+                                            line_edit_offset,
+                                            event.modifiers,
+                                            event.click_count,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                },
+                            ),
+                    ),
             );
 
             if let (true, Some(r)) = (is_folded, range) {
@@ -337,5 +582,18 @@ mod tests {
         assert!(is_json_lang(Some("JSONC")));
         assert!(!is_json_lang(Some("rust")));
         assert!(!is_json_lang(None));
+    }
+
+    #[test]
+    fn code_fold_ranges_supports_rust_braces_and_python_indentation() {
+        let rust = "fn main() {\n    let v = vec![\n        1,\n        2,\n    ];\n}\n";
+        let r = code_fold_ranges(rust, Some("rust"));
+        assert_eq!(r.get(&0).map(|f| (f.end_line, f.open)), Some((5, '{')));
+        assert_eq!(r.get(&1).map(|f| (f.end_line, f.open)), Some((4, '[')));
+
+        let py = "def greet(name):\n    if name:\n        print(name)\n    return True\n";
+        let p = code_fold_ranges(py, Some("python"));
+        assert_eq!(p.get(&0).map(|f| f.end_line), Some(3));
+        assert_eq!(p.get(&1).map(|f| f.end_line), Some(2));
     }
 }
