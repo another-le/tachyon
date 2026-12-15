@@ -469,7 +469,7 @@ impl Editor {
             let line_start = line_starts[i];
             let line_end = line_start + line_str.len();
             let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ir
-                .styles
+                .runs
                 .iter()
                 .filter_map(|run| {
                     let s = run.range.start.max(line_start);
@@ -509,35 +509,25 @@ impl Editor {
 
             let line_edit_offset = block_start + ir.visible_to_source(line_start);
             let ed_line = cx.entity();
+            let line_col = div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .child(line_el)
+                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    ed_line.update(cx, |editor, cx| {
+                        editor.mouse_down(
+                            line_edit_offset,
+                            event.modifiers,
+                            event.click_count,
+                            window,
+                            cx,
+                        );
+                    });
+                });
             body = body.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .child(gutter)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(line_el)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                move |event: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    ed_line.update(cx, |editor, cx| {
-                                        editor.mouse_down(
-                                            line_edit_offset,
-                                            event.modifiers,
-                                            event.click_count,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                },
-                            ),
-                    ),
+                div().w_full().flex().flex_row().items_start().child(gutter).child(line_col),
             );
 
             if let (true, Some(r)) = (is_folded, range) {

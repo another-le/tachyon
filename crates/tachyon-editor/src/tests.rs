@@ -4413,10 +4413,7 @@ fn last_file_startup_banner_auto_dismisses_and_loads_on_accept(cx: &mut TestAppC
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.last_file_prompt.is_none()));
     assert_eq!(text(&editor, cx), "# Previous Doc\n");
-    assert_eq!(
-        editor.read_with(cx, |e, _| e.file().map(std::path::Path::to_path_buf)),
-        Some(path)
-    );
+    assert_eq!(editor.read_with(cx, |e, _| e.file().map(std::path::Path::to_path_buf)), Some(path));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
