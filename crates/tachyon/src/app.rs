@@ -1037,9 +1037,8 @@ fn focus_existing_file(path: &Path, cx: &mut App) -> Option<WindowHandle<Editor>
 fn reuse_blank_window(path: &Path, cx: &mut App) -> Option<WindowHandle<Editor>> {
     let ready = cx.try_global::<ReadyWindow>().and_then(|r| r.0);
     let active = cx.active_window().and_then(|w| w.downcast::<Editor>());
-    let candidates = active
-        .into_iter()
-        .chain(cx.windows().into_iter().filter_map(|w| w.downcast::<Editor>()));
+    let candidates =
+        active.into_iter().chain(cx.windows().into_iter().filter_map(|w| w.downcast::<Editor>()));
     for handle in candidates {
         if ready == Some(handle) {
             continue;
