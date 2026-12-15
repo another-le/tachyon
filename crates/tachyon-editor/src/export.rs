@@ -356,8 +356,9 @@ impl Editor {
                         .unwrap_or_else(|| path.display().to_string());
                     let msg: gpui::SharedString = format!("已导出: {name}").into();
                     editor.set_notice(msg.clone(), cx);
+                    let timeout = crate::editor::banner_timeout(cx);
                     cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+                        cx.background_executor().timer(timeout).await;
                         let _ = this.update(cx, |editor, cx| {
                             if editor.notice.as_ref() == Some(&msg) {
                                 editor.notice = None;

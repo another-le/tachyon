@@ -1367,6 +1367,26 @@ impl Editor {
                 "其他软件修改当前打开的文件时，自动重新加载或在顶部显示提示栏",
                 ext_ctrl,
             ))
+            .child(self.setting_row(
+                "提示栏自动消失时间",
+                "控制顶部「恢复上次文档」与「导出完成」提示栏自动消失的秒数",
+                self.segmented(
+                    "banner-timeout-choice",
+                    &[
+                        ("3 秒", settings.banner_timeout_secs == 3, "3"),
+                        ("5 秒", settings.banner_timeout_secs == 5, "5"),
+                        ("10 秒", settings.banner_timeout_secs == 10, "10"),
+                        ("15 秒", settings.banner_timeout_secs == 15, "15"),
+                        ("30 秒", settings.banner_timeout_secs == 30, "30"),
+                    ],
+                    |_, val, cx| {
+                        apply_setting(cx, "banner_timeout_secs", val, move |s| {
+                            let _ = s.set("banner_timeout_secs", val);
+                        });
+                    },
+                    cx,
+                ),
+            ))
             .into_any_element()
     }
 

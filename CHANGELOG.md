@@ -8,6 +8,9 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added configurable `banner_timeout_secs` setting (default 10 s, selectable 3 / 5 / 10 / 15 / 30 s
+  in Settings → 文件与会话) controlling auto-dismiss duration for transient top banners (startup
+  last-file prompt and export completion notice).
 - Opening a file now reuses the current window when it is an empty, unmodified blank document, and
   opens a new window when the current document already has content.
 - Fixed Settings panel right-edge clipping and aligned the font dropdowns cleanly beneath their

@@ -4398,10 +4398,13 @@ fn last_file_startup_banner_auto_dismisses_and_loads_on_accept(cx: &mut TestAppC
     let path = dir.join("prev.md");
     std::fs::write(&path, "# Previous Doc\n").expect("write");
 
-    // Ignored for 5 seconds -> disappears automatically, staying on the blank new document.
+    // Ignored for the default 10 seconds -> disappears automatically, staying on the blank doc.
     let (editor, cx) = open("", cx);
     editor.update_in(cx, |e, window, cx| e.offer_last_file(path.clone(), window, cx));
     assert_eq!(editor.read_with(cx, |e, _| e.last_file_prompt.clone()), Some(path.clone()));
+    cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.last_file_prompt.is_some()), "still shown at 5 s");
     cx.executor().advance_clock(std::time::Duration::from_secs(6));
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.last_file_prompt.is_none()), "banner auto-dismissed");

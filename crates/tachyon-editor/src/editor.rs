@@ -800,13 +800,13 @@ impl Editor {
         self.file.as_deref()
     }
 
-    /// Shows a 5-second top banner asking whether to reopen `path` (the last opened document).
-    /// If ignored for 5 seconds, the banner disappears automatically and the user stays in the
-    /// new blank document.
+    /// Shows a transient top banner asking whether to reopen `path` (the last opened document).
+    /// Auto-dismisses after the configured `banner_timeout_secs` (default 10 s).
     pub fn offer_last_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let timeout = banner_timeout(cx);
         self.last_file_prompt = Some(path);
         self._last_file_timer = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
+            cx.background_executor().timer(timeout).await;
             let _ = this.update(cx, |editor, cx| {
                 if editor.last_file_prompt.take().is_some() {
                     editor._last_file_timer = None;
@@ -3279,6 +3279,12 @@ pub(crate) fn map_drawn(drawn: &Range<usize>, old: &Range<usize>, new_len: usize
         old.start + replaced.min(new_len)
     };
     start..end.max(start)
+}
+
+/// Auto-dismiss duration for transient top banners (`Settings::banner_timeout_secs`, default 10 s).
+pub(crate) fn banner_timeout(cx: &App) -> Duration {
+    let secs = cx.try_global::<crate::Settings>().map_or(10, |s| s.banner_timeout_secs);
+    Duration::from_secs(secs.clamp(1, 60))
 }
 
 /// The name Save As offers for a document that has no file yet: `untitled.md` for Markdown,
