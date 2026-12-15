@@ -671,8 +671,18 @@ impl Editor {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
+            .on_mouse_down(MouseButton::Left, {
+                let ed_modal = editor.clone();
+                move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    ed_modal.update(cx, |editor, cx| {
+                        if let Some(p) = &mut editor.settings_panel
+                            && p.open_font_dropdown.take().is_some()
+                        {
+                            cx.notify();
+                        }
+                    });
+                }
             })
             .on_mouse_down(MouseButton::Right, |_: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -751,7 +761,7 @@ impl Editor {
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_start()
+            .items_center()
             .justify_between()
             .gap_2()
             .child(
@@ -966,14 +976,18 @@ impl Editor {
                 .overflow_y_scroll()
                 .track_scroll(&panel.font_dropdown_scroll)
                 .p_1()
-                .mt_1()
                 .rounded(radius)
                 .bg(theme.surface.canvas)
                 .border_1()
                 .border_color(theme.accent)
+                .shadow_md()
+                .occlude()
                 .flex()
                 .flex_col()
                 .gap_0p5()
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                })
                 .on_scroll_wheel(|_: &ScrollWheelEvent, _, cx| {
                     cx.stop_propagation();
                 });
@@ -1065,10 +1079,12 @@ impl Editor {
                 );
             }
 
-            list.into_any_element()
+            gpui::deferred(div().absolute().top_full().right_0().mt_1().child(list))
+                .with_priority(1)
+                .into_any_element()
         });
 
-        let control = div().flex().flex_col().items_end().child(trigger).children(dropdown);
+        let control = div().relative().child(trigger).children(dropdown);
         control.into_any_element()
     }
 
