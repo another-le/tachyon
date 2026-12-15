@@ -824,7 +824,7 @@ impl Editor {
         let Some(path) = self.last_file_prompt.take() else { return };
         self._last_file_timer = None;
         cx.notify();
-        if self.file.is_none() && !self.is_modified() && self.doc.len() == 0 {
+        if self.file.is_none() && !self.is_modified() && self.doc.is_empty() {
             let breaks = self.soft_breaks();
             cx.spawn_in(window, async move |this, cx| {
                 let read_path = path.clone();
@@ -1041,7 +1041,7 @@ impl Editor {
         let target_font = if settings.font_family.trim().is_empty() {
             crate::theme::default_text_font(window)
         } else {
-            gpui::SharedString::from(settings.font_family.trim().to_owned())
+            SharedString::from(settings.font_family.trim().to_owned())
         };
         if target_font != self.theme.text_font {
             self.theme.text_font = target_font;
@@ -1051,7 +1051,7 @@ impl Editor {
         let target_code_font = if settings.code_font_family.trim().is_empty() {
             crate::theme::default_code_font(window)
         } else {
-            gpui::SharedString::from(settings.code_font_family.trim().to_owned())
+            SharedString::from(settings.code_font_family.trim().to_owned())
         };
         if target_code_font != self.theme.code_font {
             self.theme.code_font = target_code_font;

@@ -509,12 +509,9 @@ impl Editor {
 
             let line_edit_offset = block_start + ir.visible_to_source(line_start);
             let ed_line = cx.entity();
-            let line_col = div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(line_el)
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+            let line_col = div().flex_1().min_w_0().overflow_hidden().child(line_el).on_mouse_down(
+                MouseButton::Left,
+                move |event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     ed_line.update(cx, |editor, cx| {
                         editor.mouse_down(
@@ -525,7 +522,8 @@ impl Editor {
                             cx,
                         );
                     });
-                });
+                },
+            );
             body = body.child(
                 div().w_full().flex().flex_row().items_start().child(gutter).child(line_col),
             );

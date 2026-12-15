@@ -882,6 +882,7 @@ impl Editor {
         row.into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn font_dropdown(
         &self,
         which: FontDropdown,
