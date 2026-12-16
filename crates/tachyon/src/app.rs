@@ -307,6 +307,9 @@ pub fn run(cli: Cli, listener: Option<Listener>, mut startup: Startup) {
         if let Some(read) = tachyon_platform::clipboard_text_reader() {
             cx.set_global(tachyon_editor::ClipboardReader(read));
         }
+        if let Some(read_html) = tachyon_platform::clipboard_html_reader() {
+            cx.set_global(tachyon_editor::HtmlClipboardReader(read_html));
+        }
         if !tachyon_platform::has_native_prompts() {
             cx.set_prompt_builder(tachyon_editor::keyboard_prompt);
         }

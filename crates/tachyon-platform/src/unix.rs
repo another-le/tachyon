@@ -161,6 +161,10 @@ pub fn clipboard_text_reader() -> Option<fn() -> Option<String>> {
     None
 }
 
+pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
+    None
+}
+
 /// No tray icon here yet; uninhabited, so no value exists.
 pub enum Tray {}
 

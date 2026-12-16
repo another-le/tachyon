@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Smart HTML-to-Markdown paste (`Ctrl+V` in Markdown mode): copying formatted content from web
+  pages (GitHub, ChatGPT, Notion, blogs, etc.) now reads the Windows `HTML Format` clipboard
+  payload off the UI thread and converts headings, emphasis, links, images, lists/tasks, quotes,
+  fenced code blocks, and GFM tables into Markdown; press `Ctrl+Shift+V` to paste as plain text.
 - Added configurable `banner_timeout_secs` setting (default 10 s, selectable 3 / 5 / 10 / 15 / 30 s
   in Settings → 文件与会话) controlling auto-dismiss duration for transient top banners (startup
   last-file prompt and export completion notice).

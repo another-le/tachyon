@@ -71,6 +71,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        PastePlain,
         Undo,
         Redo,
         Save,
@@ -292,6 +293,7 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
         KeyBinding::new("secondary-x", Cut, c),
         KeyBinding::new("shift-delete", Cut, c),
         KeyBinding::new("secondary-v", Paste, c),
+        KeyBinding::new("secondary-shift-v", PastePlain, c),
         KeyBinding::new("shift-insert", Paste, c),
     ];
 
@@ -2236,19 +2238,51 @@ impl Editor {
             self.replace(self.selection.clone(), "", cx);
         }
     }
-    pub(crate) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_impl(true, window, cx);
+    }
+
+    pub(crate) fn paste_plain(
+        &mut self,
+        _: &PastePlain,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.paste_impl(false, window, cx);
+    }
+
+    fn paste_impl(&mut self, allow_html: bool, _: &mut Window, cx: &mut Context<Self>) {
         // Pasting a query into the find bar edits no text, so view mode lets it through.
         if !self.bar_open() && self.refuse_edit(cx) {
             return;
         }
         self.flush_pending_paste(cx);
+        let convert_html = allow_html
+            && !self.bar_open()
+            && self.doc.mode() == DocMode::Markdown
+            && !self.in_code_block_at(self.head());
+        let html_read = convert_html
+            .then(|| cx.try_global::<HtmlClipboardReader>().map(|reader| reader.0))
+            .flatten();
         if !self.bar_open()
             && let Some(read) = cx.try_global::<ClipboardReader>().map(|reader| reader.0)
         {
-            return self.paste_read_off_thread(read, cx);
+            return self.paste_read_off_thread(read, html_read, cx);
         }
         let started = Instant::now();
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let text = if let Some(read_html) = html_read
+            && let Some(html) = read_html()
+            && crate::html_to_md::should_convert_html(&html)
+        {
+            let md = crate::html_to_md::html_to_markdown(&html);
+            if !md.is_empty() {
+                Some(md)
+            } else {
+                cx.read_from_clipboard().and_then(|item| item.text())
+            }
+        } else {
+            cx.read_from_clipboard().and_then(|item| item.text())
+        };
         self.charge_work("clipboard", started);
         let Some(text) = text else { return };
         if self.bar_open() {
@@ -2270,7 +2304,12 @@ impl Editor {
     /// `claim` races this task against `flush_pending_paste`: whichever moves it off
     /// `CLAIM_IDLE` first is the only one that calls `read` (see the `CLAIM_*` docs above
     /// `PasteText`).
-    fn paste_read_off_thread(&mut self, read: fn() -> Option<String>, cx: &mut Context<Self>) {
+    fn paste_read_off_thread(
+        &mut self,
+        read: fn() -> Option<String>,
+        html_read: Option<fn() -> Option<String>>,
+        cx: &mut Context<Self>,
+    ) {
         self.moved_since_edit = true;
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let claim = Arc::new(AtomicU8::new(CLAIM_IDLE));
@@ -2283,7 +2322,7 @@ impl Editor {
             // it on the UI thread right now: touching the clipboard here too is the two-thread
             // race that used to crash on Windows, so this task does nothing further.
             if won {
-                let _ = sender.send(read());
+                let _ = sender.send(read_paste_payload(read, html_read));
             }
         });
         let task = cx.spawn(async move |this, cx| {
@@ -2294,7 +2333,7 @@ impl Editor {
             }
         });
         self.pending_paste = Some(PendingPaste {
-            text: PasteText::Reading { receiver, read, claim },
+            text: PasteText::Reading { receiver, read, html_read, claim },
             queued: String::new(),
             _task: task,
         });
@@ -2353,12 +2392,16 @@ impl Editor {
         let Some(paste) = self.pending_paste.take() else { return };
         let text: Option<Arc<str>> = match paste.text {
             PasteText::Read(text) => Some(text),
-            PasteText::Reading { receiver, read, claim } => {
+            PasteText::Reading { receiver, read, html_read, claim } => {
                 let started = Instant::now();
                 let won = claim
                     .compare_exchange(CLAIM_IDLE, CLAIM_UI, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok();
-                let text = if won { read() } else { receiver.recv().ok().flatten() };
+                let text = if won {
+                    read_paste_payload(read, html_read)
+                } else {
+                    receiver.recv().ok().flatten()
+                };
                 self.charge_work("clipboard", started);
                 text.map(Into::into)
             }
@@ -3207,6 +3250,7 @@ enum PasteText {
     Reading {
         receiver: std::sync::mpsc::Receiver<Option<String>>,
         read: fn() -> Option<String>,
+        html_read: Option<fn() -> Option<String>>,
         claim: Arc<AtomicU8>,
     },
     Read(Arc<str>),
@@ -3232,6 +3276,30 @@ async fn prepare_paste(this: gpui::WeakEntity<Editor>, text: Arc<str>, cx: &mut 
 pub struct HtmlClipboard(pub fn(&Window, &str, &str) -> bool);
 
 impl gpui::Global for HtmlClipboard {}
+
+/// Reads the clipboard payload for a paste: when `html_read` is provided and returns semantic
+/// web HTML, converts it to Markdown; otherwise falls back to the plain-text reader.
+fn read_paste_payload(
+    read: fn() -> Option<String>,
+    html_read: Option<fn() -> Option<String>>,
+) -> Option<String> {
+    if let Some(read_html) = html_read
+        && let Some(html) = read_html()
+        && crate::html_to_md::should_convert_html(&html)
+    {
+        let md = crate::html_to_md::html_to_markdown(&html);
+        if !md.is_empty() {
+            return Some(md);
+        }
+    }
+    read()
+}
+
+/// Reads the clipboard's HTML fragment off the UI thread (`tachyon_platform::clipboard_html_reader`)
+/// so Markdown paste can convert copied web pages into Markdown without stalling a frame.
+pub struct HtmlClipboardReader(pub fn() -> Option<String>);
+
+impl gpui::Global for HtmlClipboardReader {}
 
 /// Reads the clipboard's text off the UI thread. Set by the application where the platform
 /// allows that (`tachyon_platform::clipboard_text_reader`); without it the clipboard is read

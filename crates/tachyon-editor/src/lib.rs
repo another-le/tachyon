@@ -10,6 +10,7 @@ mod export;
 mod find;
 mod frame_log;
 mod frame_stats;
+mod html_to_md;
 mod json_fold;
 mod links;
 mod lists;
@@ -33,8 +34,8 @@ pub use crate::about::{About, AboutView, AppInfo, open_about};
 pub use crate::backup::{Backups, HotExit, Restored};
 pub use crate::disk::{LoadOutcome, Loaded, load_document, oversized_markdown_notice};
 pub use crate::editor::{
-    ClipboardReader, CloseWindow, Editor, HtmlClipboard, InsertTable, KEY_CONTEXT, OpenNote,
-    OpenPaths, Save, SaveAs, key_bindings, key_bindings_for,
+    ClipboardReader, CloseWindow, Editor, HtmlClipboard, HtmlClipboardReader, InsertTable,
+    KEY_CONTEXT, OpenNote, OpenPaths, Save, SaveAs, key_bindings, key_bindings_for,
 };
 pub use crate::math::MathRenderer;
 pub use crate::mermaid::MermaidRenderer;

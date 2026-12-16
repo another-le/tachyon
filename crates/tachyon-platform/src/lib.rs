@@ -59,6 +59,12 @@ pub fn clipboard_text_reader() -> Option<fn() -> Option<String>> {
     imp::clipboard_text_reader()
 }
 
+/// A function that reads the clipboard's `HTML Format` fragment directly from any thread, so
+/// Markdown paste can convert copied web HTML into Markdown off the UI thread.
+pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
+    imp::clipboard_html_reader()
+}
+
 /// Puts `html` on the clipboard as rich text, with `text` as its plain-text form, for `window`'s
 /// process (Windows: the `HTML Format` and `CF_UNICODETEXT` formats). Returns whether it did;
 /// `false` where rich text is not supported yet (Linux and macOS: GPUI's clipboard is text only).

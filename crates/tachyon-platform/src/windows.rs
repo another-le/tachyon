@@ -390,6 +390,10 @@ pub fn clipboard_text_reader() -> Option<fn() -> Option<String>> {
     Some(read_clipboard_text)
 }
 
+pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
+    Some(read_clipboard_html)
+}
+
 /// `CF_UNICODETEXT`: Windows provides it for any text on the clipboard, converting from the ANSI
 /// formats if needed.
 const CF_UNICODETEXT: u32 = 13;
@@ -474,6 +478,97 @@ fn read_clipboard_text() -> Option<String> {
     // SAFETY: balances the GlobalLock above; `slice` is not used after this.
     unsafe { GlobalUnlock(handle) };
     Some(text)
+}
+
+/// Extracts the HTML fragment from a Windows `HTML Format` (`CF_HTML`) clipboard payload.
+fn extract_cf_html_fragment(raw: &str) -> Option<String> {
+    const START_MARK: &str = "<!--StartFragment-->";
+    const END_MARK: &str = "<!--EndFragment-->";
+    if let Some(s) = raw.find(START_MARK) {
+        let after = &raw[s + START_MARK.len()..];
+        let frag = match after.find(END_MARK) {
+            Some(e) => &after[..e],
+            None => after,
+        };
+        let trimmed = frag.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
+        }
+    }
+    let parse_offset = |prefix: &str| -> Option<usize> {
+        raw.lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .and_then(|v| v.trim().parse::<usize>().ok())
+    };
+    if let (Some(start), Some(end)) =
+        (parse_offset("StartFragment:"), parse_offset("EndFragment:"))
+        && start < end
+        && end <= raw.len()
+        && raw.is_char_boundary(start)
+        && raw.is_char_boundary(end)
+    {
+        let frag = raw[start..end].trim();
+        if !frag.is_empty() {
+            return Some(frag.to_owned());
+        }
+    }
+    None
+}
+
+/// Reads the Windows `HTML Format` clipboard payload (if present) and returns its HTML fragment.
+fn read_clipboard_html() -> Option<String> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: only constructed after OpenClipboard succeeded on this thread.
+            unsafe { CloseClipboard() };
+        }
+    }
+
+    // SAFETY: `wide("HTML Format")` is NUL-terminated.
+    let format = unsafe { RegisterClipboardFormatW(wide("HTML Format").as_ptr()) };
+    if format == 0 {
+        return None;
+    }
+    // Fast lock-free check: skip `OpenClipboard` altogether when no HTML is on the clipboard.
+    // SAFETY: `IsClipboardFormatAvailable` does not require the clipboard to be open.
+    if unsafe { IsClipboardFormatAvailable(format) } == 0 {
+        return None;
+    }
+    let _guard = CLIPBOARD_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !open_clipboard(ptr::null_mut()) {
+        return None;
+    }
+    let _open = Open;
+    // SAFETY: the clipboard is open; the handle stays owned by the clipboard.
+    let handle = unsafe { GetClipboardData(format) };
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: `handle` is a global memory object holding UTF-8 CF_HTML bytes.
+    let data = unsafe { GlobalLock(handle) } as *const u8;
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: as above.
+    let size = unsafe { GlobalSize(handle) };
+    if size == 0 {
+        // SAFETY: balances the GlobalLock above; nothing to read.
+        unsafe { GlobalUnlock(handle) };
+        return None;
+    }
+    // SAFETY: `data` is locked and points at `size` bytes until GlobalUnlock.
+    let slice = unsafe { std::slice::from_raw_parts(data, size) };
+    let len = slice.iter().position(|&b| b == 0).unwrap_or(size);
+    let raw = String::from_utf8_lossy(&slice[..len]).into_owned();
+    // SAFETY: balances the GlobalLock above; `slice` is not used after this.
+    unsafe { GlobalUnlock(handle) };
+    extract_cf_html_fragment(&raw)
 }
 
 /// The `HTML Format` clipboard payload for `fragment`: a header of byte offsets (UTF-8), then the
