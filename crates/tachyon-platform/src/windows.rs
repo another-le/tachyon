@@ -500,8 +500,7 @@ fn extract_cf_html_fragment(raw: &str) -> Option<String> {
             .find_map(|line| line.strip_prefix(prefix))
             .and_then(|v| v.trim().parse::<usize>().ok())
     };
-    if let (Some(start), Some(end)) =
-        (parse_offset("StartFragment:"), parse_offset("EndFragment:"))
+    if let (Some(start), Some(end)) = (parse_offset("StartFragment:"), parse_offset("EndFragment:"))
         && start < end
         && end <= raw.len()
         && raw.is_char_boundary(start)

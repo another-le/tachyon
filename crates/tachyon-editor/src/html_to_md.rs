@@ -111,11 +111,9 @@ fn decode_entities(input: &str) -> String {
                         .and_then(char::from_u32)
                         .map(|c| c.to_string())
                 }
-                _ if entity.starts_with('#') => entity[1..]
-                    .parse::<u32>()
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(|c| c.to_string()),
+                _ if entity.starts_with('#') => {
+                    entity[1..].parse::<u32>().ok().and_then(char::from_u32).map(|c| c.to_string())
+                }
                 _ => None,
             };
             if let Some(s) = decoded {
@@ -188,9 +186,15 @@ fn parse_attrs(raw: &str) -> Vec<(String, String)> {
     attrs
 }
 
+struct OpenElement {
+    tag: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<Node>,
+}
+
 fn parse_html(html: &str) -> Vec<Node> {
-    let mut stack: Vec<(String, Vec<(String, String)>, Vec<Node>)> =
-        vec![(String::new(), Vec::new(), Vec::new())];
+    let mut stack =
+        vec![OpenElement { tag: String::new(), attrs: Vec::new(), children: Vec::new() }];
     let bytes = html.as_bytes();
     let mut i = 0;
 
@@ -233,7 +237,7 @@ fn parse_html(html: &str) -> Vec<Node> {
             if j >= bytes.len() {
                 let text = decode_entities(&html[i..]);
                 if let Some(top) = stack.last_mut() {
-                    top.2.push(Node::Text(text));
+                    top.children.push(Node::Text(text));
                 }
                 break;
             }
@@ -241,14 +245,18 @@ fn parse_html(html: &str) -> Vec<Node> {
             i = j + 1;
             if let Some(rest) = inner.strip_prefix('/') {
                 let tag = rest.trim().to_ascii_lowercase();
-                if let Some(pos) = stack.iter().rposition(|(t, _, _)| t == &tag)
+                if let Some(pos) = stack.iter().rposition(|el| el.tag == tag)
                     && pos > 0
                 {
                     while stack.len() > pos {
-                        if let Some((t, attrs, children)) = stack.pop()
+                        if let Some(el) = stack.pop()
                             && let Some(parent) = stack.last_mut()
                         {
-                            parent.2.push(Node::Element { tag: t, attrs, children });
+                            parent.children.push(Node::Element {
+                                tag: el.tag,
+                                attrs: el.attrs,
+                                children: el.children,
+                            });
                         }
                     }
                 }
@@ -264,10 +272,10 @@ fn parse_html(html: &str) -> Vec<Node> {
                 let attrs = parse_attrs(&trimmed[name_end..]);
                 if self_closing || is_void_tag(&tag) {
                     if let Some(top) = stack.last_mut() {
-                        top.2.push(Node::Element { tag, attrs, children: Vec::new() });
+                        top.children.push(Node::Element { tag, attrs, children: Vec::new() });
                     }
                 } else {
-                    stack.push((tag, attrs, Vec::new()));
+                    stack.push(OpenElement { tag, attrs, children: Vec::new() });
                 }
             }
         } else {
@@ -277,19 +285,23 @@ fn parse_html(html: &str) -> Vec<Node> {
             }
             let text = decode_entities(&html[start..i]);
             if let Some(top) = stack.last_mut() {
-                top.2.push(Node::Text(text));
+                top.children.push(Node::Text(text));
             }
         }
     }
 
     while stack.len() > 1 {
-        if let Some((t, attrs, children)) = stack.pop()
+        if let Some(el) = stack.pop()
             && let Some(parent) = stack.last_mut()
         {
-            parent.2.push(Node::Element { tag: t, attrs, children });
+            parent.children.push(Node::Element {
+                tag: el.tag,
+                attrs: el.attrs,
+                children: el.children,
+            });
         }
     }
-    stack.pop().map(|(_, _, children)| children).unwrap_or_default()
+    stack.pop().map(|el| el.children).unwrap_or_default()
 }
 
 fn collapse_ws(s: &str) -> String {
