@@ -2033,13 +2033,48 @@ fn strip_tex_comments(source: &str) -> String {
     out
 }
 
+fn normalize_math_environments(source: &str) -> String {
+    let mut s = source.to_owned();
+    for (from, to) in [
+        ("\\begin{align*}", "\\begin{aligned}"),
+        ("\\end{align*}", "\\end{aligned}"),
+        ("\\begin{align}", "\\begin{aligned}"),
+        ("\\end{align}", "\\end{aligned}"),
+        ("\\begin{eqnarray*}", "\\begin{aligned}"),
+        ("\\end{eqnarray*}", "\\end{aligned}"),
+        ("\\begin{eqnarray}", "\\begin{aligned}"),
+        ("\\end{eqnarray}", "\\end{aligned}"),
+        ("\\begin{split}", "\\begin{aligned}"),
+        ("\\end{split}", "\\end{aligned}"),
+        ("\\begin{gather*}", "\\begin{gathered}"),
+        ("\\end{gather*}", "\\end{gathered}"),
+        ("\\begin{gather}", "\\begin{gathered}"),
+        ("\\end{gather}", "\\end{gathered}"),
+        ("\\begin{multline*}", "\\begin{gathered}"),
+        ("\\end{multline*}", "\\end{gathered}"),
+        ("\\begin{multline}", "\\begin{gathered}"),
+        ("\\end{multline}", "\\end{gathered}"),
+        ("\\begin{equation*}", ""),
+        ("\\end{equation*}", ""),
+        ("\\begin{equation}", ""),
+        ("\\end{equation}", ""),
+    ] {
+        if s.contains(from) {
+            s = s.replace(from, to);
+        }
+    }
+    s
+}
+
 /// Normalizes common MathJax/KaTeX extensions for `latex-rust`:
 /// - strips `%` line comments, `\notag`/`\nonumber`/`\label{...}`, and `\\[2ex]` spacing args
+/// - maps top-level `align*`/`align`/`gather*`/`equation*`/`split` environments to
+///   `aligned`/`gathered` (supported by `latex-rust`)
 /// - maps `\infin` -> `\infty`, `\exist` -> `\exists`, `\grad` -> `\nabla`, `\degree` -> `^\circ`,
 ///   `\cfrac` -> `\dfrac`, and old TeX font switches (`\rm`, `\bf`, `\it`, `\cal`, `\Bbb`, `\frak`)
 /// - rewrites inline `$...$` inside `\text{...}` and per-row `\tag1`/`\tag{1}` inside `align*`.
 fn normalize_tex_for_svg(source: &str) -> String {
-    let stripped = strip_tex_comments(source);
+    let stripped = normalize_math_environments(&strip_tex_comments(source));
     let source = stripped.as_str();
     let mut out = String::with_capacity(source.len());
     let bytes = source.as_bytes();
