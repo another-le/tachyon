@@ -3009,8 +3009,9 @@ impl Editor {
             let line_end = movement::end(rope, head);
             let line = rope.byte_slice(line_start..line_end).to_string();
             let rel = head.saturating_sub(line_start).min(line.len());
-            let (prefix, rest) = fence_prefix(&line);
+            let (prefix, _) = fence_prefix(&line);
             let prefix_len = prefix.len();
+            let rest = &line[prefix_len..];
             if rel >= prefix_len {
                 let before = &rest[..rel - prefix_len];
                 let after = &rest[rel - prefix_len..];
