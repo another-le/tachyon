@@ -3034,38 +3034,37 @@ impl Editor {
             }
             let mut row = div().w_full().flex().flex_row().flex_wrap().items_center();
             let mut seg_start = visible.start;
-            let build_text_segment = |editor_theme: &Theme,
-                                      seg: Range<usize>,
-                                      cx: &mut Context<Self>|
-             -> AnyElement {
-                let seg_text = &ir.text[seg.clone()];
-                let mut seg_hl: Vec<(Range<usize>, HighlightStyle)> = ir
-                    .runs
-                    .iter()
-                    .filter_map(|run| {
-                        let s = run.range.start.max(seg.start);
-                        let e = run.range.end.min(seg.end);
-                        (s < e).then(|| {
-                            (s - seg.start..e - seg.start, editor_theme.highlight(run.style))
+            let build_text_segment =
+                |editor_theme: &Theme, seg: Range<usize>, cx: &mut Context<Self>| -> AnyElement {
+                    let seg_text = &ir.text[seg.clone()];
+                    let mut seg_hl: Vec<(Range<usize>, HighlightStyle)> = ir
+                        .runs
+                        .iter()
+                        .filter_map(|run| {
+                            let s = run.range.start.max(seg.start);
+                            let e = run.range.end.min(seg.end);
+                            (s < e).then(|| {
+                                (s - seg.start..e - seg.start, editor_theme.highlight(run.style))
+                            })
                         })
-                    })
-                    .collect();
-                for (mark, style) in marks {
-                    let s = mark.start.max(seg.start);
-                    let e = mark.end.min(seg.end);
-                    if s < e {
-                        seg_hl = overlay(seg_hl, s - seg.start..e - seg.start, *style);
+                        .collect();
+                    for (mark, style) in marks {
+                        let s = mark.start.max(seg.start);
+                        let e = mark.end.min(seg.end);
+                        if s < e {
+                            seg_hl = overlay(seg_hl, s - seg.start..e - seg.start, *style);
+                        }
                     }
-                }
-                let styled = StyledText::new(seg_text.to_owned()).with_highlights(seg_hl);
-                let layout = styled.layout().clone();
-                let target = TextTarget::Rendered {
-                    block_start,
-                    visible_base: seg.start,
-                    parsed: Arc::clone(parsed),
+                    let styled = StyledText::new(seg_text.to_owned()).with_highlights(seg_hl);
+                    let layout = styled.layout().clone();
+                    let target = TextTarget::Rendered {
+                        block_start,
+                        visible_base: seg.start,
+                        parsed: Arc::clone(parsed),
+                    };
+                    with_mouse(div().cursor_text().child(styled), layout, target, cx)
+                        .into_any_element()
                 };
-                with_mouse(div().cursor_text().child(styled), layout, target, cx).into_any_element()
-            };
             for (s, e) in math_spans {
                 if seg_start < s {
                     row = row.child(build_text_segment(&self.theme, seg_start..s, cx));

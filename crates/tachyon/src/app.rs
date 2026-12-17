@@ -2075,11 +2075,11 @@ fn normalize_tex_for_svg(source: &str) -> String {
                 continue;
             }
             // Strip `\label{...}`.
-            if source[i..].starts_with("\\label{") {
-                if let Some(close) = source[i + 7..].find('}') {
-                    i += 7 + close + 1;
-                    continue;
-                }
+            if source[i..].starts_with("\\label{")
+                && let Some(close) = source[i + 7..].find('}')
+            {
+                i += 7 + close + 1;
+                continue;
             }
             // Simple command aliases.
             const ALIASES: &[(&str, &str)] = &[
