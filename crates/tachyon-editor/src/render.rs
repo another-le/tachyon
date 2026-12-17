@@ -2282,6 +2282,11 @@ impl Editor {
         let caret_next_char = caret.and_then(|c| text.get(c..)?.chars().next());
         let math_preview_inner =
             (!plain).then(|| Self::display_math_inner(&text).map(str::to_owned)).flatten();
+        let inline_math_preview = if !plain && math_preview_inner.is_none() {
+            caret.and_then(|c| Self::inline_math_at_caret(&text, c).map(str::to_owned))
+        } else {
+            None
+        };
         let styled = StyledText::new(text).with_highlights(highlights);
         let layout = styled.layout().clone();
         let editor = cx.entity();
@@ -2367,6 +2372,24 @@ impl Editor {
                 .child(crate::math::render_live_math_preview(&inner, math_svg, theme, cx))
                 .into_any_element();
         }
+        if let Some(inner) = inline_math_preview {
+            let math_svg = self.math_svg(&inner, cx);
+            let theme = &self.theme;
+            let source_el = with_mouse(element, layout, TextTarget::Raw { base }, cx);
+            return div()
+                .my_1()
+                .px(theme.scaled(RAW_INSET) - px(1.))
+                .py_1()
+                .rounded(theme.radius_small)
+                .border_1()
+                .border_color(theme.border.focus)
+                .bg(theme.surface.raised)
+                .flex()
+                .flex_col()
+                .child(source_el)
+                .child(crate::math::render_live_math_preview(&inner, math_svg, theme, cx))
+                .into_any_element();
+        }
         if !plain {
             // The raw editing card: only Markdown's block-swap shows this (the active block
             // looks editable, distinct from rendered ones). A plain chunk is always "raw", so it
@@ -2423,6 +2446,18 @@ impl Editor {
                 cx,
             )
             .into_any_element();
+        }
+
+        if raw_leaf.is_none()
+            && matches!(parsed.kind, BlockKind::Paragraph)
+            && ir.text.trim_start().starts_with("$$")
+        {
+            let raw = self.doc.buffer().rope().byte_slice(block_start..block_start + block_len);
+            let raw_str = raw.to_string();
+            if let Some(inner) = Self::display_math_inner(&raw_str) {
+                let svg = self.math_svg(inner, cx);
+                return crate::math::render_display_math(inner, svg, &self.theme, block_start, cx);
+            }
         }
 
         // Above `LINE_SPLIT_THRESHOLD`, only a window of lines around the one estimated nearest
@@ -2505,7 +2540,22 @@ impl Editor {
         }
         let mut raw_shown = false;
         let mut prev_line: Option<&LineInfo> = None;
-        for i in win {
+        let wrap_quote =
+            |el: AnyElement, quote: u8, border: gpui::Hsla, pad: Pixels| -> AnyElement {
+            let mut wrapped = el;
+            for _ in 0..quote {
+                wrapped = div()
+                    .w_full()
+                    .border_l_2()
+                    .border_color(border)
+                    .pl(pad)
+                    .child(wrapped)
+                    .into_any_element();
+            }
+            wrapped
+        };
+        let mut i = win.start;
+        while i < win.end {
             let line = &ir.lines[i];
             if let Some(prev) = prev_line
                 && needs_leaf_gap(ir, prev, line)
@@ -2532,6 +2582,7 @@ impl Editor {
                     });
                     column = column.child(self.render_raw(index, range.clone(), code, window, cx));
                 }
+                i += 1;
                 continue;
             }
             let end = ir.lines.get(i + 1).map_or(ir.text.len(), |next| next.start - 1);
@@ -2545,14 +2596,88 @@ impl Editor {
                 let offset = block_start + ir.visible_to_source(line.start);
                 let latex = &ir.text[line.start..end];
                 let svg = self.math_svg(latex, cx);
-                column = column.child(crate::math::render_display_math(
-                    latex,
-                    svg,
-                    &self.theme,
-                    offset,
-                    cx,
-                ));
+                let card = crate::math::render_display_math(latex, svg, &self.theme, offset, cx);
+                let border = self.theme.border.subtle;
+                let pad = self.theme.scaled(px(12.));
+                column = column.child(wrap_quote(card, line.quote, border, pad));
+                i += 1;
                 continue;
+            }
+            // Literal `$$...$$` left unparsed by `pulldown-cmark` (e.g. inside a blockquote right
+            // after `>效果:` with no blank line, or containing `$n$` inside `\text{...}`).
+            let line_str = &ir.text[line.start..end];
+            if line_str.trim() == "$$" {
+                let mut close_idx = None;
+                for j in (i + 1)..win.end {
+                    let jl = &ir.lines[j];
+                    if jl.quote != line.quote {
+                        break;
+                    }
+                    let je = ir.lines.get(j + 1).map_or(ir.text.len(), |next| next.start - 1);
+                    if ir.text[jl.start..je].trim() == "$$" {
+                        close_idx = Some(j);
+                        break;
+                    }
+                }
+                if let Some(j) = close_idx {
+                    let mut latex = String::new();
+                    for k in (i + 1)..j {
+                        let kl = &ir.lines[k];
+                        let ke = ir.lines.get(k + 1).map_or(ir.text.len(), |next| next.start - 1);
+                        if !latex.is_empty() {
+                            latex.push('\n');
+                        }
+                        latex.push_str(&ir.text[kl.start..ke]);
+                    }
+                    let offset = block_start + ir.visible_to_source(line.start);
+                    let svg = self.math_svg(&latex, cx);
+                    let card =
+                        crate::math::render_display_math(&latex, svg, &self.theme, offset, cx);
+                    let border = self.theme.border.subtle;
+                    let pad = self.theme.scaled(px(12.));
+                    column = column.child(wrap_quote(card, line.quote, border, pad));
+                    i = j + 1;
+                    continue;
+                }
+            }
+            if let Some(p1) = line_str.find("$$")
+                && let Some(rel_p2) = line_str[p1 + 2..].rfind("$$")
+            {
+                let p2 = p1 + 2 + rel_p2;
+                let inner = line_str[p1 + 2..p2].trim();
+                if !inner.is_empty() {
+                    let prefix_end = line.start + p1;
+                    if !ir.text[line.start..prefix_end].trim().is_empty() {
+                        column = column.child(self.render_line(
+                            line,
+                            line.start..prefix_end,
+                            &parsed,
+                            block_start,
+                            &marks,
+                            cx,
+                        ));
+                    }
+                    let offset = block_start + ir.visible_to_source(prefix_end);
+                    let svg = self.math_svg(inner, cx);
+                    let card =
+                        crate::math::render_display_math(inner, svg, &self.theme, offset, cx);
+                    let border = self.theme.border.subtle;
+                    let pad = self.theme.scaled(px(12.));
+                    column = column.child(wrap_quote(card, line.quote, border, pad));
+                    let suffix_start = line.start + p2 + 2;
+                    if !ir.text[suffix_start..end].trim().is_empty() {
+                        column = column.child(self.render_line(
+                            line,
+                            suffix_start..end,
+                            &parsed,
+                            block_start,
+                            &marks,
+                            cx,
+                        ));
+                    }
+                    i += 1;
+                    continue;
+                }
             }
             let images = self.line_images_aligned(ir, &(line.start..end), block_start);
             // A line that is just an image shows the image instead of its alt text.
@@ -2570,6 +2695,7 @@ impl Editor {
             for (path, align, offset, _) in images {
                 column = column.child(self.render_image(path, align, offset, cx));
             }
+            i += 1;
         }
         if after > px(0.) {
             column = column.child(div().h(after).w_full());
@@ -2712,7 +2838,7 @@ impl Editor {
     }
 
     fn render_line(
-        &self,
+        &mut self,
         line: &LineInfo,
         visible: Range<usize>,
         parsed: &Arc<ParsedBlock>,
@@ -2720,16 +2846,17 @@ impl Editor {
         marks: &[Mark],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = &self.theme;
+        let border_subtle = self.theme.border.subtle;
+        let surface_code = self.theme.surface.code;
         let content: AnyElement = match line.kind {
             LineKind::Rule => {
-                div().w_full().h(px(1.)).my_3().bg(theme.border.subtle).into_any_element()
+                div().w_full().h(px(1.)).my_3().bg(border_subtle).into_any_element()
             }
             LineKind::TableRow { header } => {
                 // Each cell draws only its right and bottom edges, and the row its left edge (the
                 // header row, always first, also its top): neighboring cells used to draw two
                 // lines side by side, a double-width grid next to 1 px card and field borders.
-                let mut row = div().flex().w_full().border_l_1().border_color(theme.border.subtle);
+                let mut row = div().flex().w_full().border_l_1().border_color(border_subtle);
                 if header {
                     row = row.border_t_1();
                 }
@@ -2737,16 +2864,18 @@ impl Editor {
                 let text = &parsed.ir.text[visible.clone()];
                 for cell in text.split('\t') {
                     let range = cell_start..cell_start + cell.len();
+                    let rendered_cell =
+                        self.rendered_text(range.clone(), parsed, block_start, marks, cx);
                     let mut cell_el = div()
                         .flex_1()
                         .min_w_0()
                         .px_2()
                         .border_r_1()
                         .border_b_1()
-                        .border_color(theme.border.subtle)
-                        .child(self.rendered_text(range.clone(), parsed, block_start, marks, cx));
+                        .border_color(border_subtle)
+                        .child(rendered_cell);
                     if header {
-                        cell_el = cell_el.font_weight(FontWeight::BOLD).bg(theme.surface.code);
+                        cell_el = cell_el.font_weight(FontWeight::BOLD).bg(surface_code);
                     }
                     row = row.child(cell_el);
                     cell_start = range.end + 1;
@@ -2754,13 +2883,9 @@ impl Editor {
                 row.into_any_element()
             }
             kind => {
-                let mut el = div().flex_1().min_w_0().child(self.rendered_text(
-                    visible,
-                    parsed,
-                    block_start,
-                    marks,
-                    cx,
-                ));
+                let rendered_el = self.rendered_text(visible, parsed, block_start, marks, cx);
+                let theme = &self.theme;
+                let mut el = div().flex_1().min_w_0().child(rendered_el);
                 match kind {
                     LineKind::Heading(level) => {
                         let size = theme.heading_sizes[(level.clamp(1, 6) - 1) as usize];
@@ -2789,6 +2914,7 @@ impl Editor {
             }
         };
 
+        let theme = &self.theme;
         let mut row = div().flex().w_full();
         let depth = line.indent.saturating_sub(u8::from(line.marker.is_some()));
         if depth > 0 {
@@ -2876,7 +3002,7 @@ impl Editor {
     /// Rendered text for `visible` (a range of the block's IR text) with
     /// inline styles, selection and click handling.
     fn rendered_text(
-        &self,
+        &mut self,
         visible: Range<usize>,
         parsed: &Arc<ParsedBlock>,
         block_start: usize,
@@ -2885,6 +3011,86 @@ impl Editor {
     ) -> AnyElement {
         let ir = &parsed.ir;
         let text = &ir.text[visible.clone()];
+        let has_inline_math = ir.runs.iter().any(|run| {
+            run.style.contains(tachyon_md::Style::MATH)
+                && !run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                && run.range.start < visible.end
+                && run.range.end > visible.start
+        });
+        if has_inline_math && !text.is_empty() {
+            let mut math_spans: Vec<(usize, usize)> = Vec::new();
+            let mut cursor = visible.start;
+            for run in &ir.runs {
+                if !run.style.contains(tachyon_md::Style::MATH)
+                    || run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                {
+                    continue;
+                }
+                let s = run.range.start.max(visible.start);
+                let e = run.range.end.min(visible.end);
+                if s >= e || s < cursor {
+                    continue;
+                }
+                math_spans.push((s, e));
+                cursor = e;
+            }
+            let mut row = div().w_full().flex().flex_row().flex_wrap().items_center();
+            let mut seg_start = visible.start;
+            let build_text_segment =
+                |editor_theme: &crate::theme::Theme,
+                 seg: Range<usize>,
+                 cx: &mut Context<Self>|
+                 -> AnyElement {
+                    let seg_text = &ir.text[seg.clone()];
+                    let mut seg_hl: Vec<(Range<usize>, HighlightStyle)> = ir
+                        .runs
+                        .iter()
+                        .filter_map(|run| {
+                            let s = run.range.start.max(seg.start);
+                            let e = run.range.end.min(seg.end);
+                            (s < e).then(|| {
+                                (s - seg.start..e - seg.start, editor_theme.highlight(run.style))
+                            })
+                        })
+                        .collect();
+                    for (mark, style) in marks {
+                        let s = mark.start.max(seg.start);
+                        let e = mark.end.min(seg.end);
+                        if s < e {
+                            seg_hl = overlay(seg_hl, s - seg.start..e - seg.start, *style);
+                        }
+                    }
+                    let styled = StyledText::new(seg_text.to_owned()).with_highlights(seg_hl);
+                    let layout = styled.layout().clone();
+                    let target = TextTarget::Rendered {
+                        block_start,
+                        visible_base: seg.start,
+                        parsed: Arc::clone(parsed),
+                    };
+                    with_mouse(div().cursor_text().child(styled), layout, target, cx)
+                        .into_any_element()
+                };
+            for (s, e) in math_spans {
+                if seg_start < s {
+                    row = row.child(build_text_segment(&self.theme, seg_start..s, cx));
+                }
+                let latex = &ir.text[s..e];
+                let svg = self.math_svg(latex, cx);
+                let click_offset = block_start + ir.visible_to_source(s);
+                row = row.child(crate::math::render_inline_math(
+                    latex,
+                    svg,
+                    &self.theme,
+                    click_offset,
+                    cx,
+                ));
+                seg_start = e;
+            }
+            if seg_start < visible.end {
+                row = row.child(build_text_segment(&self.theme, seg_start..visible.end, cx));
+            }
+            return row.into_any_element();
+        }
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = ir
             .runs
             .iter()
@@ -2905,68 +3111,7 @@ impl Editor {
             }
         }
         // An empty line still needs a line box to be visible and clickable.
-        let has_inline_math = ir.runs.iter().any(|run| {
-            run.style.contains(tachyon_md::Style::MATH)
-                && !run.style.contains(tachyon_md::Style::DISPLAY_MATH)
-                && run.range.start < visible.end
-                && run.range.end > visible.start
-        });
-        let shown = if text.is_empty() {
-            " ".to_owned()
-        } else if has_inline_math {
-            let mut out = String::with_capacity(text.len());
-            let mut replacements: Vec<(Range<usize>, usize)> = Vec::new();
-            let mut cursor = 0usize;
-            for run in &ir.runs {
-                if !run.style.contains(tachyon_md::Style::MATH)
-                    || run.style.contains(tachyon_md::Style::DISPLAY_MATH)
-                {
-                    continue;
-                }
-                let s = run.range.start.max(visible.start).saturating_sub(visible.start);
-                let e = run.range.end.min(visible.end).saturating_sub(visible.start);
-                if s >= e || s < cursor {
-                    continue;
-                }
-                out.push_str(&text[cursor..s]);
-                let formatted = crate::math::format_inline_latex(&text[s..e]);
-                replacements.push((s..e, formatted.len()));
-                out.push_str(&formatted);
-                cursor = e;
-            }
-            out.push_str(&text[cursor..]);
-            let remap = |pos: usize, is_end: bool| -> usize {
-                let mut shifted = pos as isize;
-                for (orig, new_len) in &replacements {
-                    if pos >= orig.end {
-                        shifted += *new_len as isize - (orig.end - orig.start) as isize;
-                    } else if pos > orig.start {
-                        // Snap to the replaced math span's boundary (valid UTF-8 boundary).
-                        shifted += if is_end {
-                            *new_len as isize - (pos - orig.start) as isize
-                        } else {
-                            -((pos - orig.start) as isize)
-                        };
-                        break;
-                    } else {
-                        break;
-                    }
-                }
-                shifted.max(0) as usize
-            };
-            let out_len = out.len();
-            highlights = highlights
-                .into_iter()
-                .filter_map(|(r, st)| {
-                    let ns = remap(r.start, false).min(out_len);
-                    let ne = remap(r.end, true).min(out_len);
-                    (ns < ne).then_some((ns..ne, st))
-                })
-                .collect();
-            out
-        } else {
-            text.to_owned()
-        };
+        let shown = if text.is_empty() { " ".to_owned() } else { text.to_owned() };
         let styled = StyledText::new(shown).with_highlights(highlights);
         let layout = styled.layout().clone();
         let target = TextTarget::Rendered {

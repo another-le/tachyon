@@ -8,6 +8,19 @@
 /// when copying plain code; skipping conversion when no semantic Markdown tags appear preserves
 /// the exact plain text for those copies.
 pub(crate) fn should_convert_html(html: &str) -> bool {
+    let lower_hint = html.to_ascii_lowercase();
+    if lower_hint.contains("katex")
+        || lower_hint.contains("application/x-tex")
+        || lower_hint.contains("font-weight:bold")
+        || lower_hint.contains("font-weight: bold")
+        || lower_hint.contains("font-weight:700")
+        || lower_hint.contains("font-weight: 700")
+        || lower_hint.contains("font-style:italic")
+        || lower_hint.contains("font-style: italic")
+        || lower_hint.contains("line-through")
+    {
+        return true;
+    }
     let bytes = html.as_bytes();
     let mut i = 0;
     let mut p_count = 0usize;
@@ -29,7 +42,7 @@ pub(crate) fn should_convert_html(html: &str) -> bool {
             match tag.as_str() {
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "strong" | "b" | "em" | "i" | "u"
                 | "del" | "s" | "strike" | "mark" | "code" | "pre" | "a" | "img" | "ul" | "ol"
-                | "li" | "blockquote" | "table" | "hr" => return true,
+                | "li" | "blockquote" | "table" | "tr" | "td" | "th" | "hr" => return true,
                 "p" => {
                     p_count += 1;
                     if p_count >= 2 {
@@ -100,11 +113,19 @@ fn decode_entities(input: &str) -> String {
                 "gt" => Some(">".to_owned()),
                 "quot" => Some("\"".to_owned()),
                 "apos" | "#39" | "#x27" => Some("'".to_owned()),
-                "nbsp" | "#160" => Some(" ".to_owned()),
+                "nbsp" | "#160" | "ensp" | "emsp" => Some(" ".to_owned()),
                 "mdash" => Some("\u{2014}".to_owned()),
                 "ndash" => Some("\u{2013}".to_owned()),
                 "hellip" => Some("\u{2026}".to_owned()),
                 "copy" => Some("\u{00a9}".to_owned()),
+                "rarr" => Some("\u{2192}".to_owned()),
+                "larr" => Some("\u{2190}".to_owned()),
+                "times" => Some("\u{00d7}".to_owned()),
+                "divide" => Some("\u{00f7}".to_owned()),
+                "plusmn" => Some("\u{00b1}".to_owned()),
+                "le" => Some("\u{2264}".to_owned()),
+                "ge" => Some("\u{2265}".to_owned()),
+                "ne" => Some("\u{2260}".to_owned()),
                 _ if entity.starts_with("#x") || entity.starts_with("#X") => {
                     u32::from_str_radix(&entity[2..], 16)
                         .ok()
@@ -430,6 +451,63 @@ fn ensure_newline(out: &mut String) {
     }
 }
 
+/// Finds a KaTeX `<annotation encoding="application/x-tex">` source string inside `nodes`.
+fn find_katex_tex(nodes: &[Node]) -> Option<String> {
+    for node in nodes {
+        if let Node::Element { tag, children, .. } = node {
+            if tag == "annotation"
+                && node.attr("encoding").is_some_and(|e| e.to_ascii_lowercase().contains("tex"))
+            {
+                let mut tex = String::new();
+                collect_raw_text(children, &mut tex);
+                let trimmed = tex.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_owned());
+                }
+            }
+            if let Some(found) = find_katex_tex(children) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn has_class(node: &Node, needle: &str) -> bool {
+    node.attr("class").is_some_and(|cls| cls.split_whitespace().any(|c| c == needle))
+}
+
+fn style_flags(style: &str) -> (bool, bool, bool, bool) {
+    let lower = style.to_ascii_lowercase();
+    let mut bold = false;
+    let mut italic = false;
+    let mut strike = false;
+    let mut underline = false;
+    for decl in lower.split(';') {
+        let Some((k, v)) = decl.split_once(':') else { continue };
+        let k = k.trim();
+        let v = v.trim();
+        match k {
+            "font-weight" => {
+                if v == "bold" || v == "bolder" || matches!(v, "600" | "700" | "800" | "900") {
+                    bold = true;
+                }
+            }
+            "font-style" if v == "italic" || v == "oblique" => italic = true,
+            "text-decoration" | "text-decoration-line" => {
+                if v.contains("line-through") {
+                    strike = true;
+                }
+                if v.contains("underline") {
+                    underline = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    (bold, italic, strike, underline)
+}
+
 fn find_code_child(nodes: &[Node]) -> Option<&[Node]> {
     for node in nodes {
         if let Node::Element { tag, children, .. } = node {
@@ -581,6 +659,24 @@ fn render_node(node: &Node, out: &mut String, list_depth: usize) {
             if is_skipped_tag(tag) {
                 return;
             }
+            // KaTeX math containers (`<span class="katex">` / `<span class="katex-display">`)
+            // hold both MathML `<annotation encoding="application/x-tex">` and visual HTML spans;
+            // extract the clean LaTeX source so pasted formulas don't duplicate or garble.
+            if (has_class(node, "katex-display") || has_class(node, "katex"))
+                && let Some(tex) = find_katex_tex(children)
+            {
+                if has_class(node, "katex-display") {
+                    ensure_blank_line(out);
+                    out.push_str("$$\n");
+                    out.push_str(&tex);
+                    out.push_str("\n$$\n\n");
+                } else {
+                    out.push('$');
+                    out.push_str(&tex);
+                    out.push('$');
+                }
+                return;
+            }
             match tag.as_str() {
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     let level = (tag.as_bytes()[1] - b'0') as usize;
@@ -721,7 +817,49 @@ fn render_node(node: &Node, out: &mut String, list_depth: usize) {
                 }
                 "ul" => render_list(children, false, list_depth, out),
                 "ol" => render_list(children, true, list_depth, out),
+                "li" => {
+                    // Bare `<li>` copied without its enclosing `<ul>`/`<ol>` wrapper (common when
+                    // selecting a subset of list items in Chromium/Electron). Keep consecutive
+                    // bare items tight (`- A\n- B`).
+                    ensure_newline(out);
+                    render_list(std::slice::from_ref(node), false, list_depth.max(1) - 1, out);
+                }
                 "table" => render_table(children, out),
+                "tr" | "thead" | "tbody" | "tfoot" => {
+                    render_table(std::slice::from_ref(node), out);
+                }
+                "span" => {
+                    let (bold, italic, strike, underline) =
+                        node.attr("style").map_or((false, false, false, false), style_flags);
+                    if bold || italic || strike || underline {
+                        let mut inner = render_inline_children(children);
+                        if underline {
+                            let mut buf = String::new();
+                            wrap_inline("<u>", "</u>", &inner, &mut buf);
+                            inner = buf;
+                        }
+                        if strike {
+                            let mut buf = String::new();
+                            wrap_inline("~~", "~~", &inner, &mut buf);
+                            inner = buf;
+                        }
+                        if italic {
+                            let mut buf = String::new();
+                            wrap_inline("*", "*", &inner, &mut buf);
+                            inner = buf;
+                        }
+                        if bold {
+                            let mut buf = String::new();
+                            wrap_inline("**", "**", &inner, &mut buf);
+                            inner = buf;
+                        }
+                        out.push_str(&inner);
+                    } else {
+                        for child in children {
+                            render_node(child, out, list_depth);
+                        }
+                    }
+                }
                 "div" | "section" | "article" | "main" | "header" | "footer" => {
                     let before = out.len();
                     for child in children {
@@ -803,5 +941,28 @@ mod tests {
         assert!(md.contains("```rust\nfn main() {\n    println!(\"hi\");\n}\n```"), "{md}");
         assert!(!md.contains("Copy"), "button text stripped: {md}");
         assert!(md.contains("| A | B |\n| --- | --- |\n| 1 | 2 |"), "{md}");
+    }
+
+    #[test]
+    fn converts_bare_list_items_without_ul_wrapper() {
+        let html = "<li><strong>初值 = N</strong>，先 <code>wait</code> 后 <code>signal</code></li>\
+                    <li><strong>初值 = 0</strong>，管同步</li>";
+        assert!(should_convert_html(html));
+        let md = html_to_markdown(html);
+        assert!(md.contains("- **初值 = N**，先 `wait` 后 `signal`"), "{md}");
+        assert!(md.contains("- **初值 = 0**，管同步"), "{md}");
+    }
+
+    #[test]
+    fn extracts_katex_latex_and_inline_css_bold_italic() {
+        let html = concat!(
+            "<p><span style=\"font-weight: 700\">公式</span>：",
+            "<span class=\"katex\"><span class=\"katex-mathml\"><math><semantics>",
+            "<annotation encoding=\"application/x-tex\">E = mc^2</annotation>",
+            "</semantics></math></span><span class=\"katex-html\">E=mc2</span></span></p>",
+        );
+        assert!(should_convert_html(html));
+        let md = html_to_markdown(html);
+        assert_eq!(md, "**公式**：$E = mc^2$");
     }
 }

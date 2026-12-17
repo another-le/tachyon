@@ -2007,6 +2007,267 @@ fn render_mermaid(source: &str, dark: bool) -> Result<String, String> {
     })
 }
 
+/// Strips unescaped `% ...` LaTeX line comments while preserving `\%`.
+fn strip_tex_comments(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut cut = line.len();
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'%' {
+                cut = i;
+                break;
+            }
+            i += 1;
+        }
+        out.push_str(&line[..cut]);
+        if cut < line.len() && line.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Normalizes common MathJax/KaTeX extensions for `latex-rust`:
+/// - strips `%` line comments, `\notag`/`\nonumber`/`\label{...}`, and `\\[2ex]` spacing args
+/// - maps `\infin` -> `\infty`, `\exist` -> `\exists`, `\grad` -> `\nabla`, `\degree` -> `^\circ`,
+///   `\cfrac` -> `\dfrac`, and old TeX font switches (`\rm`, `\bf`, `\it`, `\cal`, `\Bbb`, `\frak`)
+/// - rewrites inline `$...$` inside `\text{...}` and per-row `\tag1`/`\tag{1}` inside `align*`.
+fn normalize_tex_for_svg(source: &str) -> String {
+    let stripped = strip_tex_comments(source);
+    let source = stripped.as_str();
+    let mut out = String::with_capacity(source.len());
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Strip optional vertical spacing after `\\` (e.g. `\\[2ex]` -> `\\`).
+        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\\') {
+            out.push_str("\\\\");
+            i += 2;
+            let mut j = i;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'[')
+                && let Some(close) = source[j + 1..].find(']')
+                && close <= 16
+            {
+                i = j + 1 + close + 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            // Strip `\notag` and `\nonumber`.
+            if let Some(cmd) = ["\\notag", "\\nonumber"]
+                .iter()
+                .find(|&&c| {
+                    source[i..].starts_with(c)
+                        && !bytes.get(i + c.len()).is_some_and(u8::is_ascii_alphabetic)
+                })
+                .copied()
+            {
+                i += cmd.len();
+                continue;
+            }
+            // Strip `\label{...}`.
+            if source[i..].starts_with("\\label{") {
+                if let Some(close) = source[i + 7..].find('}') {
+                    i += 7 + close + 1;
+                    continue;
+                }
+            }
+            // Simple command aliases.
+            const ALIASES: &[(&str, &str)] = &[
+                ("\\infin", "\\infty"),
+                ("\\exist", "\\exists"),
+                ("\\grad", "\\nabla"),
+                ("\\degree", "^{\\circ}"),
+                ("\\cfrac", "\\dfrac"),
+                ("\\rm", "\\mathrm"),
+                ("\\bf", "\\mathbf"),
+                ("\\it", "\\mathit"),
+                ("\\mit", "\\mathit"),
+                ("\\sf", "\\mathsf"),
+                ("\\tt", "\\mathtt"),
+                ("\\cal", "\\mathcal"),
+                ("\\Bbb", "\\mathbb"),
+                ("\\frak", "\\mathfrak"),
+                ("\\scr", "\\mathcal"),
+            ];
+            if let Some(&(from, to)) = ALIASES.iter().find(|&&(from, _)| {
+                source[i..].starts_with(from)
+                    && !bytes.get(i + from.len()).is_some_and(u8::is_ascii_alphabetic)
+            }) {
+                // Convert `{\rm d}` -> `\mathrm{d}` when old TeX switch is followed by space+token.
+                let after = i + from.len();
+                if matches!(
+                    from,
+                    "\\rm" | "\\bf" | "\\it" | "\\mit" | "\\sf" | "\\tt" | "\\cal" | "\\Bbb"
+                        | "\\frak" | "\\scr"
+                ) && bytes.get(after) == Some(&b' ')
+                {
+                    let mut j = after + 1;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    if let Some(&b) = bytes.get(j)
+                        && b.is_ascii_alphanumeric()
+                    {
+                        out.push_str(to);
+                        out.push('{');
+                        out.push(b as char);
+                        out.push('}');
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                out.push_str(to);
+                i = after;
+                continue;
+            }
+            // Rewrite per-row `\tag{...}`, `\tag*{...}`, `\tag1`, `\tag*1` (unsupported inside
+            // `latex-rust` `align*` rows) into right-spaced equation labels `\qquad\text{(...)}`.
+            if source[i..].starts_with("\\tag")
+                && !bytes.get(i + 4).is_some_and(u8::is_ascii_alphabetic)
+            {
+                let (starred, mut pos) = if bytes.get(i + 4) == Some(&b'*') {
+                    (true, i + 5)
+                } else {
+                    (false, i + 4)
+                };
+                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                    pos += 1;
+                }
+                if bytes.get(pos) == Some(&b'{') {
+                    let mut depth = 1usize;
+                    let mut j = pos + 1;
+                    while j < bytes.len() && depth > 0 {
+                        if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                            j += 2;
+                            continue;
+                        }
+                        if bytes[j] == b'{' {
+                            depth += 1;
+                        } else if bytes[j] == b'}' {
+                            depth -= 1;
+                        }
+                        j += 1;
+                    }
+                    if depth == 0 {
+                        let label = source[pos + 1..j - 1].trim();
+                        if starred {
+                            out.push_str("\\qquad\\text{");
+                            out.push_str(label);
+                            out.push('}');
+                        } else {
+                            out.push_str("\\qquad\\text{(");
+                            out.push_str(label);
+                            out.push_str(")}");
+                        }
+                        i = j;
+                        continue;
+                    }
+                } else if let Some(&b) = bytes.get(pos)
+                    && b.is_ascii_alphanumeric()
+                {
+                    let label = &source[pos..pos + 1];
+                    if starred {
+                        out.push_str("\\qquad\\text{");
+                        out.push_str(label);
+                        out.push('}');
+                    } else {
+                        out.push_str("\\qquad\\text{(");
+                        out.push_str(label);
+                        out.push_str(")}");
+                    }
+                    i = pos + 1;
+                    continue;
+                }
+            }
+            let cmd = ["\\text{", "\\textrm{", "\\mbox{", "\\hbox{"]
+                .iter()
+                .find(|&&c| source[i..].starts_with(c))
+                .copied();
+            if let Some(cmd) = cmd {
+                let open = i + cmd.len() - 1;
+                let mut depth = 1usize;
+                let mut j = open + 1;
+                while j < bytes.len() && depth > 0 {
+                    if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                        j += 2;
+                        continue;
+                    }
+                    if bytes[j] == b'{' {
+                        depth += 1;
+                    } else if bytes[j] == b'}' {
+                        depth -= 1;
+                    }
+                    j += 1;
+                }
+                if depth == 0 {
+                    let inner = &source[open + 1..j - 1];
+                    if inner.contains('$') {
+                        let cmd_name = &cmd[..cmd.len() - 1];
+                        let mut k = 0;
+                        let ib = inner.as_bytes();
+                        let mut in_math = false;
+                        let mut seg_start = 0;
+                        while k < ib.len() {
+                            if ib[k] == b'\\' && k + 1 < ib.len() {
+                                k += 2;
+                                continue;
+                            }
+                            if ib[k] == b'$' {
+                                let seg = &inner[seg_start..k];
+                                if !seg.is_empty() {
+                                    if in_math {
+                                        out.push(' ');
+                                        out.push_str(seg);
+                                        out.push(' ');
+                                    } else {
+                                        out.push_str(cmd_name);
+                                        out.push('{');
+                                        out.push_str(seg);
+                                        out.push('}');
+                                    }
+                                }
+                                in_math = !in_math;
+                                k += 1;
+                                seg_start = k;
+                                continue;
+                            }
+                            k += 1;
+                        }
+                        let tail = &inner[seg_start..];
+                        if !tail.is_empty() {
+                            if in_math {
+                                out.push(' ');
+                                out.push_str(tail);
+                            } else {
+                                out.push_str(cmd_name);
+                                out.push('{');
+                                out.push_str(tail);
+                                out.push('}');
+                            }
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = source[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// [`tachyon_editor::MathRenderer`]: publication-grade TeX math layout (`latex-rust` with
 /// embedded STIX Two Math outlines) to self-contained SVG, run on the background executor.
 fn render_math(source: &str, dark: bool) -> Result<String, String> {
@@ -2024,7 +2285,8 @@ fn render_math(source: &str, dark: bool) -> Result<String, String> {
     } else {
         latex_rust::Color::rgb(0x17, 0x23, 0x35)
     };
-    latex_rust::latex_to_svg(source, font, &opts).map_err(|e| e.to_string())
+    let normalized = normalize_tex_for_svg(source);
+    latex_rust::latex_to_svg(&normalized, font, &opts).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -2035,6 +2297,24 @@ mod tests {
         origin: point(px(0.), px(0.)),
         size: Size { width: px(1920.), height: px(1080.) },
     };
+
+    #[test]
+    fn render_math_handles_cases_with_inline_dollar_inside_text() {
+        let src = "f(n)=\n\\begin{cases}\nn/2,&\\text{if $n$ is even}\\\\\n\
+                   3n+1,&\\text{if $n$ is odd}\n\\end{cases}";
+        let svg = render_math(src, false).expect("cases with $n$ inside \\text renders to SVG");
+        assert!(svg.contains("<svg"), "{svg}");
+
+        let align_src = "\\begin{align*}\nv+m&=0&\\text{Given}\\tag1\\\\\n\
+                         -w&=-w+0&\\text{additive identity}\\tag2\\\\\n\
+                         -w+0&=-w+(v+w)&\\text{equations $(1)$ and $(2)$}\n\\end{align*}";
+        let align_svg =
+            render_math(align_src, false).expect("align* with per-row \\tag1/\\tag2 renders");
+        assert!(align_svg.contains("<svg"), "{align_svg}");
+
+        let commented = "% comment\n\\lim\\limits_{n\\to\\infin}(1+\\dfrac{1}{n})^n=e";
+        assert!(render_math(commented, false).is_ok());
+    }
     const WIN_SIZE: Size<Pixels> = size(px(900.), px(1000.));
     const BASE: Point<Pixels> = point(px(510.), px(40.));
 

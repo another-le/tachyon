@@ -8,6 +8,24 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Improved LaTeX math compatibility across complex documents: renders `$$...$$` display math inside
+  blockquotes (even immediately after a text line), strips `%` comments / `\notag` / `\label` /
+  `\\[2ex]` row-height args, maps MathJax aliases (`\infin`, `\exist`, `\grad`, `\degree`,
+  `\cfrac`, `\rm`/`\bf`/`\it`/`\cal`/`\Bbb`/`\frak`), supports per-row `\tag1`/`\tag{1}` in
+  `align*` and `$...$` inside `\text{...}`, and falls back to the 2D renderer with system CJK fonts
+  for formulas containing Chinese text.
+- Typing `$$` at the start of a line now immediately expands into a multi-line display math block
+  (`$$\n|\n$$`) with the caret on the middle line and the live formula preview shown below.
+- Fixed switching between Markdown and Source (`Ctrl+Shift+M` / 「源码」) losing the viewport
+  scroll position: `retag_to` now clears the stale rendered range and scrolls directly to the
+  caret's block and line.
+- Upgraded inline math (`$...$`) to render with the same publication-grade STIX Two Math TeX SVG
+  engine (and 2D native fallback) as display math, supporting nested superscripts/subscripts like
+  `$x^{y^z}=(1+e^x)^{-2xy^w}$`, fractions, roots, and sums seamlessly inline.
+- Improved HTML-to-Markdown paste for partial browser/Electron/AI-chat selections: restores
+  enclosing `<ul>`/`<ol>`/`<table>`/`<blockquote>` context for bare `<li>`/`<tr>`/`<td>`
+  fragments, extracts clean `$...$`/`$$...$$` LaTeX from KaTeX formulas without duplication, and
+  supports CSS `font-weight`/`font-style`/`text-decoration` spans (Google Docs / Word / Feishu).
 - Added configurable Auto-Save (`auto_save`, default on; `auto_save_delay_secs`, default 3 s,
   selectable 1 / 3 / 5 / 10 / 30 s in Settings → 文件与会话) that atomically saves modified files
   with an existing path off the UI thread after a typing pause, while skipping unnamed drafts,

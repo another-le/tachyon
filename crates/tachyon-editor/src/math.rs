@@ -119,7 +119,9 @@ impl Editor {
         let render = cx.try_global::<MathRenderer>()?.0;
         let (cleaned, _) = extract_math_tag(latex);
         let source = cleaned.trim();
-        if source.is_empty() {
+        if source.is_empty() || source.chars().any(|c| c as u32 >= 0x2E80) {
+            // STIX Two Math has no CJK glyphs; let the native 2D renderer draw formulas containing
+            // Chinese/Japanese/Korean text using the system font fallback.
             return None;
         }
         let dark = self.theme.dark;
@@ -179,6 +181,7 @@ enum MathNode {
 }
 
 /// Formats inline LaTeX (`$...$`) into clean Unicode mathematical text for inline flow.
+#[allow(dead_code)]
 pub(crate) fn format_inline_latex(src: &str) -> String {
     let nodes = parse_latex(src);
     let mut out = String::with_capacity(src.len());
@@ -441,6 +444,11 @@ fn extract_math_tag(latex: &str) -> (String, Option<String>) {
     let bytes = latex.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        // Multi-row environments with multiple `\tag`s (e.g. `\tag1` and `\tag2` on separate
+        // rows of `align*`) are left for the TeX normalizer to render per-row.
+        if latex.matches("\\tag").count() > 1 {
+            return (latex.to_owned(), None);
+        }
         if bytes[i..].starts_with(b"\\tag") {
             let after_cmd = i + 4;
             let (starred, mut pos) = if bytes.get(after_cmd) == Some(&b'*') {
@@ -478,11 +486,64 @@ fn extract_math_tag(latex: &str) -> (String, Option<String>) {
                     body.push_str(&latex[j..]);
                     return (body, Some(formatted));
                 }
+            } else if let Some(&b) = bytes.get(pos)
+                && b.is_ascii_alphanumeric()
+            {
+                let raw_tag = &latex[pos..pos + 1];
+                let formatted = if starred { raw_tag.to_owned() } else { format!("({raw_tag})") };
+                let mut body = String::with_capacity(latex.len());
+                body.push_str(&latex[..i]);
+                body.push_str(&latex[pos + 1..]);
+                return (body, Some(formatted));
             }
         }
         i += latex[i..].chars().next().map_or(1, char::len_utf8);
     }
     (latex.to_owned(), None)
+}
+
+/// Renders an inline math span (`$...$`) using the same publication-grade STIX Two Math TeX SVG
+/// engine (`MathSvg::Ready`) as display math, scaled harmoniously for inline prose, with a native
+/// 2D layout fallback while pending or on malformed input.
+pub(crate) fn render_inline_math(
+    latex: &str,
+    svg: Option<MathSvg>,
+    theme: &Theme,
+    offset: usize,
+    cx: &mut Context<Editor>,
+) -> AnyElement {
+    const INLINE_SVG_SCALE: f32 = 0.78;
+    let body = if let Some(MathSvg::Ready(image, shown)) = svg {
+        let w = shown.width * theme.zoom * INLINE_SVG_SCALE;
+        let h = shown.height * theme.zoom * INLINE_SVG_SCALE;
+        img(image).w(w).h(h).object_fit(ObjectFit::Contain).into_any_element()
+    } else {
+        let nodes = parse_latex(latex.trim());
+        let base_sz = theme.text_size * 1.05;
+        if nodes.is_empty() {
+            div().text_color(theme.text.muted).child(latex.to_owned()).into_any_element()
+        } else {
+            render_seq(&nodes, theme, base_sz, false, false)
+        }
+    };
+    let editor = cx.entity();
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(2.))
+        .font_family("Times New Roman")
+        .line_height(gpui::relative(1.1))
+        .cursor_pointer()
+        .text_color(theme.text.primary)
+        .child(body)
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            editor.update(cx, |editor, cx| {
+                editor.mouse_down(offset, event.modifiers, event.click_count, window, cx);
+            });
+        })
+        .into_any_element()
 }
 
 /// Renders a display math block (`$$...$$`) as a centered formula card: uses the publication-grade
@@ -712,6 +773,41 @@ impl Editor {
         let trimmed = raw.trim();
         let inner = trimmed.strip_prefix("$$")?.strip_suffix("$$")?;
         Some(inner)
+    }
+
+    /// If `caret` (byte offset into `raw`) sits inside a single-line inline math span `$...$`
+    /// (excluding `$$...$$`), returns the inner LaTeX slice so a live preview can render below.
+    pub(crate) fn inline_math_at_caret(raw: &str, caret: usize) -> Option<&str> {
+        let caret = caret.min(raw.len());
+        let line_start = raw[..caret].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = raw[caret..].find('\n').map_or(raw.len(), |i| caret + i);
+        let line = &raw[line_start..line_end];
+        let rel = caret - line_start;
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut open: Option<usize> = None;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'$' {
+                if bytes.get(i + 1) == Some(&b'$') {
+                    // Skip `$$` delimiter.
+                    i += 2;
+                    continue;
+                }
+                if let Some(start) = open.take() {
+                    if rel > start && rel <= i {
+                        return Some(&line[start + 1..i]);
+                    }
+                } else {
+                    open = Some(i);
+                }
+            }
+            i += 1;
+        }
+        None
     }
 
     /// Detects an active `\prefix` command being typed inside `$...$` or `$$...$$`.
@@ -2052,5 +2148,8 @@ mod tests {
         assert_eq!(maxwell.len(), 1);
         let inline = format_inline_latex(r"\oiint_{\partial\Omega} \varPhi");
         assert!(inline.contains('\u{222f}') && inline.contains('\u{03a6}'));
+        assert_eq!(Editor::inline_math_at_caret("see $x^{y^z}$ here", 8), Some("x^{y^z}"));
+        assert_eq!(Editor::inline_math_at_caret("see $x^{y^z}$ here", 2), None);
+        assert_eq!(Editor::inline_math_at_caret("see $$x^2$$ here", 7), None);
     }
 }

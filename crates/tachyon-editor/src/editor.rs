@@ -2652,12 +2652,14 @@ impl Editor {
         self.editing = !self.locked;
         self.notice = None;
         self.list.reset(self.doc.blocks().len());
+        self.rendered = 0..0;
         self.outline_follow_scroll = false;
         self.outline_skip_scroll_sync = false;
         self.reset_outline_fold();
         self.update_active();
         self.reparse(0, cx);
         self.move_to(caret, false, cx);
+        self.scroll_to_caret();
     }
 
     /// After a save under a new name: switches the document's mode if the new extension calls
@@ -3143,6 +3145,29 @@ impl Editor {
                 // single backtick rather than auto-pairing into 4 backticks (`text```|``).
                 if prev == Some('`') && next != Some('`') {
                     return false;
+                }
+            }
+        }
+        // At the start of a line outside a code block, typing `$` a second time inside `$|$`
+        // immediately expands into a multi-line display math block (`$$\n|\n$$`) so the live
+        // formula preview appears right below as the user types (Typora-style).
+        if ch == '$' && !in_code_block {
+            let line_start = movement::home(rope, head);
+            let line_end = movement::end(rope, head);
+            let line = rope.byte_slice(line_start..line_end).to_string();
+            let rel = head.saturating_sub(line_start).min(line.len());
+            let (prefix, _) = fence_prefix(&line);
+            let prefix_len = prefix.len();
+            let rest = &line[prefix_len..];
+            if rel >= prefix_len {
+                let before = &rest[..rel - prefix_len];
+                let after = &rest[rel - prefix_len..];
+                if before == "$" && after.trim_end() == "$" {
+                    let insert = format!("$\n{prefix}\n{prefix}$");
+                    let caret = head + 2 + prefix_len;
+                    self.replace(head..head, &insert, cx);
+                    self.move_to(caret, false, cx);
+                    return true;
                 }
             }
         }

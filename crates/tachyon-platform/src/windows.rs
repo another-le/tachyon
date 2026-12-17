@@ -480,11 +480,62 @@ fn read_clipboard_text() -> Option<String> {
     Some(text)
 }
 
+/// Checks whether `frag` starts with an opening tag named `tag` (case-insensitive).
+fn starts_with_tag(frag: &str, tag: &str) -> bool {
+    let trimmed = frag.trim_start();
+    let bytes = trimmed.as_bytes();
+    let n = tag.len();
+    bytes.len() > n
+        && bytes[0] == b'<'
+        && trimmed[1..1 + n].eq_ignore_ascii_case(tag)
+        && bytes.get(1 + n).is_some_and(|&b| b == b'>' || b.is_ascii_whitespace())
+}
+
+/// Returns the byte position of the last unclosed `<tag` in `lower_before`, if any.
+fn unclosed_tag_pos(lower_before: &str, tag: &str) -> Option<usize> {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let pos = lower_before.rfind(&open)?;
+    let end = lower_before.rfind(&close);
+    end.is_none_or(|e| e < pos).then_some(pos)
+}
+
+/// Restores enclosing list (`<ul>`/`<ol>`), table (`<table>`/`<tr>`), or `<blockquote>` wrappers
+/// when Chromium/Electron places `<!--StartFragment-->` inside a container element.
+fn restore_fragment_context(before_start: &str, frag: &str) -> String {
+    let lower = before_start.to_ascii_lowercase();
+    if starts_with_tag(frag, "li") {
+        let open_ol = unclosed_tag_pos(&lower, "ol");
+        let open_ul = unclosed_tag_pos(&lower, "ul");
+        return match (open_ol, open_ul) {
+            (Some(o), Some(u)) if o > u => format!("<ol>{frag}</ol>"),
+            (Some(_), None) => format!("<ol>{frag}</ol>"),
+            (_, Some(_)) => format!("<ul>{frag}</ul>"),
+            (None, None) => frag.to_owned(),
+        };
+    }
+    if starts_with_tag(frag, "tr")
+        || starts_with_tag(frag, "thead")
+        || starts_with_tag(frag, "tbody")
+        || starts_with_tag(frag, "tfoot")
+    {
+        return format!("<table>{frag}</table>");
+    }
+    if starts_with_tag(frag, "td") || starts_with_tag(frag, "th") {
+        return format!("<table><tr>{frag}</tr></table>");
+    }
+    if unclosed_tag_pos(&lower, "blockquote").is_some() && !starts_with_tag(frag, "blockquote") {
+        return format!("<blockquote>{frag}</blockquote>");
+    }
+    frag.to_owned()
+}
+
 /// Extracts the HTML fragment from a Windows `HTML Format` (`CF_HTML`) clipboard payload.
 fn extract_cf_html_fragment(raw: &str) -> Option<String> {
     const START_MARK: &str = "<!--StartFragment-->";
     const END_MARK: &str = "<!--EndFragment-->";
     if let Some(s) = raw.find(START_MARK) {
+        let before = &raw[..s];
         let after = &raw[s + START_MARK.len()..];
         let frag = match after.find(END_MARK) {
             Some(e) => &after[..e],
@@ -492,7 +543,7 @@ fn extract_cf_html_fragment(raw: &str) -> Option<String> {
         };
         let trimmed = frag.trim();
         if !trimmed.is_empty() {
-            return Some(trimmed.to_owned());
+            return Some(restore_fragment_context(before, trimmed));
         }
     }
     let parse_offset = |prefix: &str| -> Option<usize> {
@@ -508,7 +559,7 @@ fn extract_cf_html_fragment(raw: &str) -> Option<String> {
     {
         let frag = raw[start..end].trim();
         if !frag.is_empty() {
-            return Some(frag.to_owned());
+            return Some(restore_fragment_context(&raw[..start], frag));
         }
     }
     None
