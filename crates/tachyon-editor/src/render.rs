@@ -2542,18 +2542,18 @@ impl Editor {
         let mut prev_line: Option<&LineInfo> = None;
         let wrap_quote =
             |el: AnyElement, quote: u8, border: gpui::Hsla, pad: Pixels| -> AnyElement {
-            let mut wrapped = el;
-            for _ in 0..quote {
-                wrapped = div()
-                    .w_full()
-                    .border_l_2()
-                    .border_color(border)
-                    .pl(pad)
-                    .child(wrapped)
-                    .into_any_element();
-            }
-            wrapped
-        };
+                let mut wrapped = el;
+                for _ in 0..quote {
+                    wrapped = div()
+                        .w_full()
+                        .border_l_2()
+                        .border_color(border)
+                        .pl(pad)
+                        .child(wrapped)
+                        .into_any_element();
+                }
+                wrapped
+            };
         let mut i = win.start;
         while i < win.end {
             let line = &ir.lines[i];
@@ -2849,9 +2849,7 @@ impl Editor {
         let border_subtle = self.theme.border.subtle;
         let surface_code = self.theme.surface.code;
         let content: AnyElement = match line.kind {
-            LineKind::Rule => {
-                div().w_full().h(px(1.)).my_3().bg(border_subtle).into_any_element()
-            }
+            LineKind::Rule => div().w_full().h(px(1.)).my_3().bg(border_subtle).into_any_element(),
             LineKind::TableRow { header } => {
                 // Each cell draws only its right and bottom edges, and the row its left edge (the
                 // header row, always first, also its top): neighboring cells used to draw two
@@ -3036,40 +3034,38 @@ impl Editor {
             }
             let mut row = div().w_full().flex().flex_row().flex_wrap().items_center();
             let mut seg_start = visible.start;
-            let build_text_segment =
-                |editor_theme: &crate::theme::Theme,
-                 seg: Range<usize>,
-                 cx: &mut Context<Self>|
-                 -> AnyElement {
-                    let seg_text = &ir.text[seg.clone()];
-                    let mut seg_hl: Vec<(Range<usize>, HighlightStyle)> = ir
-                        .runs
-                        .iter()
-                        .filter_map(|run| {
-                            let s = run.range.start.max(seg.start);
-                            let e = run.range.end.min(seg.end);
-                            (s < e).then(|| {
-                                (s - seg.start..e - seg.start, editor_theme.highlight(run.style))
-                            })
+            let build_text_segment = |editor_theme: &Theme,
+                                      seg: Range<usize>,
+                                      cx: &mut Context<Self>|
+             -> AnyElement {
+                let seg_text = &ir.text[seg.clone()];
+                let mut seg_hl: Vec<(Range<usize>, HighlightStyle)> = ir
+                    .runs
+                    .iter()
+                    .filter_map(|run| {
+                        let s = run.range.start.max(seg.start);
+                        let e = run.range.end.min(seg.end);
+                        (s < e).then(|| {
+                            (s - seg.start..e - seg.start, editor_theme.highlight(run.style))
                         })
-                        .collect();
-                    for (mark, style) in marks {
-                        let s = mark.start.max(seg.start);
-                        let e = mark.end.min(seg.end);
-                        if s < e {
-                            seg_hl = overlay(seg_hl, s - seg.start..e - seg.start, *style);
-                        }
+                    })
+                    .collect();
+                for (mark, style) in marks {
+                    let s = mark.start.max(seg.start);
+                    let e = mark.end.min(seg.end);
+                    if s < e {
+                        seg_hl = overlay(seg_hl, s - seg.start..e - seg.start, *style);
                     }
-                    let styled = StyledText::new(seg_text.to_owned()).with_highlights(seg_hl);
-                    let layout = styled.layout().clone();
-                    let target = TextTarget::Rendered {
-                        block_start,
-                        visible_base: seg.start,
-                        parsed: Arc::clone(parsed),
-                    };
-                    with_mouse(div().cursor_text().child(styled), layout, target, cx)
-                        .into_any_element()
+                }
+                let styled = StyledText::new(seg_text.to_owned()).with_highlights(seg_hl);
+                let layout = styled.layout().clone();
+                let target = TextTarget::Rendered {
+                    block_start,
+                    visible_base: seg.start,
+                    parsed: Arc::clone(parsed),
                 };
+                with_mouse(div().cursor_text().child(styled), layout, target, cx).into_any_element()
+            };
             for (s, e) in math_spans {
                 if seg_start < s {
                     row = row.child(build_text_segment(&self.theme, seg_start..s, cx));

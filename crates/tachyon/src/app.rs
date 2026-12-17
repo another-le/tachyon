@@ -2107,8 +2107,16 @@ fn normalize_tex_for_svg(source: &str) -> String {
                 let after = i + from.len();
                 if matches!(
                     from,
-                    "\\rm" | "\\bf" | "\\it" | "\\mit" | "\\sf" | "\\tt" | "\\cal" | "\\Bbb"
-                        | "\\frak" | "\\scr"
+                    "\\rm"
+                        | "\\bf"
+                        | "\\it"
+                        | "\\mit"
+                        | "\\sf"
+                        | "\\tt"
+                        | "\\cal"
+                        | "\\Bbb"
+                        | "\\frak"
+                        | "\\scr"
                 ) && bytes.get(after) == Some(&b' ')
                 {
                     let mut j = after + 1;
@@ -2135,11 +2143,8 @@ fn normalize_tex_for_svg(source: &str) -> String {
             if source[i..].starts_with("\\tag")
                 && !bytes.get(i + 4).is_some_and(u8::is_ascii_alphabetic)
             {
-                let (starred, mut pos) = if bytes.get(i + 4) == Some(&b'*') {
-                    (true, i + 5)
-                } else {
-                    (false, i + 4)
-                };
+                let (starred, mut pos) =
+                    if bytes.get(i + 4) == Some(&b'*') { (true, i + 5) } else { (false, i + 4) };
                 while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
                     pos += 1;
                 }
