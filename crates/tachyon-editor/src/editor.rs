@@ -2998,16 +2998,41 @@ impl Editor {
         let next = next_char_at(rope, head);
         let next2 = next.and_then(|c| next_char_at(rope, head + c.len_utf8()));
 
-        // Typing a 3rd backtick inside `` ``|`` `` turns it into `` ```| `` for a code fence
-        // (checked before `in_code_block_at` because 4 backticks already parse as a code block).
-        if ch == '`'
-            && prev == Some('`')
-            && prev2 == Some('`')
-            && next == Some('`')
-            && next2 == Some('`')
-        {
-            self.replace(head..head + 2, "`", cx);
-            return true;
+        // At the start of a line (optional indentation / `>` quote prefix), typing `` ` `` three
+        // times must never leave an unclosed 3+ backtick fence (which would swallow every block
+        // below it in CommonMark and snap the viewport up):
+        //   1st `` ` `` -> `` `|` ``  (2 backticks, not a fence)
+        //   2nd `` ` `` -> `` ``| ``  (still 2 backticks, not a 4-backtick unclosed fence)
+        //   3rd `` ` `` -> `` ```|\n{prefix}``` `` (closed immediately on the next line)
+        if ch == '`' {
+            let line_start = movement::home(rope, head);
+            let line_end = movement::end(rope, head);
+            let line = rope.byte_slice(line_start..line_end).to_string();
+            let rel = head.saturating_sub(line_start).min(line.len());
+            let (prefix, rest) = fence_prefix(&line);
+            let prefix_len = prefix.len();
+            if rel >= prefix_len {
+                let before = &rest[..rel - prefix_len];
+                let after = &rest[rel - prefix_len..];
+                if before == "`" && after.trim_end() == "`" {
+                    // 2nd backtick at line start: collapse `` `|` `` to `` ``| `` (not 4 ticks).
+                    self.replace(head..head + 1, "`", cx);
+                    return true;
+                }
+                if before == "``" && after.trim().is_empty() {
+                    // 3rd backtick at line start: open and immediately close the fence on the next
+                    // line so blocks below are never swallowed and the scroll position stays put.
+                    let insert = format!("`\n{prefix}```");
+                    self.replace(head..head, &insert, cx);
+                    self.move_to(head + 1, false, cx);
+                    return true;
+                }
+            }
+            // Fallback for mid-line `` ``|`` `` + `` ` `` -> `` ```| ``.
+            if prev == Some('`') && prev2 == Some('`') && next == Some('`') && next2 == Some('`') {
+                self.replace(head..head + 2, "`", cx);
+                return true;
+            }
         }
         if self.in_code_block_at(head) {
             // Inside fenced code blocks, pair code brackets and quotes (`()`, `[]`, `{}`, `""`,

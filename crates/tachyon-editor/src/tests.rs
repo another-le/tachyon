@@ -4314,13 +4314,22 @@ fn markdown_auto_pairing_works_and_respects_setting(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "");
 
-    // Three backticks seamlessly open a fenced code block without extra trailing backticks.
+    // Three backticks at line start open AND immediately close a fenced code block (never
+    // producing an unclosed 3/4-backtick fence that swallows blocks below and jumps the scroll).
     cx.simulate_input("`");
+    assert_eq!(text(&editor, cx), "``");
     cx.simulate_input("`");
+    assert_eq!(text(&editor, cx), "``");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 2);
     cx.simulate_input("`");
     cx.run_until_parked();
-    assert_eq!(text(&editor, cx), "```");
+    assert_eq!(text(&editor, cx), "```\n```");
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 3);
+    cx.simulate_input("rust");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "```rust\n\n```");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 8);
 
     // Disabling `auto_pair_markdown` turns off both empty-selection pairing and selection wrapping.
     let (editor, cx) = open("hello", cx);

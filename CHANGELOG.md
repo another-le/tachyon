@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Fixed viewport jumping upward when typing a fenced code block (` ``` `) in the middle of a
+  document: the 2nd backtick at line start no longer produces an unclosed 4-backtick fence, and
+  the 3rd backtick immediately inserts the matching closing ` ``` ` on the next line so blocks
+  below are never swallowed.
 - Smart HTML-to-Markdown paste (`Ctrl+V` in Markdown mode): copying formatted content from web
   pages (GitHub, ChatGPT, Notion, blogs, etc.) now reads the Windows `HTML Format` clipboard
   payload off the UI thread and converts headings, emphasis, links, images, lists/tasks, quotes,
