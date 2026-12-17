@@ -2436,7 +2436,7 @@ fn rewrite_tex_over(source: &str) -> String {
             i = next_i;
             continue;
         }
-        let ch = source[i..].chars().next().unwrap();
+        let Some(ch) = source[i..].chars().next() else { break };
         out.push(ch);
         i += ch.len_utf8();
     }
