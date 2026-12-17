@@ -119,9 +119,13 @@ impl Editor {
         let render = cx.try_global::<MathRenderer>()?.0;
         let (cleaned, _) = extract_math_tag(latex);
         let source = cleaned.trim();
-        if source.is_empty() || source.chars().any(|c| c as u32 >= 0x2E80) {
-            // STIX Two Math has no CJK glyphs; let the native 2D renderer draw formulas containing
-            // Chinese/Japanese/Korean text using the system font fallback.
+        if source.is_empty()
+            || source.chars().any(|c| c as u32 >= 0x2E80)
+            || source.contains("\\color{")
+            || source.contains("\\textcolor{")
+        {
+            // STIX Two Math has no CJK glyphs and `latex-rust` does not render `\color{...}{...}`;
+            // let the native 2D renderer draw these with system font fallback and GPUI colors.
             return None;
         }
         let dark = self.theme.dark;
@@ -178,6 +182,9 @@ enum MathNode {
     Underline(Vec<MathNode>),
     Matrix { left: &'static str, right: &'static str, aligned: bool, rows: Vec<Vec<Vec<MathNode>>> },
     Styled { bold: bool, upright: bool, body: Vec<MathNode> },
+    Colored(gpui::Hsla, Vec<MathNode>),
+    Boxed(Vec<MathNode>),
+    Overset { top: Vec<MathNode>, base: Vec<MathNode> },
 }
 
 /// Formats inline LaTeX (`$...$`) into clean Unicode mathematical text for inline flow.
@@ -317,7 +324,15 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
             }
             out.push_str(right);
         }
-        MathNode::Styled { body, .. } => render_inline_nodes(body, out),
+        MathNode::Styled { body, .. }
+        | MathNode::Colored(_, body)
+        | MathNode::Boxed(body) => render_inline_nodes(body, out),
+        MathNode::Overset { top, base } => {
+            render_inline_nodes(base, out);
+            out.push('(');
+            render_inline_nodes(top, out);
+            out.push(')');
+        }
     }
 }
 
@@ -787,6 +802,33 @@ impl Editor {
         let mut i = 0;
         let mut open: Option<usize> = None;
         while i < bytes.len() {
+            if bytes[i] == b'`' && open.is_none() {
+                let tick_start = i;
+                while i < bytes.len() && bytes[i] == b'`' {
+                    i += 1;
+                }
+                let tick_len = i - tick_start;
+                // Skip until matching backtick run (inline code span).
+                let mut found = false;
+                while i < bytes.len() {
+                    if bytes[i] == b'`' {
+                        let close_start = i;
+                        while i < bytes.len() && bytes[i] == b'`' {
+                            i += 1;
+                        }
+                        if i - close_start == tick_len {
+                            found = true;
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                if !found {
+                    break;
+                }
+                continue;
+            }
             if bytes[i] == b'\\' {
                 i += 2;
                 continue;
@@ -822,6 +864,9 @@ impl Editor {
             return None;
         }
         let head = self.head();
+        if self.in_code_block_at(head) {
+            return None;
+        }
         let block_idx = self.active_block()?;
         let block_range = self.doc.block_range(block_idx);
         let block_text = self.doc.buffer().rope().byte_slice(block_range.clone()).to_string();
@@ -1548,7 +1593,70 @@ fn render_node(
         MathNode::Styled { bold: b, upright: u, body } => {
             render_seq(body, theme, size, bold || *b, upright || *u)
         }
+        MathNode::Colored(c, body) => {
+            let mut tinted = theme.clone();
+            tinted.text.primary = *c;
+            render_seq(body, &tinted, size, bold, upright)
+        }
+        MathNode::Boxed(body) => div()
+            .px_1()
+            .py_0p5()
+            .border_1()
+            .border_color(color)
+            .child(render_seq(body, theme, size, bold, upright))
+            .into_any_element(),
+        MathNode::Overset { top, base } => {
+            let top_sz = (size * 0.65).max(px(9.));
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(render_seq(top, theme, top_sz, bold, upright))
+                .child(render_seq(base, theme, size, bold, upright))
+                .into_any_element()
+        }
     }
+}
+
+fn parse_css_color(spec: &str) -> Option<gpui::Hsla> {
+    let s = spec.trim();
+    if let Some(hex) = s.strip_prefix('#') {
+        let val = match hex.len() {
+            3 => {
+                let b = hex.as_bytes();
+                let r = u32::from_str_radix(std::str::from_utf8(&[b[0], b[0]]).ok()?, 16).ok()?;
+                let g = u32::from_str_radix(std::str::from_utf8(&[b[1], b[1]]).ok()?, 16).ok()?;
+                let bl = u32::from_str_radix(std::str::from_utf8(&[b[2], b[2]]).ok()?, 16).ok()?;
+                (r << 16) | (g << 8) | bl
+            }
+            6 => u32::from_str_radix(hex, 16).ok()?,
+            _ => return None,
+        };
+        return Some(gpui::rgb(val).into());
+    }
+    let val = match s.to_ascii_lowercase().as_str() {
+        "black" => 0x000000,
+        "grey" | "gray" => 0x808080,
+        "silver" => 0xC0C0C0,
+        "white" => 0xFFFFFF,
+        "maroon" => 0x800000,
+        "red" => 0xFF0000,
+        "yellow" => 0xFFFF00,
+        "lime" => 0x00FF00,
+        "olive" => 0x808000,
+        "green" => 0x008000,
+        "teal" => 0x008080,
+        "aqua" | "cyan" => 0x00FFFF,
+        "blue" => 0x0000FF,
+        "navy" => 0x000080,
+        "purple" => 0x800080,
+        "fuchsia" | "magenta" => 0xFF00FF,
+        "orange" => 0xFFA500,
+        "brown" => 0xA52A2A,
+        "pink" => 0xFFC0CB,
+        _ => return None,
+    };
+    Some(gpui::rgb(val).into())
 }
 
 // ---------------------------------------------------------------------------
@@ -1847,6 +1955,38 @@ impl<'a> MathParser<'a> {
             "ddot" => {
                 Some(MathNode::Accent { glyph: "\u{00a8}", overbar: false, body: self.parse_arg() })
             }
+            "color" | "textcolor" => {
+                let spec = self.parse_raw_braced();
+                let body = self.parse_arg();
+                if let Some(c) = parse_css_color(&spec) {
+                    Some(MathNode::Colored(c, body))
+                } else {
+                    Some(MathNode::Delim { left: String::new(), right: String::new(), body })
+                }
+            }
+            "fbox" | "boxed" => Some(MathNode::Boxed(self.parse_arg())),
+            "xlongequal" => Some(MathNode::Overset {
+                top: self.parse_arg(),
+                base: vec![MathNode::Op("=".to_owned())],
+            }),
+            "overset" => {
+                let top = self.parse_arg();
+                let base = self.parse_arg();
+                Some(MathNode::Overset { top, base })
+            }
+            "pmod" => {
+                let mut body = vec![MathNode::Text("mod ".to_owned())];
+                body.extend(self.parse_arg());
+                Some(MathNode::Delim { left: "(".to_owned(), right: ")".to_owned(), body })
+            }
+            "bmod" => Some(MathNode::Op("mod".to_owned())),
+            "middle" => Some(MathNode::Text(self.parse_delimiter())),
+            "LaTeX" => Some(MathNode::Text("LaTeX".to_owned())),
+            "overparen" => {
+                Some(MathNode::Accent { glyph: "\u{2322}", overbar: false, body: self.parse_arg() })
+            }
+            "LARGE" | "Large" | "large" | "small" | "normalsize" | "tiny" | "scriptsize"
+            | "footnotesize" | "huge" | "Huge" => Some(MathNode::Space(0.0)),
             "quad" => Some(MathNode::Space(0.9)),
             "qquad" => Some(MathNode::Space(1.8)),
             "limits" | "nolimits" | "displaystyle" | "textstyle" => Some(MathNode::Space(0.0)),
@@ -2042,6 +2182,18 @@ fn lookup_operator(name: &str) -> Option<&'static str> {
         "perp" => "\u{22a5}",
         "parallel" => "\u{2225}",
         "circ" => "\u{2218}",
+        "nmid" => "\u{2224}",
+        "triangleq" => "\u{225c}",
+        "doteq" => "\u{2250}",
+        "subsetneq" => "\u{228a}",
+        "supsetneq" => "\u{228b}",
+        "rightrightarrows" => "\u{21c9}",
+        "vDash" => "\u{22a8}",
+        "therefore" => "\u{2234}",
+        "because" => "\u{2235}",
+        "gets" => "\u{2190}",
+        "land" => "\u{2227}",
+        "lor" => "\u{2228}",
         _ => return None,
     })
 }
@@ -2058,28 +2210,45 @@ fn lookup_symbol(name: &str) -> Option<&'static str> {
         "theta" | "vartheta" => "\u{03b8}",
         "iota" => "\u{03b9}",
         "kappa" => "\u{03ba}",
+        "varkappa" => "\u{03f0}",
         "lambda" => "\u{03bb}",
         "mu" => "\u{03bc}",
         "nu" => "\u{03bd}",
         "xi" => "\u{03be}",
+        "omicron" => "\u{03bf}",
         "pi" => "\u{03c0}",
+        "varpi" => "\u{03d6}",
         "rho" | "varrho" => "\u{03c1}",
         "sigma" => "\u{03c3}",
+        "varsigma" => "\u{03c2}",
         "tau" => "\u{03c4}",
         "upsilon" => "\u{03c5}",
         "phi" | "varphi" => "\u{03c6}",
         "chi" => "\u{03c7}",
         "psi" => "\u{03c8}",
         "omega" => "\u{03c9}",
+        "Alpha" => "\u{0391}",
+        "Beta" => "\u{0392}",
         "Gamma" | "varGamma" => "\u{0393}",
         "Delta" | "varDelta" => "\u{0394}",
+        "Epsilon" => "\u{0395}",
+        "Zeta" => "\u{0396}",
+        "Eta" => "\u{0397}",
         "Theta" | "varTheta" => "\u{0398}",
+        "Iota" => "\u{0399}",
+        "Kappa" => "\u{039a}",
         "Lambda" | "varLambda" => "\u{039b}",
+        "Mu" => "\u{039c}",
+        "Nu" => "\u{039d}",
         "Xi" | "varXi" => "\u{039e}",
+        "Omicron" => "\u{039f}",
         "Pi" | "varPi" => "\u{03a0}",
+        "Rho" => "\u{03a1}",
         "Sigma" | "varSigma" => "\u{03a3}",
+        "Tau" => "\u{03a4}",
         "Upsilon" | "varUpsilon" => "\u{03a5}",
         "Phi" | "varPhi" => "\u{03a6}",
+        "Chi" => "\u{03a7}",
         "Psi" | "varPsi" => "\u{03a8}",
         "Omega" | "varOmega" => "\u{03a9}",
         "infty" => "\u{221e}",
@@ -2096,8 +2265,14 @@ fn lookup_symbol(name: &str) -> Option<&'static str> {
         "angle" => "\u{2220}",
         "triangle" => "\u{25b3}",
         "degree" => "\u{00b0}",
-        "hbar" => "\u{210f}",
+        "hbar" | "hslash" => "\u{210f}",
         "ell" => "\u{2113}",
+        "eth" => "\u{00f0}",
+        "mho" => "\u{2127}",
+        "prime" => "\u{2032}",
+        "lbrace" => "{",
+        "rbrace" => "}",
+        "lVert" | "rVert" => "\u{2016}",
         "Re" => "\u{211c}",
         "Im" => "\u{2111}",
         "aleph" => "\u{2135}",

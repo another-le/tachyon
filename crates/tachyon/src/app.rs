@@ -2097,16 +2097,71 @@ fn normalize_tex_for_svg(source: &str) -> String {
             continue;
         }
         if bytes[i] == b'\\' {
-            // Strip `\notag` and `\nonumber`.
-            if let Some(cmd) = ["\\notag", "\\nonumber"]
-                .iter()
-                .find(|&&c| {
-                    source[i..].starts_with(c)
-                        && !bytes.get(i + c.len()).is_some_and(u8::is_ascii_alphabetic)
-                })
-                .copied()
+            // Strip `\notag`, `\nonumber`, and TeX size switches unsupported by `latex-rust`.
+            if let Some(cmd) = [
+                "\\notag",
+                "\\nonumber",
+                "\\LARGE",
+                "\\Large",
+                "\\large",
+                "\\small",
+                "\\normalsize",
+                "\\tiny",
+                "\\scriptsize",
+                "\\footnotesize",
+                "\\huge",
+                "\\Huge",
+            ]
+            .iter()
+            .find(|&&c| {
+                source[i..].starts_with(c)
+                    && !bytes.get(i + c.len()).is_some_and(u8::is_ascii_alphabetic)
+            })
+            .copied()
             {
                 i += cmd.len();
+                continue;
+            }
+            // Strip `\middle` prefix before a delimiter (`\middle\|` -> `\|`, `\middle|` -> `|`).
+            if source[i..].starts_with("\\middle")
+                && !bytes.get(i + 7).is_some_and(u8::is_ascii_alphabetic)
+            {
+                i += 7;
+                continue;
+            }
+            // Rewrite `\pmod{arg}` -> `\quad(\mathrm{mod}\; arg)`.
+            if source[i..].starts_with("\\pmod{")
+                && let Some((arg, next_i)) = read_braced_arg(source, i + 5)
+            {
+                out.push_str("\\quad(\\mathrm{mod}\\;");
+                out.push_str(arg);
+                out.push(')');
+                i = next_i;
+                continue;
+            }
+            // Rewrite `\xlongequal{arg}` -> `\overset{arg}{=}`.
+            if source[i..].starts_with("\\xlongequal{")
+                && let Some((arg, next_i)) = read_braced_arg(source, i + 11)
+            {
+                out.push_str("\\overset{");
+                out.push_str(arg);
+                out.push_str("}{=}");
+                i = next_i;
+                continue;
+            }
+            // Rewrite `\sideset{left}{right}{op}` -> `{}^{}{left} op {right}`.
+            if source[i..].starts_with("\\sideset{")
+                && let Some((left, i1)) = read_braced_arg(source, i + 8)
+                && let Some((right, i2)) = read_braced_arg(source, i1)
+                && let Some((op, i3)) = read_braced_arg(source, i2)
+            {
+                out.push_str("{}");
+                out.push_str(left);
+                out.push(' ');
+                out.push_str(op);
+                out.push_str("{}");
+                out.push_str(right);
+                i = i3;
                 continue;
             }
             // Strip `\label{...}`.
@@ -2133,6 +2188,34 @@ fn normalize_tex_for_svg(source: &str) -> String {
                 ("\\Bbb", "\\mathbb"),
                 ("\\frak", "\\mathfrak"),
                 ("\\scr", "\\mathcal"),
+                ("\\Alpha", "\\mathrm{A}"),
+                ("\\Beta", "\\mathrm{B}"),
+                ("\\Epsilon", "\\mathrm{E}"),
+                ("\\Zeta", "\\mathrm{Z}"),
+                ("\\Eta", "\\mathrm{H}"),
+                ("\\Iota", "\\mathrm{I}"),
+                ("\\Kappa", "\\mathrm{K}"),
+                ("\\Mu", "\\mathrm{M}"),
+                ("\\Nu", "\\mathrm{N}"),
+                ("\\Omicron", "\\mathrm{O}"),
+                ("\\omicron", "o"),
+                ("\\Rho", "\\mathrm{P}"),
+                ("\\Tau", "\\mathrm{T}"),
+                ("\\Chi", "\\mathrm{X}"),
+                ("\\varkappa", "\\kappa"),
+                ("\\lbrace", "\\{"),
+                ("\\rbrace", "\\}"),
+                ("\\lVert", "\\|"),
+                ("\\rVert", "\\|"),
+                ("\\gets", "\\leftarrow"),
+                ("\\land", "\\wedge"),
+                ("\\lor", "\\vee"),
+                ("\\lnot", "\\neg"),
+                ("\\fbox", "\\boxed"),
+                ("\\overparen", "\\widehat"),
+                ("\\LaTeX", "\\mathrm{LaTeX}"),
+                ("\\bmod", "\\,\\mathrm{mod}\\,"),
+                ("\\varnothing", "\\emptyset"),
             ];
             if let Some(&(from, to)) = ALIASES.iter().find(|&&(from, _)| {
                 source[i..].starts_with(from)
@@ -2305,7 +2388,84 @@ fn normalize_tex_for_svg(source: &str) -> String {
         out.push(ch);
         i += ch.len_utf8();
     }
+    rewrite_tex_over(&out)
+}
+
+fn read_braced_arg(source: &str, open_brace: usize) -> Option<(&str, usize)> {
+    let bytes = source.as_bytes();
+    if bytes.get(open_brace) != Some(&b'{') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut j = open_brace + 1;
+    while j < bytes.len() && depth > 0 {
+        if bytes[j] == b'\\' && j + 1 < bytes.len() {
+            j += 2;
+            continue;
+        }
+        if bytes[j] == b'{' {
+            depth += 1;
+        } else if bytes[j] == b'}' {
+            depth -= 1;
+        }
+        j += 1;
+    }
+    (depth == 0).then(|| (&source[open_brace + 1..j - 1], j))
+}
+
+/// Rewrites TeX `{a \over b}` groups into `\frac{a}{b}` for `latex-rust`.
+fn rewrite_tex_over(source: &str) -> String {
+    if !source.contains("\\over") {
+        return source.to_owned();
+    }
+    let mut out = String::with_capacity(source.len());
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{'
+            && let Some((inner, next_i)) = read_braced_arg(source, i)
+            && let Some(pos) = find_top_level_over(inner)
+        {
+            let num = inner[..pos].trim();
+            let den = inner[pos + 5..].trim();
+            out.push_str("\\frac{");
+            out.push_str(&rewrite_tex_over(num));
+            out.push_str("}{");
+            out.push_str(&rewrite_tex_over(den));
+            out.push('}');
+            i = next_i;
+            continue;
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
     out
+}
+
+fn find_top_level_over(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            if depth == 0
+                && s[i..].starts_with("\\over")
+                && !bytes.get(i + 5).is_some_and(u8::is_ascii_alphabetic)
+            {
+                return Some(i);
+            }
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{' {
+            depth += 1;
+        } else if bytes[i] == b'}' {
+            depth = depth.saturating_sub(1);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// [`tachyon_editor::MathRenderer`]: publication-grade TeX math layout (`latex-rust` with
@@ -2354,6 +2514,20 @@ mod tests {
 
         let commented = "% comment\n\\lim\\limits_{n\\to\\infin}(1+\\dfrac{1}{n})^n=e";
         assert!(render_math(commented, false).is_ok());
+
+        for sample in [
+            "\\Alpha(\\alpha)\\Beta(\\beta)\\Omicron(\\omicron)\\varkappa",
+            "\\frac{a}{b}\\quad {a\\over b}",
+            "\\left\\langle q\\middle\\|\\dfrac{x}{y}\\middle|p\\right\\rangle",
+            "\\sideset{^1_2}{^3_4}{\\bigotimes}",
+            "\\fbox{a+b+c+d}",
+            "a \\equiv b \\pmod{2}",
+            "{\\LARGE A}{\\Large A}{\\large A}A{\\small A}",
+            "\\LaTeX",
+        ] {
+            let res = render_math(sample, false);
+            assert!(res.is_ok(), "sample `{sample}` failed: {res:?}");
+        }
     }
     const WIN_SIZE: Size<Pixels> = size(px(900.), px(1000.));
     const BASE: Point<Pixels> = point(px(510.), px(40.));

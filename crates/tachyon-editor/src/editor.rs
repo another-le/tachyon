@@ -3078,12 +3078,22 @@ fn auto_pair_enabled(cx: &App) -> bool {
 }
 
 impl Editor {
-    fn in_code_block_at(&self, offset: usize) -> bool {
+    pub(crate) fn in_code_block_at(&self, offset: usize) -> bool {
         let Some(index) = self.doc.block_at(offset) else { return false };
-        matches!(
-            self.doc.blocks()[index].parsed().kind,
-            BlockKind::CodeBlock { .. } | BlockKind::Html
-        )
+        let parsed = self.doc.blocks()[index].parsed();
+        if matches!(parsed.kind, BlockKind::CodeBlock { .. } | BlockKind::Html) {
+            return true;
+        }
+        let block_start = self.doc.block_range(index).start;
+        let rel = offset.saturating_sub(block_start);
+        parsed.ir.leaves.iter().enumerate().any(|(leaf, range)| {
+            range.start <= rel
+                && rel <= range.end
+                && parsed.ir.lines.iter().any(|l| {
+                    l.leaf == leaf
+                        && matches!(l.kind, tachyon_md::LineKind::Code | tachyon_md::LineKind::Html)
+                })
+        })
     }
 
     /// Auto-pairs Markdown syntax symbols (`*`, `~`, `=`, `` ` ``, `$`, `_`, `"`, `[`, `(`, `{`)

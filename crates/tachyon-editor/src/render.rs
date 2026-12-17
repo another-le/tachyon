@@ -2281,8 +2281,8 @@ impl Editor {
         let caret = (head >= base && head <= base + len).then(|| head - base);
         let caret_next_char = caret.and_then(|c| text.get(c..)?.chars().next());
         let math_preview_inner =
-            (!plain).then(|| Self::display_math_inner(&text).map(str::to_owned)).flatten();
-        let inline_math_preview = if !plain && math_preview_inner.is_none() {
+            (!plain && !code).then(|| Self::display_math_inner(&text).map(str::to_owned)).flatten();
+        let inline_math_preview = if !plain && !code && math_preview_inner.is_none() {
             caret.and_then(|c| Self::inline_math_at_caret(&text, c).map(str::to_owned))
         } else {
             None
@@ -3063,6 +3063,7 @@ impl Editor {
         let has_inline_math = ir.runs.iter().any(|run| {
             run.style.contains(tachyon_md::Style::MATH)
                 && !run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                && !run.style.contains(tachyon_md::Style::CODE)
                 && run.range.start < visible.end
                 && run.range.end > visible.start
         });
@@ -3072,6 +3073,7 @@ impl Editor {
             for run in &ir.runs {
                 if !run.style.contains(tachyon_md::Style::MATH)
                     || run.style.contains(tachyon_md::Style::DISPLAY_MATH)
+                    || run.style.contains(tachyon_md::Style::CODE)
                 {
                     continue;
                 }
