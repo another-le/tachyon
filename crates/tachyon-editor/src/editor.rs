@@ -2791,7 +2791,7 @@ impl Editor {
             self.auto_save_task = None;
             return;
         };
-        if self.doc.len() > crate::disk::LARGE_PLAIN_SIZE {
+        if self.doc.len() as u64 > tachyon_doc::LARGE_PLAIN_SIZE {
             self.auto_save_task = None;
             return;
         }
