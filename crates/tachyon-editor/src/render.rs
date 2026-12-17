@@ -2586,89 +2586,52 @@ impl Editor {
                 continue;
             }
             let end = ir.lines.get(i + 1).map_or(ir.text.len(), |next| next.start - 1);
-            let display_math = !ir.text[line.start..end].trim().is_empty()
-                && ir.runs.iter().any(|run| {
-                    run.style.contains(tachyon_md::Style::DISPLAY_MATH)
-                        && run.range.start <= line.start
-                        && run.range.end >= end
-                });
-            if display_math {
-                let offset = block_start + ir.visible_to_source(line.start);
-                let latex = &ir.text[line.start..end];
-                let svg = self.math_svg(latex, cx);
-                let card = crate::math::render_display_math(latex, svg, &self.theme, offset, cx);
-                let border = self.theme.border.subtle;
-                let pad = self.theme.scaled(px(12.));
-                column = column.child(wrap_quote(card, line.quote, border, pad));
-                i += 1;
-                continue;
-            }
-            // Literal `$$...$$` left unparsed by `pulldown-cmark` (e.g. inside a blockquote right
-            // after `>效果:` with no blank line, or containing `$n$` inside `\text{...}`).
-            let line_str = &ir.text[line.start..end];
-            if line_str.trim() == "$$" {
-                let mut close_idx = None;
-                for j in (i + 1)..win.end {
-                    let jl = &ir.lines[j];
-                    if jl.quote != line.quote {
-                        break;
-                    }
-                    let je = ir.lines.get(j + 1).map_or(ir.text.len(), |next| next.start - 1);
-                    if ir.text[jl.start..je].trim() == "$$" {
-                        close_idx = Some(j);
-                        break;
-                    }
-                }
-                if let Some(j) = close_idx {
-                    let mut latex = String::new();
-                    for k in (i + 1)..j {
-                        let kl = &ir.lines[k];
-                        let ke = ir.lines.get(k + 1).map_or(ir.text.len(), |next| next.start - 1);
-                        if !latex.is_empty() {
-                            latex.push('\n');
+            let is_code_or_html = matches!(line.kind, LineKind::Code | LineKind::Html);
+            if !is_code_or_html {
+                let display_runs: Vec<(usize, usize)> = ir
+                    .runs
+                    .iter()
+                    .filter(|run| run.style.contains(tachyon_md::Style::DISPLAY_MATH))
+                    .filter_map(|run| {
+                        let s = run.range.start.max(line.start);
+                        let e = run.range.end.min(end);
+                        (s < e).then_some((s, e))
+                    })
+                    .collect();
+                if !display_runs.is_empty() {
+                    let border = self.theme.border.subtle;
+                    let pad = self.theme.scaled(px(12.));
+                    let mut seg_start = line.start;
+                    for (ms, me) in display_runs {
+                        if seg_start < ms && !ir.text[seg_start..ms].trim().is_empty() {
+                            column = column.child(self.render_line(
+                                line,
+                                seg_start..ms,
+                                &parsed,
+                                block_start,
+                                &marks,
+                                cx,
+                            ));
                         }
-                        latex.push_str(&ir.text[kl.start..ke]);
+                        let latex = ir.text[ms..me].trim();
+                        if !latex.is_empty() {
+                            let offset = block_start + ir.visible_to_source(ms);
+                            let svg = self.math_svg(latex, cx);
+                            let card = crate::math::render_display_math(
+                                latex,
+                                svg,
+                                &self.theme,
+                                offset,
+                                cx,
+                            );
+                            column = column.child(wrap_quote(card, line.quote, border, pad));
+                        }
+                        seg_start = me;
                     }
-                    let offset = block_start + ir.visible_to_source(line.start);
-                    let svg = self.math_svg(&latex, cx);
-                    let card =
-                        crate::math::render_display_math(&latex, svg, &self.theme, offset, cx);
-                    let border = self.theme.border.subtle;
-                    let pad = self.theme.scaled(px(12.));
-                    column = column.child(wrap_quote(card, line.quote, border, pad));
-                    i = j + 1;
-                    continue;
-                }
-            }
-            if let Some(p1) = line_str.find("$$")
-                && let Some(rel_p2) = line_str[p1 + 2..].rfind("$$")
-            {
-                let p2 = p1 + 2 + rel_p2;
-                let inner = line_str[p1 + 2..p2].trim();
-                if !inner.is_empty() {
-                    let prefix_end = line.start + p1;
-                    if !ir.text[line.start..prefix_end].trim().is_empty() {
+                    if seg_start < end && !ir.text[seg_start..end].trim().is_empty() {
                         column = column.child(self.render_line(
                             line,
-                            line.start..prefix_end,
-                            &parsed,
-                            block_start,
-                            &marks,
-                            cx,
-                        ));
-                    }
-                    let offset = block_start + ir.visible_to_source(prefix_end);
-                    let svg = self.math_svg(inner, cx);
-                    let card =
-                        crate::math::render_display_math(inner, svg, &self.theme, offset, cx);
-                    let border = self.theme.border.subtle;
-                    let pad = self.theme.scaled(px(12.));
-                    column = column.child(wrap_quote(card, line.quote, border, pad));
-                    let suffix_start = line.start + p2 + 2;
-                    if !ir.text[suffix_start..end].trim().is_empty() {
-                        column = column.child(self.render_line(
-                            line,
-                            suffix_start..end,
+                            seg_start..end,
                             &parsed,
                             block_start,
                             &marks,
@@ -2677,6 +2640,94 @@ impl Editor {
                     }
                     i += 1;
                     continue;
+                }
+                // Literal `$$...$$` left unparsed by `pulldown-cmark` (e.g. inside a blockquote
+                // containing `$n$` inside `\text{...}`), never inside code or HTML blocks.
+                let line_str = &ir.text[line.start..end];
+                if line_str.trim() == "$$" {
+                    let mut close_idx = None;
+                    for j in (i + 1)..win.end {
+                        let jl = &ir.lines[j];
+                        if jl.quote != line.quote
+                            || matches!(jl.kind, LineKind::Code | LineKind::Html)
+                        {
+                            break;
+                        }
+                        let je = ir.lines.get(j + 1).map_or(ir.text.len(), |next| next.start - 1);
+                        if ir.text[jl.start..je].trim() == "$$" {
+                            close_idx = Some(j);
+                            break;
+                        }
+                    }
+                    if let Some(j) = close_idx {
+                        let mut latex = String::new();
+                        for k in (i + 1)..j {
+                            let kl = &ir.lines[k];
+                            let ke =
+                                ir.lines.get(k + 1).map_or(ir.text.len(), |next| next.start - 1);
+                            if !latex.is_empty() {
+                                latex.push('\n');
+                            }
+                            latex.push_str(&ir.text[kl.start..ke]);
+                        }
+                        let offset = block_start + ir.visible_to_source(line.start);
+                        let svg = self.math_svg(&latex, cx);
+                        let card =
+                            crate::math::render_display_math(&latex, svg, &self.theme, offset, cx);
+                        let border = self.theme.border.subtle;
+                        let pad = self.theme.scaled(px(12.));
+                        column = column.child(wrap_quote(card, line.quote, border, pad));
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                let in_inline_code = |pos: usize| {
+                    ir.runs.iter().any(|run| {
+                        run.style.contains(tachyon_md::Style::CODE)
+                            && run.range.start <= pos
+                            && pos < run.range.end
+                    })
+                };
+                if let Some(p1) = line_str.find("$$")
+                    && let Some(rel_p2) = line_str[p1 + 2..].rfind("$$")
+                    && !in_inline_code(line.start + p1)
+                    && !in_inline_code(line.start + p1 + 2 + rel_p2)
+                {
+                    let p2 = p1 + 2 + rel_p2;
+                    let inner = line_str[p1 + 2..p2].trim();
+                    if !inner.is_empty() {
+                        let prefix_end = line.start + p1;
+                        if !ir.text[line.start..prefix_end].trim().is_empty() {
+                            column = column.child(self.render_line(
+                                line,
+                                line.start..prefix_end,
+                                &parsed,
+                                block_start,
+                                &marks,
+                                cx,
+                            ));
+                        }
+                        let offset = block_start + ir.visible_to_source(prefix_end);
+                        let svg = self.math_svg(inner, cx);
+                        let card =
+                            crate::math::render_display_math(inner, svg, &self.theme, offset, cx);
+                        let border = self.theme.border.subtle;
+                        let pad = self.theme.scaled(px(12.));
+                        column = column.child(wrap_quote(card, line.quote, border, pad));
+                        let suffix_start = line.start + p2 + 2;
+                        if !ir.text[suffix_start..end].trim().is_empty() {
+                            column = column.child(self.render_line(
+                                line,
+                                suffix_start..end,
+                                &parsed,
+                                block_start,
+                                &marks,
+                                cx,
+                            ));
+                        }
+                        i += 1;
+                        continue;
+                    }
                 }
             }
             let images = self.line_images_aligned(ir, &(line.start..end), block_start);
