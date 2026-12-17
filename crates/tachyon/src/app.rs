@@ -2164,6 +2164,37 @@ fn normalize_tex_for_svg(source: &str) -> String {
                 i = i3;
                 continue;
             }
+            // Rewrite `\not>` / `\not<` / `\not=` / `\not\in` into standard negated relations.
+            if source[i..].starts_with("\\not")
+                && !bytes.get(i + 4).is_some_and(u8::is_ascii_alphabetic)
+            {
+                let mut pos = i + 4;
+                while pos < bytes.len() && bytes[pos] == b' ' {
+                    pos += 1;
+                }
+                if bytes.get(pos) == Some(&b'>') {
+                    out.push_str("\\ngtr");
+                    i = pos + 1;
+                    continue;
+                }
+                if bytes.get(pos) == Some(&b'<') {
+                    out.push_str("\\nless");
+                    i = pos + 1;
+                    continue;
+                }
+                if bytes.get(pos) == Some(&b'=') {
+                    out.push_str("\\neq");
+                    i = pos + 1;
+                    continue;
+                }
+                if source[pos..].starts_with("\\in")
+                    && !bytes.get(pos + 3).is_some_and(u8::is_ascii_alphabetic)
+                {
+                    out.push_str("\\notin");
+                    i = pos + 3;
+                    continue;
+                }
+            }
             // Strip `\label{...}`.
             if source[i..].starts_with("\\label{")
                 && let Some(close) = source[i + 7..].find('}')
@@ -2176,7 +2207,7 @@ fn normalize_tex_for_svg(source: &str) -> String {
                 ("\\infin", "\\infty"),
                 ("\\exist", "\\exists"),
                 ("\\grad", "\\nabla"),
-                ("\\degree", "^{\\circ}"),
+                ("\\degree", "{}^{\\circ}"),
                 ("\\cfrac", "\\dfrac"),
                 ("\\rm", "\\mathrm"),
                 ("\\bf", "\\mathbf"),
@@ -2524,6 +2555,9 @@ mod tests {
             "a \\equiv b \\pmod{2}",
             "{\\LARGE A}{\\Large A}{\\large A}A{\\small A}",
             "\\LaTeX",
+            "\\degree",
+            "\\bigl(\\begin{smallmatrix}a&b\\\\c&d\\end{smallmatrix}\\bigr)",
+            "\\left[\\begin{array}{cc|c}1&2&3\\\\4&5&6\\end{array}\\right]",
         ] {
             let res = render_math(sample, false);
             assert!(res.is_ok(), "sample `{sample}` failed: {res:?}");

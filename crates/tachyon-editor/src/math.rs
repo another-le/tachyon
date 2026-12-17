@@ -119,8 +119,25 @@ impl Editor {
         let render = cx.try_global::<MathRenderer>()?.0;
         let (cleaned, _) = extract_math_tag(latex);
         let source = cleaned.trim();
+        let has_cjk = source.lines().any(|line| {
+            let bytes = line.as_bytes();
+            let mut cut = bytes.len();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'%' {
+                    cut = i;
+                    break;
+                }
+                i += 1;
+            }
+            line[..cut].chars().any(|c| c as u32 >= 0x2E80)
+        });
         if source.is_empty()
-            || source.chars().any(|c| c as u32 >= 0x2E80)
+            || has_cjk
             || source.contains("\\color{")
             || source.contains("\\textcolor{")
         {
@@ -1980,11 +1997,52 @@ impl<'a> MathParser<'a> {
                 Some(MathNode::Delim { left: "(".to_owned(), right: ")".to_owned(), body })
             }
             "bmod" => Some(MathNode::Op("mod".to_owned())),
-            "middle" => Some(MathNode::Text(self.parse_delimiter())),
+            "middle" | "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl" | "biggr" | "Biggl"
+            | "Biggr" => Some(MathNode::Text(self.parse_delimiter())),
             "LaTeX" => Some(MathNode::Text("LaTeX".to_owned())),
             "overparen" => {
                 Some(MathNode::Accent { glyph: "\u{2322}", overbar: false, body: self.parse_arg() })
             }
+            "check" => {
+                Some(MathNode::Accent { glyph: "\u{02c7}", overbar: false, body: self.parse_arg() })
+            }
+            "breve" => {
+                Some(MathNode::Accent { glyph: "\u{02d8}", overbar: false, body: self.parse_arg() })
+            }
+            "grave" => {
+                Some(MathNode::Accent { glyph: "\u{0060}", overbar: false, body: self.parse_arg() })
+            }
+            "acute" => {
+                Some(MathNode::Accent { glyph: "\u{00b4}", overbar: false, body: self.parse_arg() })
+            }
+            "overbrace" => {
+                Some(MathNode::Accent { glyph: "\u{23de}", overbar: false, body: self.parse_arg() })
+            }
+            "underbrace" => Some(MathNode::Underline(self.parse_arg())),
+            "not" => {
+                self.skip_ws();
+                match self.peek() {
+                    Some('>') => {
+                        self.next();
+                        Some(MathNode::Op("\u{226f}".to_owned()))
+                    }
+                    Some('<') => {
+                        self.next();
+                        Some(MathNode::Op("\u{226e}".to_owned()))
+                    }
+                    Some('=') => {
+                        self.next();
+                        Some(MathNode::Op("\u{2260}".to_owned()))
+                    }
+                    _ => Some(MathNode::Text("\u{00ac}".to_owned())),
+                }
+            }
+            "hline" | "notag" | "nonumber" => Some(MathNode::Space(0.0)),
+            "bigodot" => Some(MathNode::BigOp { sym: "\u{2a00}", sub: None, sup: None }),
+            "bigotimes" => Some(MathNode::BigOp { sym: "\u{2a02}", sub: None, sup: None }),
+            "bigoplus" => Some(MathNode::BigOp { sym: "\u{2a01}", sub: None, sup: None }),
+            "bigvee" => Some(MathNode::BigOp { sym: "\u{22c1}", sub: None, sup: None }),
+            "bigwedge" => Some(MathNode::BigOp { sym: "\u{22c0}", sub: None, sup: None }),
             "LARGE" | "Large" | "large" | "small" | "normalsize" | "tiny" | "scriptsize"
             | "footnotesize" | "huge" | "Huge" => Some(MathNode::Space(0.0)),
             "quad" => Some(MathNode::Space(0.9)),
@@ -2192,6 +2250,34 @@ fn lookup_operator(name: &str) -> Option<&'static str> {
         "therefore" => "\u{2234}",
         "because" => "\u{2235}",
         "gets" => "\u{2190}",
+        "leqslant" => "\u{2a7d}",
+        "geqslant" => "\u{2a7e}",
+        "ll" => "\u{226a}",
+        "gg" => "\u{226b}",
+        "prec" => "\u{227a}",
+        "succ" => "\u{227b}",
+        "mid" => "\u{2223}",
+        "setminus" => "\u{2216}",
+        "ni" => "\u{220b}",
+        "vdash" => "\u{22a2}",
+        "ngtr" => "\u{226f}",
+        "nless" => "\u{226e}",
+        "longleftarrow" => "\u{27f5}",
+        "longrightarrow" => "\u{27f6}",
+        "longleftrightarrow" => "\u{27f7}",
+        "Longleftarrow" => "\u{27f8}",
+        "Longrightarrow" => "\u{27f9}",
+        "Longleftrightarrow" => "\u{27fa}",
+        "uparrow" => "\u{2191}",
+        "downarrow" => "\u{2193}",
+        "updownarrow" => "\u{2195}",
+        "Uparrow" => "\u{21d1}",
+        "Downarrow" => "\u{21d3}",
+        "Updownarrow" => "\u{21d5}",
+        "swarrow" => "\u{2199}",
+        "nearrow" => "\u{2197}",
+        "searrow" => "\u{2198}",
+        "nwarrow" => "\u{2196}",
         _ => return None,
     })
 }
@@ -2249,11 +2335,13 @@ fn lookup_symbol(name: &str) -> Option<&'static str> {
         "Chi" => "\u{03a7}",
         "Psi" | "varPsi" => "\u{03a8}",
         "Omega" | "varOmega" => "\u{03a9}",
-        "infty" => "\u{221e}",
+        "infty" | "infin" => "\u{221e}",
         "partial" => "\u{2202}",
-        "nabla" => "\u{2207}",
+        "nabla" | "grad" => "\u{2207}",
         "forall" => "\u{2200}",
-        "exists" => "\u{2203}",
+        "exists" | "exist" => "\u{2203}",
+        "bot" => "\u{22a5}",
+        "top" => "\u{22a4}",
         "emptyset" | "varnothing" => "\u{2205}",
         "neg" | "lnot" => "\u{00ac}",
         "cdots" => "\u{22ef}",
