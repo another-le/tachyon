@@ -2855,6 +2855,7 @@ impl Editor {
                         editor.disk_changed = false;
                         editor.disk_banner = None;
                         editor.disk_banner_dismissed = None;
+                        editor.doc.seal_undo_group();
                         editor.saved_history_position = history_position;
                         editor.schedule_backup(cx);
                         cx.notify();
