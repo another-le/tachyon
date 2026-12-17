@@ -166,6 +166,10 @@ pub struct Settings {
     pub code_font_family: String,
     /// Seconds before transient top banners (startup last-file prompt, export notice) auto-dismiss.
     pub banner_timeout_secs: u64,
+    /// Automatically save modified files with an existing path after a typing pause.
+    pub auto_save: bool,
+    /// Seconds to wait after the last edit before auto-saving (`1..=300`).
+    pub auto_save_delay_secs: u64,
     /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
     /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -199,6 +203,8 @@ impl Default for Settings {
             font_family: String::new(),
             code_font_family: String::new(),
             banner_timeout_secs: 10,
+            auto_save: true,
+            auto_save_delay_secs: 3,
             shortcuts: std::collections::BTreeMap::new(),
             outline_open: false,
             outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
@@ -294,6 +300,12 @@ code_font_family = \"\"
 
 # Seconds before transient top banners (startup last-file prompt, export notice) auto-dismiss (1-60).
 banner_timeout_secs = 10
+
+# Automatically save modified files with an existing path after a pause in typing.
+auto_save = true
+
+# Seconds to wait after the last edit before auto-saving (1-300).
+auto_save_delay_secs = 3
 ";
 
 /// How the Preferences panel edits a setting.
@@ -338,6 +350,8 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("font_family", "Document font family", Kind::Value),
     ("code_font_family", "Code font family", Kind::Value),
     ("banner_timeout_secs", "Banner auto-dismiss seconds", Kind::Value),
+    ("auto_save", "Auto-save modified files", Kind::Flag),
+    ("auto_save_delay_secs", "Auto-save delay seconds", Kind::Value),
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
@@ -500,6 +514,11 @@ impl Settings {
                 Ok(secs) if (1..=60).contains(&secs) => self.banner_timeout_secs = secs,
                 _ => return Err("banner_timeout_secs is an integer from 1 to 60".into()),
             },
+            "auto_save" => self.auto_save = flag(key)?,
+            "auto_save_delay_secs" => match unquoted.parse::<u64>() {
+                Ok(secs) if (1..=300).contains(&secs) => self.auto_save_delay_secs = secs,
+                _ => return Err("auto_save_delay_secs is an integer from 1 to 300".into()),
+            },
             "outline_open" => self.outline_open = flag(key)?,
             // Legacy key: kept accepted so existing settings.toml files do not warn on startup.
             "outline_expanded" => {
@@ -573,6 +592,8 @@ impl Settings {
             "font_family" => quoted(&self.font_family),
             "code_font_family" => quoted(&self.code_font_family),
             "banner_timeout_secs" => self.banner_timeout_secs.to_string(),
+            "auto_save" => flag(self.auto_save),
+            "auto_save_delay_secs" => self.auto_save_delay_secs.to_string(),
             "outline_open" => flag(self.outline_open),
             "outline_width" => self.outline_width.to_string(),
             other => {

@@ -1343,11 +1343,46 @@ impl Editor {
             cx,
         );
 
+        let auto_save = settings.auto_save;
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(self.section_title("会话与备份"))
+            .child(self.setting_row(
+                "自动保存",
+                "停止输入片刻后自动保存已有路径的文档（未命名草稿不受影响）",
+                self.toggle_pill(
+                    "auto-save-toggle",
+                    auto_save,
+                    move |_, _, cx| {
+                        let next = !auto_save;
+                        let val = if next { "true" } else { "false" };
+                        apply_setting(cx, "auto_save", val, move |s| s.auto_save = next);
+                    },
+                    cx,
+                ),
+            ))
+            .child(self.setting_row(
+                "自动保存延迟",
+                "停止编辑后等待多少秒自动写入磁盘",
+                self.segmented(
+                    "auto-save-delay-choice",
+                    &[
+                        ("1 秒", settings.auto_save_delay_secs == 1, "1"),
+                        ("3 秒", settings.auto_save_delay_secs == 3, "3"),
+                        ("5 秒", settings.auto_save_delay_secs == 5, "5"),
+                        ("10 秒", settings.auto_save_delay_secs == 10, "10"),
+                        ("30 秒", settings.auto_save_delay_secs == 30, "30"),
+                    ],
+                    |_, val, cx| {
+                        apply_setting(cx, "auto_save_delay_secs", val, move |s| {
+                            let _ = s.set("auto_save_delay_secs", val);
+                        });
+                    },
+                    cx,
+                ),
+            ))
             .child(self.setting_row(
                 "热退出 (Hot Exit)",
                 "退出时自动保留未保存文档，下次启动时恢复",

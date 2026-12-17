@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added configurable Auto-Save (`auto_save`, default on; `auto_save_delay_secs`, default 3 s,
+  selectable 1 / 3 / 5 / 10 / 30 s in Settings → 文件与会话) that atomically saves modified files
+  with an existing path off the UI thread after a typing pause, while skipping unnamed drafts,
+  lossy files, and files modified externally on disk.
 - Fixed viewport jumping upward when typing a fenced code block (` ``` `) in the middle of a
   document: the 2nd backtick at line start no longer produces an unclosed 4-backtick fence, and
   the 3rd backtick immediately inserts the matching closing ` ``` ` on the next line so blocks

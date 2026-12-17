@@ -4331,6 +4331,15 @@ fn markdown_auto_pairing_works_and_respects_setting(cx: &mut TestAppContext) {
     assert_eq!(text(&editor, cx), "```rust\n\n```");
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 8);
 
+    // Three backticks after existing text never produce 4 backticks (` ```|` `).
+    let (editor, cx) = open("测试", cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("`");
+    cx.simulate_input("`");
+    cx.simulate_input("`");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "测试```");
+
     // Disabling `auto_pair_markdown` turns off both empty-selection pairing and selection wrapping.
     let (editor, cx) = open("hello", cx);
     cx.update(|_, cx| {
@@ -4508,4 +4517,34 @@ fn bracket_matching_finds_nested_pairs_forward_and_backward() {
     assert_eq!(super::render::find_matching_bracket(&rope, 18), Some((18, 25)));
     assert_eq!(super::render::find_matching_bracket(&rope, 26), Some((25, 18)));
     assert_eq!(super::render::find_matching_bracket(&rope, 0), None);
+}
+
+#[gpui::test]
+fn auto_save_writes_modified_file_after_delay_and_respects_toggle(cx: &mut TestAppContext) {
+    let dir = backup_dir("auto-save");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("doc.md");
+    std::fs::write(&path, "# Initial\n").expect("write");
+
+    let (editor, cx) = open("# Initial\n", cx);
+    editor.update(cx, |e, cx| e.set_file(path.clone(), cx));
+    cx.simulate_keystrokes("end");
+    cx.simulate_input(" edited");
+    assert!(editor.read_with(cx, |e, _| e.is_modified()));
+
+    cx.executor().advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    assert!(!editor.read_with(cx, |e, _| e.is_modified()), "auto-save cleared modified state");
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "# Initial edited\n");
+
+    // Turning auto_save off leaves edits unsaved on disk.
+    cx.update(|_, cx| {
+        cx.set_global(crate::Settings { auto_save: false, ..crate::Settings::default() });
+    });
+    cx.simulate_input("!");
+    cx.executor().advance_clock(std::time::Duration::from_secs(10));
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.is_modified()));
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "# Initial edited\n");
+    let _ = std::fs::remove_dir_all(&dir);
 }

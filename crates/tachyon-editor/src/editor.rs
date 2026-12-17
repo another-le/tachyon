@@ -540,6 +540,8 @@ pub struct Editor {
     pub(crate) backed_up_version: Option<u64>,
     /// The pending backup write.
     pub(crate) backup_task: Option<Task<()>>,
+    /// The pending debounced auto-save write for regular files (`Settings::auto_save`).
+    pub(crate) auto_save_task: Option<Task<()>>,
     /// Window title last set, to avoid resetting it every frame.
     shown_title: Option<String>,
     /// Frame-time overlay, when shown.
@@ -708,6 +710,7 @@ impl Editor {
             backup_slot: None,
             backed_up_version: None,
             backup_task: None,
+            auto_save_task: None,
             shown_title: None,
             frame_stats: None,
             frame_log: crate::frame_log::FrameLog::from_env(),
@@ -793,6 +796,7 @@ impl Editor {
         self.disk_banner_dismissed = None;
         self.last_file_prompt = None;
         self._last_file_timer = None;
+        self.auto_save_task = None;
         self.file = Some(path);
         self.saved_history_position = self.doc.buffer().history_position();
         cx.notify();
@@ -1092,6 +1096,11 @@ impl Editor {
             self.clear_diagrams();
             self.list.remeasure();
             cx.notify();
+        }
+        if settings.auto_save {
+            self.schedule_auto_save(cx);
+        } else {
+            self.auto_save_task = None;
         }
     }
 
@@ -1412,6 +1421,7 @@ impl Editor {
     fn after_edit(&mut self, cx: &mut Context<Self>) {
         self.editing = true;
         self.schedule_backup(cx);
+        self.schedule_auto_save(cx);
         self.schedule_note_autosave(cx);
         self.goal_x = None;
         self.refresh_find(cx);
@@ -2769,6 +2779,96 @@ impl Editor {
         (!title.is_empty()).then(|| title.to_owned())
     }
 
+    /// Schedules a debounced off-thread auto-save for regular files when `Settings::auto_save` is
+    /// enabled. Skips unnamed buffers, sticky notes (which have their own autosave), lossy-decoded
+    /// files, files with known external disk conflicts, and oversized plain files.
+    pub(crate) fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
+        if self.is_note() || self.lossy || self.disk_changed || !self.is_modified() {
+            self.auto_save_task = None;
+            return;
+        }
+        let Some(path) = self.file.clone() else {
+            self.auto_save_task = None;
+            return;
+        };
+        if self.doc.len() > crate::disk::LARGE_PLAIN_SIZE {
+            self.auto_save_task = None;
+            return;
+        }
+        let (enabled, delay_secs) = cx
+            .try_global::<crate::Settings>()
+            .map_or((true, 3), |s| (s.auto_save, s.auto_save_delay_secs));
+        if !enabled {
+            self.auto_save_task = None;
+            return;
+        }
+        let delay = Duration::from_secs(delay_secs.clamp(1, 300));
+        self.auto_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let snapshot = this
+                .update(cx, |editor, _| {
+                    if editor.is_note()
+                        || editor.lossy
+                        || editor.disk_changed
+                        || !editor.is_modified()
+                        || editor.file.as_ref() != Some(&path)
+                    {
+                        return None;
+                    }
+                    Some((
+                        editor.doc.buffer().rope().clone(),
+                        editor.doc.buffer().line_ending(),
+                        editor.doc.buffer().history_position(),
+                        editor.disk_stamp,
+                    ))
+                })
+                .ok()
+                .flatten();
+            let Some((rope, line_ending, history_position, known)) = snapshot else { return };
+            let target = path.clone();
+            let written = cx
+                .background_executor()
+                .spawn(async move {
+                    let unchanged = || {
+                        known.is_none_or(|known| {
+                            crate::disk::DiskStamp::of(&target)
+                                .is_none_or(|current| current == known)
+                        })
+                    };
+                    if !unchanged() {
+                        return Ok(None);
+                    }
+                    let text = tachyon_text::saved_text(&rope, line_ending);
+                    let ok = write_atomically_if(&target, text.as_bytes(), unchanged)?;
+                    io::Result::Ok(ok.then(|| crate::disk::DiskStamp::of(&target)))
+                })
+                .await;
+            let _ = this.update(cx, |editor, cx| {
+                editor.auto_save_task = None;
+                if editor.file.as_ref() != Some(&path) {
+                    return;
+                }
+                match written {
+                    Ok(Some(stamp)) => {
+                        editor.settings_saved(&path, cx);
+                        editor.disk_stamp = stamp;
+                        editor.disk_changed = false;
+                        editor.disk_banner = None;
+                        editor.disk_banner_dismissed = None;
+                        editor.saved_history_position = history_position;
+                        editor.schedule_backup(cx);
+                        cx.notify();
+                    }
+                    Ok(None) => {
+                        editor.disk_changed = true;
+                        cx.notify();
+                    }
+                    Err(_) => {}
+                }
+            });
+        }));
+    }
+
     /// Writes the text (original line endings restored) off the UI thread. Unless `force`, asks
     /// first if the file changed on disk since it was read or last written. The rope is cloned
     /// (O(1): `ropey` shares nodes via `Arc`) and the line-ending conversion itself
@@ -2833,6 +2933,7 @@ impl Editor {
                     // place of whatever did not decode the first time): the round trip is
                     // lossless from here on, so later saves need not ask again.
                     editor.lossy = false;
+                    editor.auto_save_task = None;
                     editor.schedule_backup(cx);
                     editor.sync_title(window);
                     cx.notify();
@@ -2998,44 +3099,53 @@ impl Editor {
         let next = next_char_at(rope, head);
         let next2 = next.and_then(|c| next_char_at(rope, head + c.len_utf8()));
 
-        // At the start of a line (optional indentation / `>` quote prefix), typing `` ` `` three
-        // times must never leave an unclosed 3+ backtick fence (which would swallow every block
-        // below it in CommonMark and snap the viewport up):
+        // At the start of a line outside an existing code block (optional indentation / `>` quote
+        // prefix), typing `` ` `` three times must never leave an unclosed 3+ backtick fence
+        // (which would swallow every block below it in CommonMark and snap the viewport up):
         //   1st `` ` `` -> `` `|` ``  (2 backticks, not a fence)
         //   2nd `` ` `` -> `` ``| ``  (still 2 backticks, not a 4-backtick unclosed fence)
         //   3rd `` ` `` -> `` ```|\n{prefix}``` `` (closed immediately on the next line)
+        let in_code_block = self.in_code_block_at(head);
         if ch == '`' {
-            let line_start = movement::home(rope, head);
-            let line_end = movement::end(rope, head);
-            let line = rope.byte_slice(line_start..line_end).to_string();
-            let rel = head.saturating_sub(line_start).min(line.len());
-            let (prefix, _) = fence_prefix(&line);
-            let prefix_len = prefix.len();
-            let rest = &line[prefix_len..];
-            if rel >= prefix_len {
-                let before = &rest[..rel - prefix_len];
-                let after = &rest[rel - prefix_len..];
-                if before == "`" && after.trim_end() == "`" {
-                    // 2nd backtick at line start: collapse `` `|` `` to `` ``| `` (not 4 ticks).
-                    self.replace(head..head + 1, "`", cx);
-                    return true;
-                }
-                if before == "``" && after.trim().is_empty() {
-                    // 3rd backtick at line start: open and immediately close the fence on the next
-                    // line so blocks below are never swallowed and the scroll position stays put.
-                    let insert = format!("`\n{prefix}```");
-                    self.replace(head..head, &insert, cx);
-                    self.move_to(head + 1, false, cx);
-                    return true;
-                }
-            }
-            // Fallback for mid-line `` ``|`` `` + `` ` `` -> `` ```| ``.
+            // Fallback for mid-line `` ``|`` `` + `` ` `` -> `` ```| `` (checked before
+            // `in_code_block` because 4 backticks already parse as a code block).
             if prev == Some('`') && prev2 == Some('`') && next == Some('`') && next2 == Some('`') {
                 self.replace(head..head + 2, "`", cx);
                 return true;
             }
+            if !in_code_block {
+                let line_start = movement::home(rope, head);
+                let line_end = movement::end(rope, head);
+                let line = rope.byte_slice(line_start..line_end).to_string();
+                let rel = head.saturating_sub(line_start).min(line.len());
+                let (prefix, _) = fence_prefix(&line);
+                let prefix_len = prefix.len();
+                let rest = &line[prefix_len..];
+                if rel >= prefix_len {
+                    let before = &rest[..rel - prefix_len];
+                    let after = &rest[rel - prefix_len..];
+                    if before == "`" && after.trim_end() == "`" {
+                        // 2nd backtick at line start: collapse `` `|` `` to `` ``| ``.
+                        self.replace(head..head + 1, "`", cx);
+                        return true;
+                    }
+                    if before == "``" && after.trim().is_empty() {
+                        // 3rd backtick at line start: open and immediately close the fence on the
+                        // next line so blocks below are never swallowed and scroll stays put.
+                        let insert = format!("`\n{prefix}```");
+                        self.replace(head..head, &insert, cx);
+                        self.move_to(head + 1, false, cx);
+                        return true;
+                    }
+                }
+                // Extending an existing backtick run (e.g. `text``|` + `` ` ``) must insert a
+                // single backtick rather than auto-pairing into 4 backticks (`text```|``).
+                if prev == Some('`') && next != Some('`') {
+                    return false;
+                }
+            }
         }
-        if self.in_code_block_at(head) {
+        if in_code_block {
             // Inside fenced code blocks, pair code brackets and quotes (`()`, `[]`, `{}`, `""`,
             // `''`) without interfering with Markdown delimiters (`*`, `~`, `=`, `$`, `_`, `` ` ``).
             if matches!(ch, ']' | ')' | '}') && next == Some(ch) {
