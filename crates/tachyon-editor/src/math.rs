@@ -324,9 +324,9 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
             }
             out.push_str(right);
         }
-        MathNode::Styled { body, .. }
-        | MathNode::Colored(_, body)
-        | MathNode::Boxed(body) => render_inline_nodes(body, out),
+        MathNode::Styled { body, .. } | MathNode::Colored(_, body) | MathNode::Boxed(body) => {
+            render_inline_nodes(body, out)
+        }
         MathNode::Overset { top, base } => {
             render_inline_nodes(base, out);
             out.push('(');
@@ -2192,8 +2192,6 @@ fn lookup_operator(name: &str) -> Option<&'static str> {
         "therefore" => "\u{2234}",
         "because" => "\u{2235}",
         "gets" => "\u{2190}",
-        "land" => "\u{2227}",
-        "lor" => "\u{2228}",
         _ => return None,
     })
 }
