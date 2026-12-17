@@ -2054,6 +2054,8 @@ fn normalize_math_environments(source: &str) -> String {
         ("\\end{multline*}", "\\end{gathered}"),
         ("\\begin{multline}", "\\begin{gathered}"),
         ("\\end{multline}", "\\end{gathered}"),
+        ("\\begin{smallmatrix}", "\\begin{matrix}"),
+        ("\\end{smallmatrix}", "\\end{matrix}"),
         ("\\begin{equation*}", ""),
         ("\\end{equation*}", ""),
         ("\\begin{equation}", ""),
@@ -2195,6 +2197,25 @@ fn normalize_tex_for_svg(source: &str) -> String {
                     continue;
                 }
             }
+            // Rewrite `\eqref{label}` -> `\text{(label)}` and `\ref{label}` -> `\text{label}`.
+            if source[i..].starts_with("\\eqref{")
+                && let Some((arg, next_i)) = read_braced_arg(source, i + 6)
+            {
+                out.push_str("\\text{(");
+                out.push_str(arg.trim());
+                out.push_str(")}");
+                i = next_i;
+                continue;
+            }
+            if source[i..].starts_with("\\ref{")
+                && let Some((arg, next_i)) = read_braced_arg(source, i + 4)
+            {
+                out.push_str("\\text{");
+                out.push_str(arg.trim());
+                out.push('}');
+                i = next_i;
+                continue;
+            }
             // Strip `\label{...}`.
             if source[i..].starts_with("\\label{")
                 && let Some(close) = source[i + 7..].find('}')
@@ -2238,6 +2259,8 @@ fn normalize_tex_for_svg(source: &str) -> String {
                 ("\\rbrace", "\\}"),
                 ("\\lVert", "\\|"),
                 ("\\rVert", "\\|"),
+                ("\\lvert", "|"),
+                ("\\rvert", "|"),
                 ("\\gets", "\\leftarrow"),
                 ("\\land", "\\wedge"),
                 ("\\lor", "\\vee"),
@@ -2556,6 +2579,8 @@ mod tests {
             "{\\LARGE A}{\\Large A}{\\large A}A{\\small A}",
             "\\LaTeX",
             "\\degree",
+            "\\lvert\\!\\rvert\\quad\\lvert\\,\\rvert\\quad\\lvert\\;\\rvert",
+            "\\eqref{A}\\quad\\ref{A}",
             "\\bigl(\\begin{smallmatrix}a&b\\\\c&d\\end{smallmatrix}\\bigr)",
             "\\left[\\begin{array}{cc|c}1&2&3\\\\4&5&6\\end{array}\\right]",
         ] {

@@ -142,6 +142,7 @@ impl Editor {
             || source.contains("\\xcancel")
             || source.contains("\\enclose")
             || source.contains("\\verb")
+            || source.contains("\\begin{CD}")
             || has_array_vbar(source);
         if source.is_empty()
             || has_cjk
@@ -207,13 +208,38 @@ enum MathNode {
     Code(String),
     Space(f32),
     Newline,
-    Frac { num: Vec<MathNode>, den: Vec<MathNode> },
-    Binom { n: Vec<MathNode>, k: Vec<MathNode> },
-    Sqrt { index: Option<Vec<MathNode>>, body: Vec<MathNode> },
-    SupSub { base: Box<MathNode>, sup: Option<Vec<MathNode>>, sub: Option<Vec<MathNode>> },
-    BigOp { sym: &'static str, sub: Option<Vec<MathNode>>, sup: Option<Vec<MathNode>> },
-    Delim { left: String, right: String, body: Vec<MathNode> },
-    Accent { glyph: &'static str, overbar: bool, body: Vec<MathNode> },
+    Frac {
+        num: Vec<MathNode>,
+        den: Vec<MathNode>,
+    },
+    Binom {
+        n: Vec<MathNode>,
+        k: Vec<MathNode>,
+    },
+    Sqrt {
+        index: Option<Vec<MathNode>>,
+        body: Vec<MathNode>,
+    },
+    SupSub {
+        base: Box<MathNode>,
+        sup: Option<Vec<MathNode>>,
+        sub: Option<Vec<MathNode>>,
+    },
+    BigOp {
+        sym: &'static str,
+        sub: Option<Vec<MathNode>>,
+        sup: Option<Vec<MathNode>>,
+    },
+    Delim {
+        left: String,
+        right: String,
+        body: Vec<MathNode>,
+    },
+    Accent {
+        glyph: &'static str,
+        overbar: bool,
+        body: Vec<MathNode>,
+    },
     Underline(Vec<MathNode>),
     Matrix {
         left: &'static str,
@@ -223,11 +249,22 @@ enum MathNode {
         col_bars: Vec<usize>,
         row_bars: Vec<usize>,
     },
-    Styled { bold: bool, upright: bool, body: Vec<MathNode> },
+    Styled {
+        bold: bool,
+        upright: bool,
+        body: Vec<MathNode>,
+    },
     Colored(gpui::Hsla, Vec<MathNode>),
     Boxed(Vec<MathNode>),
-    Overset { top: Vec<MathNode>, base: Vec<MathNode> },
-    Strike { flags: StrikeFlags, label: Option<Vec<MathNode>>, body: Vec<MathNode> },
+    Overset {
+        top: Vec<MathNode>,
+        base: Vec<MathNode>,
+    },
+    Strike {
+        flags: StrikeFlags,
+        label: Option<Vec<MathNode>>,
+        body: Vec<MathNode>,
+    },
 }
 
 fn has_array_vbar(source: &str) -> bool {
@@ -1867,8 +1904,20 @@ impl<'a> MathParser<'a> {
     }
 
     fn skip_ws(&mut self) {
-        while self.peek().is_some_and(char::is_whitespace) {
-            self.pos += 1;
+        loop {
+            while self.peek().is_some_and(char::is_whitespace) {
+                self.pos += 1;
+            }
+            if self.peek() == Some('%') {
+                while let Some(c) = self.peek() {
+                    self.pos += 1;
+                    if c == '\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            break;
         }
     }
 
@@ -2140,6 +2189,14 @@ impl<'a> MathParser<'a> {
             "ddot" => {
                 Some(MathNode::Accent { glyph: "\u{00a8}", overbar: false, body: self.parse_arg() })
             }
+            "eqref" => {
+                let lbl = self.parse_raw_braced();
+                Some(MathNode::Text(format!("({})", lbl.trim())))
+            }
+            "ref" => {
+                let lbl = self.parse_raw_braced();
+                Some(MathNode::Text(lbl.trim().to_owned()))
+            }
             "require" => {
                 let _ = self.parse_raw_braced();
                 Some(MathNode::Space(0.0))
@@ -2335,6 +2392,9 @@ impl<'a> MathParser<'a> {
     }
 
     fn parse_environment(&mut self, env: &str) -> MathNode {
+        if env == "CD" {
+            return self.parse_cd_environment();
+        }
         // Environments like `\begin{array}{l}` take a mandatory column-spec group right after the
         // environment name; consume it so it does not leak into the first cell.
         let mut col_bars = Vec::new();
@@ -2389,6 +2449,95 @@ impl<'a> MathParser<'a> {
         let aligned =
             matches!(env, "aligned" | "align" | "align*" | "eqnarray" | "gather" | "gathered");
         MathNode::Matrix { left, right, aligned, rows, col_bars, row_bars }
+    }
+
+    fn parse_cd_environment(&mut self) -> MathNode {
+        let end_tag = "\\end{CD}";
+        let mut raw = String::new();
+        while self.pos < self.chars.len() && !self.starts_with(end_tag) {
+            if let Some(c) = self.next() {
+                raw.push(c);
+            }
+        }
+        if self.starts_with(end_tag) {
+            self.pos += end_tag.chars().count();
+        }
+        let mut rows: Vec<Vec<Vec<MathNode>>> = Vec::new();
+        for line in raw.split("\\\\") {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let mut cells: Vec<Vec<MathNode>> = Vec::new();
+            let mut cur = String::new();
+            let chars: Vec<char> = line.chars().collect();
+            let mut i = 0;
+            while i < chars.len() {
+                if chars[i] == '@' && i + 1 < chars.len() {
+                    if !cur.trim().is_empty() {
+                        cells.push(parse_latex(cur.trim()));
+                        cur.clear();
+                    }
+                    let kind = chars[i + 1];
+                    i += 2;
+                    match kind {
+                        '.' => cells.push(vec![MathNode::Space(1.2)]),
+                        '=' => cells.push(vec![MathNode::Op("\u{2550}".to_owned())]),
+                        '|' => cells.push(vec![MathNode::Op("\u{2551}".to_owned())]),
+                        '>' | '<' | 'V' | 'A' => {
+                            let mut parts: [String; 2] = [String::new(), String::new()];
+                            let mut part_idx = 0usize;
+                            while i < chars.len() && part_idx < 2 {
+                                if chars[i] == kind {
+                                    part_idx += 1;
+                                    i += 1;
+                                } else {
+                                    parts[part_idx].push(chars[i]);
+                                    i += 1;
+                                }
+                            }
+                            let arrow = match kind {
+                                '>' => "\u{27f6}",
+                                '<' => "\u{27f5}",
+                                'V' => "\u{2193}",
+                                _ => "\u{2191}",
+                            };
+                            let lbl = if !parts[0].trim().is_empty() {
+                                parts[0].trim()
+                            } else {
+                                parts[1].trim()
+                            };
+                            if lbl.is_empty() {
+                                cells.push(vec![MathNode::Op(arrow.to_owned())]);
+                            } else {
+                                cells.push(vec![MathNode::Overset {
+                                    top: parse_latex(lbl),
+                                    base: vec![MathNode::Op(arrow.to_owned())],
+                                }]);
+                            }
+                        }
+                        other => cur.push(other),
+                    }
+                } else {
+                    cur.push(chars[i]);
+                    i += 1;
+                }
+            }
+            if !cur.trim().is_empty() {
+                cells.push(parse_latex(cur.trim()));
+            }
+            if !cells.is_empty() {
+                rows.push(cells);
+            }
+        }
+        MathNode::Matrix {
+            left: "",
+            right: "",
+            aligned: false,
+            rows,
+            col_bars: Vec::new(),
+            row_bars: Vec::new(),
+        }
     }
 }
 
@@ -2597,6 +2746,7 @@ fn lookup_symbol(name: &str) -> Option<&'static str> {
         "lbrace" => "{",
         "rbrace" => "}",
         "lVert" | "rVert" => "\u{2016}",
+        "lvert" | "rvert" => "|",
         "Re" => "\u{211c}",
         "Im" => "\u{2111}",
         "aleph" => "\u{2135}",
