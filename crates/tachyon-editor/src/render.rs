@@ -2586,6 +2586,44 @@ impl Editor {
                 continue;
             }
             let end = ir.lines.get(i + 1).map_or(ir.text.len(), |next| next.start - 1);
+            if !matches!(parsed.kind, BlockKind::CodeBlock { .. })
+                && matches!(line.kind, LineKind::Code)
+            {
+                let leaf = line.leaf;
+                let quote = line.quote;
+                let mut code_box = div()
+                    .w_full()
+                    .my_1()
+                    .py_1()
+                    .bg(self.theme.surface.code)
+                    .border_1()
+                    .border_color(self.theme.border.subtle)
+                    .rounded(self.theme.radius_small)
+                    .overflow_hidden();
+                while i < win.end
+                    && ir.lines[i].leaf == leaf
+                    && matches!(ir.lines[i].kind, LineKind::Code)
+                {
+                    let cl = &ir.lines[i];
+                    let ce = ir.lines.get(i + 1).map_or(ir.text.len(), |next| next.start - 1);
+                    let rendered_el =
+                        self.rendered_text(cl.start..ce, &parsed, block_start, &marks, cx);
+                    let row = div()
+                        .w_full()
+                        .px_3()
+                        .font_family(self.theme.code_font.clone())
+                        .text_size(self.theme.code_size)
+                        .line_height(relative(1.45))
+                        .child(rendered_el);
+                    code_box = code_box.child(row);
+                    prev_line = Some(cl);
+                    i += 1;
+                }
+                let border = self.theme.border.subtle;
+                let pad = self.theme.scaled(px(12.));
+                column = column.child(wrap_quote(code_box.into_any_element(), quote, border, pad));
+                continue;
+            }
             let is_code_or_html = matches!(line.kind, LineKind::Code | LineKind::Html);
             if !is_code_or_html {
                 let display_runs: Vec<(usize, usize)> = ir

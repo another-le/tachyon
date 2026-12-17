@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, FontWeight, Global, Image, ImageFormat, IntoElement, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, SharedString, Size, StyledImage as _, div, img, prelude::*,
-    px, size,
+    MouseDownEvent, ObjectFit, PathBuilder, Pixels, SharedString, Size, StyledImage as _, canvas,
+    div, img, point, prelude::*, px, size,
 };
 
 use crate::editor::Editor;
@@ -136,13 +136,22 @@ impl Editor {
             }
             line[..cut].chars().any(|c| c as u32 >= 0x2E80)
         });
+        let has_mathjax_ext = source.contains("\\require{")
+            || source.contains("\\cancel")
+            || source.contains("\\bcancel")
+            || source.contains("\\xcancel")
+            || source.contains("\\enclose")
+            || source.contains("\\verb")
+            || has_array_vbar(source);
         if source.is_empty()
             || has_cjk
+            || has_mathjax_ext
             || source.contains("\\color{")
             || source.contains("\\textcolor{")
         {
-            // STIX Two Math has no CJK glyphs and `latex-rust` does not render `\color{...}{...}`;
-            // let the native 2D renderer draw these with system font fallback and GPUI colors.
+            // STIX Two Math has no CJK glyphs and `latex-rust` does not support `\color`,
+            // MathJax cancel/enclose/verb, or generous spacing around `|` in `array`; let the
+            // native 2D GPUI renderer draw these cleanly.
             return None;
         }
         let dark = self.theme.dark;
@@ -181,12 +190,21 @@ impl Editor {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct StrikeFlags {
+    horiz: bool,
+    vert: bool,
+    up_diag: bool,
+    down_diag: bool,
+}
+
 #[derive(Clone, Debug)]
 enum MathNode {
     Ident(String),
     Number(String),
     Op(String),
     Text(String),
+    Code(String),
     Space(f32),
     Newline,
     Frac { num: Vec<MathNode>, den: Vec<MathNode> },
@@ -197,11 +215,34 @@ enum MathNode {
     Delim { left: String, right: String, body: Vec<MathNode> },
     Accent { glyph: &'static str, overbar: bool, body: Vec<MathNode> },
     Underline(Vec<MathNode>),
-    Matrix { left: &'static str, right: &'static str, aligned: bool, rows: Vec<Vec<Vec<MathNode>>> },
+    Matrix {
+        left: &'static str,
+        right: &'static str,
+        aligned: bool,
+        rows: Vec<Vec<Vec<MathNode>>>,
+        col_bars: Vec<usize>,
+        row_bars: Vec<usize>,
+    },
     Styled { bold: bool, upright: bool, body: Vec<MathNode> },
     Colored(gpui::Hsla, Vec<MathNode>),
     Boxed(Vec<MathNode>),
     Overset { top: Vec<MathNode>, base: Vec<MathNode> },
+    Strike { flags: StrikeFlags, label: Option<Vec<MathNode>>, body: Vec<MathNode> },
+}
+
+fn has_array_vbar(source: &str) -> bool {
+    let mut rest = source;
+    while let Some(idx) = rest.find("\\begin{array}") {
+        rest = &rest[idx + 13..];
+        let trimmed = rest.trim_start();
+        if let Some(after) = trimmed.strip_prefix('{')
+            && let Some(close) = after.find('}')
+            && after[..close].contains('|')
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Formats inline LaTeX (`$...$`) into clean Unicode mathematical text for inline flow.
@@ -221,7 +262,9 @@ fn render_inline_nodes(nodes: &[MathNode], out: &mut String) {
 
 fn render_inline_node(node: &MathNode, out: &mut String) {
     match node {
-        MathNode::Ident(s) | MathNode::Number(s) | MathNode::Text(s) => out.push_str(s),
+        MathNode::Ident(s) | MathNode::Number(s) | MathNode::Text(s) | MathNode::Code(s) => {
+            out.push_str(s)
+        }
         MathNode::Op(s) => {
             if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[')
             {
@@ -341,8 +384,11 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
             }
             out.push_str(right);
         }
-        MathNode::Styled { body, .. } | MathNode::Colored(_, body) | MathNode::Boxed(body) => {
-            render_inline_nodes(body, out)
+        MathNode::Styled { body, .. }
+        | MathNode::Colored(_, body)
+        | MathNode::Boxed(body)
+        | MathNode::Strike { body, .. } => {
+            render_inline_nodes(body, out);
         }
         MathNode::Overset { top, base } => {
             render_inline_nodes(base, out);
@@ -1363,6 +1409,15 @@ fn render_node(
             .text_color(color)
             .child(SharedString::from(s.clone()))
             .into_any_element(),
+        MathNode::Code(s) => div()
+            .font_family(theme.code_font.clone())
+            .text_size((size * 0.82).max(px(10.)))
+            .px_1()
+            .rounded(px(3.))
+            .bg(theme.surface.code)
+            .text_color(color)
+            .child(SharedString::from(s.clone()))
+            .into_any_element(),
         MathNode::Op(s) => div()
             .px(size * 0.22)
             .text_size(size)
@@ -1586,22 +1641,71 @@ fn render_node(
                     .into_any_element()
             }
         }
-        MathNode::Matrix { left, right, aligned, rows } => {
+        MathNode::Matrix { left, right, aligned, rows, col_bars, row_bars } => {
             let cell_sz = (size * 0.95).max(px(11.));
-            let mut col = div().flex().flex_col().items_start().gap_2().px_1();
-            for row in rows {
-                let mut r_el = div().flex().flex_row().items_center();
-                r_el = if *aligned { r_el.gap_0p5() } else { r_el.gap_3() };
-                for cell in row {
-                    r_el = r_el.child(render_seq(cell, theme, cell_sz, bold, upright));
+            let grid: AnyElement = if !col_bars.is_empty() && row_bars.is_empty() {
+                let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+                let mut cols = div().flex().flex_row().items_stretch().px_1();
+                for c in 0..ncols {
+                    if col_bars.contains(&c) {
+                        cols = cols.child(div().w(px(1.)).bg(color).mx_2());
+                    }
+                    let mut col_el = div().flex().flex_col().items_center().gap_2().px_2();
+                    for row in rows {
+                        let cell_el = row.get(c).map_or_else(
+                            || div().into_any_element(),
+                            |cell| render_seq(cell, theme, cell_sz, bold, upright),
+                        );
+                        col_el = col_el.child(cell_el);
+                    }
+                    cols = cols.child(col_el);
                 }
-                col = col.child(r_el);
-            }
+                if col_bars.contains(&ncols) {
+                    cols = cols.child(div().w(px(1.)).bg(color).mx_2());
+                }
+                cols.into_any_element()
+            } else if !row_bars.is_empty() || !col_bars.is_empty() {
+                let mut col = div().flex().flex_col().items_stretch().px_1();
+                for (r_idx, row) in rows.iter().enumerate() {
+                    if row_bars.contains(&r_idx) {
+                        col = col.child(div().w_full().h(px(1.)).bg(color).my_1());
+                    }
+                    let mut r_el = div().flex().flex_row().items_center().py_0p5();
+                    for (c_idx, cell) in row.iter().enumerate() {
+                        let mut cell_box = div()
+                            .min_w(size * 2.4)
+                            .px_2()
+                            .flex()
+                            .justify_center()
+                            .child(render_seq(cell, theme, cell_sz, bold, upright));
+                        if col_bars.contains(&c_idx) {
+                            cell_box = cell_box.border_l_1().border_color(color).pl_3();
+                        }
+                        r_el = r_el.child(cell_box);
+                    }
+                    col = col.child(r_el);
+                }
+                if row_bars.contains(&rows.len()) {
+                    col = col.child(div().w_full().h(px(1.)).bg(color).my_1());
+                }
+                col.into_any_element()
+            } else {
+                let mut col = div().flex().flex_col().items_start().gap_2().px_1();
+                for row in rows {
+                    let mut r_el = div().flex().flex_row().items_center();
+                    r_el = if *aligned { r_el.gap_0p5() } else { r_el.gap_3() };
+                    for cell in row {
+                        r_el = r_el.child(render_seq(cell, theme, cell_sz, bold, upright));
+                    }
+                    col = col.child(r_el);
+                }
+                col.into_any_element()
+            };
             let mut wrap = div().mx(size * 0.1).flex().flex_row().items_stretch();
             if !left.is_empty() {
                 wrap = wrap.child(render_stretch_delim(left, color, size));
             }
-            wrap = wrap.child(col);
+            wrap = wrap.child(grid);
             if !right.is_empty() {
                 wrap = wrap.child(render_stretch_delim(right, color, size));
             }
@@ -1631,6 +1735,65 @@ fn render_node(
                 .child(render_seq(top, theme, top_sz, bold, upright))
                 .child(render_seq(base, theme, size, bold, upright))
                 .into_any_element()
+        }
+        MathNode::Strike { flags, label, body } => {
+            let flags = *flags;
+            let stroke_color = color;
+            let overlay = canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let mut paint_seg = |x0, y0, x1, y1| {
+                        let mut pb = PathBuilder::stroke(px(1.2));
+                        pb.move_to(point(x0, y0));
+                        pb.line_to(point(x1, y1));
+                        if let Ok(path) = pb.build() {
+                            window.paint_path(path, stroke_color);
+                        }
+                    };
+                    let l = bounds.left();
+                    let r = bounds.right();
+                    let t = bounds.top();
+                    let b = bounds.bottom();
+                    if flags.up_diag {
+                        paint_seg(l, b, r, t);
+                    }
+                    if flags.down_diag {
+                        paint_seg(l, t, r, b);
+                    }
+                    if flags.horiz {
+                        let mid_y = t + bounds.size.height * 0.5;
+                        paint_seg(l, mid_y, r, mid_y);
+                    }
+                    if flags.vert {
+                        let mid_x = l + bounds.size.width * 0.5;
+                        paint_seg(mid_x, t, mid_x, b);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0();
+            let struck = div()
+                .relative()
+                .px(px(2.))
+                .child(render_seq(body, theme, size, bold, upright))
+                .child(overlay);
+            if let Some(lbl) = label {
+                let lbl_sz = (size * 0.65).max(px(9.));
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .child(struck)
+                    .child(
+                        div()
+                            .mt(px(-4.))
+                            .ml(px(1.))
+                            .child(render_seq(lbl, theme, lbl_sz, bold, upright)),
+                    )
+                    .into_any_element()
+            } else {
+                struck.into_any_element()
+            }
         }
     }
 }
@@ -1793,6 +1956,11 @@ impl<'a> MathParser<'a> {
                 self.next();
             }
             nodes
+        } else if let Some(c) = self.peek()
+            && c.is_ascii_digit()
+        {
+            self.next();
+            vec![MathNode::Number(c.to_string())]
         } else if let Some(atom) = self.parse_atom(true) {
             vec![atom]
         } else {
@@ -1972,6 +2140,60 @@ impl<'a> MathParser<'a> {
             "ddot" => {
                 Some(MathNode::Accent { glyph: "\u{00a8}", overbar: false, body: self.parse_arg() })
             }
+            "require" => {
+                let _ = self.parse_raw_braced();
+                Some(MathNode::Space(0.0))
+            }
+            "verb" => {
+                let delim = self.next()?;
+                let mut raw = String::new();
+                while let Some(c) = self.next() {
+                    if c == delim {
+                        break;
+                    }
+                    raw.push(c);
+                }
+                Some(MathNode::Code(raw))
+            }
+            "cancel" => Some(MathNode::Strike {
+                flags: StrikeFlags { up_diag: true, ..Default::default() },
+                label: None,
+                body: self.parse_arg(),
+            }),
+            "bcancel" => Some(MathNode::Strike {
+                flags: StrikeFlags { down_diag: true, ..Default::default() },
+                label: None,
+                body: self.parse_arg(),
+            }),
+            "xcancel" => Some(MathNode::Strike {
+                flags: StrikeFlags { up_diag: true, down_diag: true, ..Default::default() },
+                label: None,
+                body: self.parse_arg(),
+            }),
+            "cancelto" => {
+                let label = self.parse_arg();
+                let body = self.parse_arg();
+                Some(MathNode::Strike {
+                    flags: StrikeFlags { up_diag: true, ..Default::default() },
+                    label: Some(label),
+                    body,
+                })
+            }
+            "enclose" => {
+                let spec = self.parse_raw_braced();
+                let body = self.parse_arg();
+                let mut flags = StrikeFlags::default();
+                for part in spec.split(',') {
+                    match part.trim() {
+                        "horizontalstrike" => flags.horiz = true,
+                        "verticalstrike" => flags.vert = true,
+                        "updiagonalstrike" => flags.up_diag = true,
+                        "downdiagonalstrike" => flags.down_diag = true,
+                        _ => {}
+                    }
+                }
+                Some(MathNode::Strike { flags, label: None, body })
+            }
             "color" | "textcolor" => {
                 let spec = self.parse_raw_braced();
                 let body = self.parse_arg();
@@ -2115,13 +2337,29 @@ impl<'a> MathParser<'a> {
     fn parse_environment(&mut self, env: &str) -> MathNode {
         // Environments like `\begin{array}{l}` take a mandatory column-spec group right after the
         // environment name; consume it so it does not leak into the first cell.
+        let mut col_bars = Vec::new();
+        let mut row_bars = Vec::new();
         if matches!(env, "array" | "tabular") {
-            let _ = self.parse_raw_braced();
+            let spec = self.parse_raw_braced();
+            let mut col = 0usize;
+            for ch in spec.chars() {
+                match ch {
+                    '|' => col_bars.push(col),
+                    'l' | 'c' | 'r' | 'p' => col += 1,
+                    _ => {}
+                }
+            }
         }
         let end_tag = format!("\\end{{{env}}}");
         let mut rows: Vec<Vec<Vec<MathNode>>> = Vec::new();
         let mut cur_row: Vec<Vec<MathNode>> = Vec::new();
         while self.pos < self.chars.len() && !self.starts_with(&end_tag) {
+            self.skip_ws();
+            if cur_row.is_empty() && self.starts_with("\\hline") {
+                self.pos += 6;
+                row_bars.push(rows.len());
+                continue;
+            }
             let cell = self.parse_until(&["&", "\\\\", &end_tag]);
             cur_row.push(cell);
             if self.starts_with("&") {
@@ -2150,7 +2388,7 @@ impl<'a> MathParser<'a> {
         };
         let aligned =
             matches!(env, "aligned" | "align" | "align*" | "eqnarray" | "gather" | "gathered");
-        MathNode::Matrix { left, right, aligned, rows }
+        MathNode::Matrix { left, right, aligned, rows, col_bars, row_bars }
     }
 }
 
