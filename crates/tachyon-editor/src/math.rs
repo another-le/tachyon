@@ -890,6 +890,77 @@ impl Editor {
         Some(inner)
     }
 
+    /// If `caret` (byte offset into `raw`) sits inside any `$$...$$` pair (including inside a
+    /// blockquote or mixed paragraph like `>效果:\n>$$\n>...\n>$$`), returns the inner LaTeX with
+    /// leading blockquote `>` prefixes stripped from each line. Inline backtick code spans are
+    /// skipped so `` `$$...$$` `` never triggers a preview.
+    pub(crate) fn display_math_at_caret(raw: &str, caret: usize) -> Option<String> {
+        let caret = caret.min(raw.len());
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        let mut open: Option<usize> = None;
+        while i < bytes.len() {
+            if bytes[i] == b'`' && open.is_none() {
+                let tick_start = i;
+                while i < bytes.len() && bytes[i] == b'`' {
+                    i += 1;
+                }
+                let tick_len = i - tick_start;
+                let mut found = false;
+                while i < bytes.len() {
+                    if bytes[i] == b'`' {
+                        let close_start = i;
+                        while i < bytes.len() && bytes[i] == b'`' {
+                            i += 1;
+                        }
+                        if i - close_start == tick_len {
+                            found = true;
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                if !found {
+                    break;
+                }
+                continue;
+            }
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'$') {
+                if let Some(start) = open.take() {
+                    if caret >= start && caret <= i + 2 {
+                        let inner = &raw[start + 2..i];
+                        let mut cleaned = String::with_capacity(inner.len());
+                        for line in inner.lines() {
+                            let mut s = line.trim_start();
+                            while let Some(rest) = s.strip_prefix('>') {
+                                s = rest.strip_prefix(' ').unwrap_or(rest).trim_start();
+                            }
+                            if !cleaned.is_empty() {
+                                cleaned.push('\n');
+                            }
+                            cleaned.push_str(s);
+                        }
+                        let trimmed = cleaned.trim();
+                        if !trimmed.is_empty() {
+                            return Some(trimmed.to_owned());
+                        }
+                    }
+                } else {
+                    open = Some(i);
+                }
+                i += 2;
+                continue;
+            }
+            i += 1;
+        }
+        None
+    }
+
     /// If `caret` (byte offset into `raw`) sits inside a single-line inline math span `$...$`
     /// (excluding `$$...$$`), returns the inner LaTeX slice so a live preview can render below.
     pub(crate) fn inline_math_at_caret(raw: &str, caret: usize) -> Option<&str> {
@@ -975,7 +1046,8 @@ impl Editor {
             return None;
         }
         // Check if caret is inside `$$...$$` or `$...$`.
-        let in_display = Self::display_math_inner(&block_text).is_some();
+        let in_display = Self::display_math_inner(&block_text).is_some()
+            || Self::display_math_at_caret(&block_text, rel).is_some();
         let in_inline = !in_display && is_inside_inline_dollar(&block_text, rel);
         if !in_display && !in_inline {
             return None;
@@ -2800,5 +2872,13 @@ mod tests {
         assert_eq!(Editor::inline_math_at_caret("see $x^{y^z}$ here", 8), Some("x^{y^z}"));
         assert_eq!(Editor::inline_math_at_caret("see $x^{y^z}$ here", 2), None);
         assert_eq!(Editor::inline_math_at_caret("see $$x^2$$ here", 7), None);
+        let quoted = ">效果:\n>$$\n>x=a_0+\\frac{1}{2}\n>$$";
+        let pos_in_math = quoted.find("a_0").expect("a_0");
+        assert_eq!(
+            Editor::display_math_at_caret(quoted, pos_in_math).as_deref(),
+            Some("x=a_0+\\frac{1}{2}")
+        );
+        assert_eq!(Editor::display_math_at_caret(quoted, 1), None);
+        assert_eq!(Editor::display_math_at_caret("code `$$x^2$$` here", 9), None);
     }
 }

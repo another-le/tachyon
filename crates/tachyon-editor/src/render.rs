@@ -2280,8 +2280,13 @@ impl Editor {
         let head = self.head();
         let caret = (head >= base && head <= base + len).then(|| head - base);
         let caret_next_char = caret.and_then(|c| text.get(c..)?.chars().next());
-        let math_preview_inner =
-            (!plain && !code).then(|| Self::display_math_inner(&text).map(str::to_owned)).flatten();
+        let math_preview_inner = (!plain && !code)
+            .then(|| {
+                Self::display_math_inner(&text)
+                    .map(str::to_owned)
+                    .or_else(|| caret.and_then(|c| Self::display_math_at_caret(&text, c)))
+            })
+            .flatten();
         let inline_math_preview = if !plain && !code && math_preview_inner.is_none() {
             caret.and_then(|c| Self::inline_math_at_caret(&text, c).map(str::to_owned))
         } else {
