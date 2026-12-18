@@ -139,6 +139,8 @@ pub struct BlockIr {
     pub leaves: Vec<Range<usize>>,
     /// Per-leaf GFM table column alignments `(leaf_index, alignments)`.
     pub table_alignments: Vec<(usize, Vec<crate::Alignment>)>,
+    /// Per-leaf fenced code block language `(leaf_index, lang)` for nested code blocks.
+    pub code_langs: Vec<(usize, String)>,
 }
 
 impl BlockIr {
@@ -147,6 +149,10 @@ impl BlockIr {
             .iter()
             .find_map(|(l, aligns)| (*l == leaf).then_some(aligns.as_slice()))
             .unwrap_or(&[])
+    }
+
+    pub fn code_lang(&self, leaf: usize) -> Option<&str> {
+        self.code_langs.iter().find_map(|(l, lang)| (*l == leaf).then_some(lang.as_str()))
     }
 
     /// Maps a visible offset to a block-source offset for cursor placement

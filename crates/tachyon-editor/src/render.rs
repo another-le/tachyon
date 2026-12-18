@@ -2596,21 +2596,21 @@ impl Editor {
             {
                 let leaf = line.leaf;
                 let quote = line.quote;
-                let mut code_box = div()
-                    .w_full()
-                    .my_1()
-                    .py_1()
-                    .bg(self.theme.surface.code)
-                    .border_1()
-                    .border_color(self.theme.border.subtle)
-                    .rounded(self.theme.radius_small)
-                    .overflow_hidden();
+                let lang_label = SharedString::from(
+                    ir.code_lang(leaf).filter(|l| !l.is_empty()).unwrap_or("text").to_owned(),
+                );
+                let mut code_copy = String::new();
+                let mut rows_els: Vec<AnyElement> = Vec::new();
                 while i < win.end
                     && ir.lines[i].leaf == leaf
                     && matches!(ir.lines[i].kind, LineKind::Code)
                 {
                     let cl = &ir.lines[i];
                     let ce = ir.lines.get(i + 1).map_or(ir.text.len(), |next| next.start - 1);
+                    if !code_copy.is_empty() {
+                        code_copy.push('\n');
+                    }
+                    code_copy.push_str(&ir.text[cl.start..ce]);
                     let rendered_el =
                         self.rendered_text(cl.start..ce, &parsed, block_start, &marks, cx);
                     let row = div()
@@ -2620,10 +2620,56 @@ impl Editor {
                         .text_size(self.theme.code_size)
                         .line_height(relative(1.45))
                         .child(rendered_el);
-                    code_box = code_box.child(row);
+                    rows_els.push(row.into_any_element());
                     prev_line = Some(cl);
                     i += 1;
                 }
+                let hover_bg = self.theme.surface.hover;
+                let hover_fg = self.theme.text.primary;
+                let copy_id = (index << 16) | (leaf & 0xffff);
+                let header = div()
+                    .w_full()
+                    .px_3()
+                    .py_1()
+                    .bg(self.theme.surface.raised)
+                    .border_b_1()
+                    .border_color(self.theme.border.subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .text_size(self.theme.scaled(px(11.)))
+                    .text_color(self.theme.text.muted)
+                    .child(lang_label)
+                    .child(
+                        div()
+                            .id(("nested-code-copy", copy_id))
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(self.theme.radius_small)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                            .child("复制")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        code_copy.clone(),
+                                    ));
+                                },
+                            ),
+                    );
+                let code_box = div()
+                    .w_full()
+                    .my_1()
+                    .bg(self.theme.surface.code)
+                    .border_1()
+                    .border_color(self.theme.border.subtle)
+                    .rounded(self.theme.radius_small)
+                    .overflow_hidden()
+                    .child(header)
+                    .child(div().w_full().py_1().children(rows_els));
                 let border = self.theme.border.subtle;
                 let pad = self.theme.scaled(px(12.));
                 column = column.child(wrap_quote(code_box.into_any_element(), quote, border, pad));

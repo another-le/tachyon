@@ -1008,6 +1008,10 @@ impl<'a> Builder<'a> {
                     }
                     CodeBlockKind::Indented => None,
                 };
+                if let Some(ref lang_str) = lang {
+                    let leaf = self.leaves.len().saturating_sub(1);
+                    self.ir.code_langs.push((leaf, lang_str.clone()));
+                }
                 self.code = lang.map(|lang| (self.ir.text.len(), lang));
             }
             Tag::HtmlBlock => {
