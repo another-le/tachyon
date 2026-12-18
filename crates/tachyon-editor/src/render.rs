@@ -2624,7 +2624,7 @@ impl Editor {
                     prev_line = Some(cl);
                     i += 1;
                 }
-                let hover_bg = self.theme.surface.hover;
+                let hover_bg = self.theme.surface.code;
                 let hover_fg = self.theme.text.primary;
                 let copy_id = (index << 16) | (leaf & 0xffff);
                 let header = div()
@@ -2650,15 +2650,12 @@ impl Editor {
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                             .child("复制")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                move |_: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        code_copy.clone(),
-                                    ));
-                                },
-                            ),
+                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    code_copy.clone(),
+                                ));
+                            }),
                     );
                 let code_box = div()
                     .w_full()
