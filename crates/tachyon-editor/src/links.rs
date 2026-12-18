@@ -194,6 +194,15 @@ impl Editor {
                 .map(str::to_owned)
         };
         if let Some(label) = rendered_label {
+            let block_text = self.doc.buffer().rope().byte_slice(range.clone()).to_string();
+            let def_needle = format!("[^{label}]:").to_ascii_lowercase();
+            let clamped = local.min(block_text.len());
+            let line_start = block_text[..clamped].rfind('\n').map_or(0, |i| i + 1);
+            let line_end =
+                block_text[clamped..].find('\n').map_or(block_text.len(), |i| clamped + i);
+            if block_text[line_start..line_end].to_ascii_lowercase().contains(&def_needle) {
+                return self.jump_to_footnote_ref(&label, cx);
+            }
             return self.jump_to_footnote_def(&label, cx);
         }
         // Also support Ctrl+click in raw source mode on `[^label]` or `[^label]:`.
@@ -208,16 +217,35 @@ impl Editor {
         false
     }
 
-    /// Scrolls to and places the caret on the `[^label]:` footnote definition block.
+    /// Scrolls to and places the caret on the `[^label]:` footnote definition block (including
+    /// footnote definitions nested inside blockquotes or lists).
     pub(crate) fn jump_to_footnote_def(&mut self, label: &str, cx: &mut Context<Self>) -> bool {
-        let target_idx = self.doc.blocks().iter().position(|b| {
-            matches!(&b.parsed().kind, tachyon_md::BlockKind::Footnote(l) if l.eq_ignore_ascii_case(label))
-        });
-        let Some(target_idx) = target_idx else { return false };
-        let target_offset = self.doc.block_range(target_idx).start;
-        self.list.scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
-        self.move_to(target_offset, false, cx);
-        true
+        if let Some(target_idx) = self.doc.blocks().iter().position(|b| {
+            matches!(
+                &b.parsed().kind,
+                tachyon_md::BlockKind::Footnote(l) if l.eq_ignore_ascii_case(label)
+            )
+        }) {
+            let target_offset = self.doc.block_range(target_idx).start;
+            self.list
+                .scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+            self.move_to(target_offset, false, cx);
+            return true;
+        }
+        let needle = format!("[^{label}]:").to_ascii_lowercase();
+        let rope = self.doc.buffer().rope();
+        for idx in 0..self.doc.blocks().len() {
+            let range = self.doc.block_range(idx);
+            let text = rope.byte_slice(range.clone()).to_string();
+            if let Some(pos) = text.to_ascii_lowercase().find(&needle) {
+                let target_offset = range.start + pos;
+                self.list
+                    .scroll_to(gpui::ListOffset { item_ix: idx, offset_in_item: gpui::px(0.) });
+                self.move_to(target_offset, false, cx);
+                return true;
+            }
+        }
+        false
     }
 
     /// Scrolls back to the first `[^label]` reference in the document body.

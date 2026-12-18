@@ -4340,16 +4340,20 @@ fn markdown_auto_pairing_works_and_respects_setting(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "测试```");
 
-    // Typing `$$` at line start immediately expands to multi-line `$$\n|\n$$` with caret on the
-    // middle line so the live display-math preview appears immediately.
+    // Typing `$$` at line start expands to `$$\n|$$` (stays one single block without splitting on
+    // a blank line); typing the first formula character splits the closing `$$` onto its own line.
     let (editor, cx) = open("", cx);
     cx.simulate_input("$");
     assert_eq!(text(&editor, cx), "$$");
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 1);
     cx.simulate_input("$");
     cx.run_until_parked();
-    assert_eq!(text(&editor, cx), "$$\n\n$$");
+    assert_eq!(text(&editor, cx), "$$\n$$");
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 3);
+    cx.simulate_input("a");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "$$\na\n$$");
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 4);
 
     // Disabling `auto_pair_markdown` turns off both empty-selection pairing and selection wrapping.
     let (editor, cx) = open("hello", cx);

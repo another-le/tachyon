@@ -2954,7 +2954,8 @@ impl Editor {
                 }
                 let mut cell_start = visible.start;
                 let text = &parsed.ir.text[visible.clone()];
-                for cell in text.split('\t') {
+                let aligns = parsed.ir.table_alignments(line.leaf);
+                for (col_idx, cell) in text.split('\t').enumerate() {
                     let range = cell_start..cell_start + cell.len();
                     let rendered_cell =
                         self.rendered_text(range.clone(), parsed, block_start, marks, cx);
@@ -2966,6 +2967,15 @@ impl Editor {
                         .border_b_1()
                         .border_color(border_subtle)
                         .child(rendered_cell);
+                    match aligns.get(col_idx).copied().unwrap_or(tachyon_md::Alignment::None) {
+                        tachyon_md::Alignment::Center => {
+                            cell_el = cell_el.flex().justify_center().text_center();
+                        }
+                        tachyon_md::Alignment::Right => {
+                            cell_el = cell_el.flex().justify_end().text_right();
+                        }
+                        _ => {}
+                    }
                     if header {
                         cell_el = cell_el.font_weight(FontWeight::BOLD).bg(surface_code);
                     }

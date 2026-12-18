@@ -3159,8 +3159,28 @@ impl Editor {
             }
         }
         // At the start of a line outside a code block, typing `$` a second time inside `$|$`
-        // immediately expands into a multi-line display math block (`$$\n|\n$$`) so the live
-        // formula preview appears right below as the user types (Typora-style).
+        // expands to `$$\n|$$` (no blank line, so it stays one unified editing block instead of
+        // splitting into two blocks). On the first character typed right before `$$`, we split the
+        // closing `$$` onto its own line (`$$\na|\n$$`) with live preview right below.
+        if !in_code_block && ch != '$' {
+            let line_start = movement::home(rope, head);
+            let line_end = movement::end(rope, head);
+            let line = rope.byte_slice(line_start..line_end).to_string();
+            let rel = head.saturating_sub(line_start).min(line.len());
+            let (prefix, _) = fence_prefix(&line);
+            if rel == prefix.len() && line[rel..].trim_end() == "$$" && line_start > 0 {
+                let prev_end = line_start - 1;
+                let prev_start = movement::home(rope, prev_end);
+                let prev_line = rope.byte_slice(prev_start..prev_end).to_string();
+                let (prev_prefix, _) = fence_prefix(&prev_line);
+                if prev_line[prev_prefix.len()..].trim() == "$$" {
+                    let insert = format!("{ch}\n{prefix}");
+                    self.replace(head..head, &insert, cx);
+                    self.move_to(head + ch.len_utf8(), false, cx);
+                    return true;
+                }
+            }
+        }
         if ch == '$' && !in_code_block {
             let line_start = movement::home(rope, head);
             let line_end = movement::end(rope, head);
@@ -3173,7 +3193,7 @@ impl Editor {
                 let before = &rest[..rel - prefix_len];
                 let after = &rest[rel - prefix_len..];
                 if before == "$" && after.trim_end() == "$" {
-                    let insert = format!("$\n{prefix}\n{prefix}$");
+                    let insert = format!("$\n{prefix}$");
                     let caret = head + 2 + prefix_len;
                     self.replace(head..head, &insert, cx);
                     self.move_to(caret, false, cx);

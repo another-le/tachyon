@@ -716,6 +716,7 @@ struct Builder<'a> {
     quote: u8,
     line_open: bool,
     pending_marker: Option<Marker>,
+    pending_footnote_label: Option<String>,
     /// Kind of the line being built, for continuation lines.
     line_kind: LineKind,
     /// Inside a code or HTML block, a newline has been seen but the next line
@@ -753,6 +754,7 @@ impl<'a> Builder<'a> {
             quote: 0,
             line_open: false,
             pending_marker: None,
+            pending_footnote_label: None,
             line_kind: LineKind::Text,
             deferred_newline: false,
             in_verbatim_block: false,
@@ -822,6 +824,10 @@ impl<'a> Builder<'a> {
         self.line_open = true;
         self.deferred_newline = false;
         self.table_cell = 0;
+        if let Some(label) = self.pending_footnote_label.take() {
+            self.push_synthetic(&format!("[{label}]"), Style::FOOTNOTE_REF);
+            self.push_synthetic(" ", Style::PLAIN);
+        }
     }
 
     fn ensure_line(&mut self) {
@@ -1009,7 +1015,20 @@ impl<'a> Builder<'a> {
                 self.open_line(LineKind::Html);
                 self.in_verbatim_block = true;
             }
-            Tag::Table(_) => self.begin_leaf(),
+            Tag::Table(aligns) => {
+                self.begin_leaf();
+                let leaf = self.leaves.len().saturating_sub(1);
+                let mapped: Vec<Alignment> = aligns
+                    .iter()
+                    .map(|a| match a {
+                        pulldown_cmark::Alignment::None => Alignment::None,
+                        pulldown_cmark::Alignment::Left => Alignment::Left,
+                        pulldown_cmark::Alignment::Center => Alignment::Center,
+                        pulldown_cmark::Alignment::Right => Alignment::Right,
+                    })
+                    .collect();
+                self.ir.table_alignments.push((leaf, mapped));
+            }
             Tag::BlockQuote(_) => {
                 self.quote += 1;
                 self.line_open = false;
@@ -1054,7 +1073,11 @@ impl<'a> Builder<'a> {
                 self.styles.push(Style::IMAGE);
             }
             Tag::FootnoteDefinition(label) => {
-                self.footnotes.push(label.to_string());
+                let lbl = label.to_string();
+                if self.quote > 0 || !self.lists.is_empty() {
+                    self.pending_footnote_label = Some(lbl.clone());
+                }
+                self.footnotes.push(lbl);
                 self.line_open = false;
             }
             _ => {}

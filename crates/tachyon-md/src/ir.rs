@@ -137,9 +137,18 @@ pub struct BlockIr {
     /// tables, rules, list item text. Inside lists and quotes the editor
     /// swaps a single leaf to raw Markdown instead of the whole block.
     pub leaves: Vec<Range<usize>>,
+    /// Per-leaf GFM table column alignments `(leaf_index, alignments)`.
+    pub table_alignments: Vec<(usize, Vec<crate::Alignment>)>,
 }
 
 impl BlockIr {
+    pub fn table_alignments(&self, leaf: usize) -> &[crate::Alignment] {
+        self.table_alignments
+            .iter()
+            .find_map(|(l, aligns)| (*l == leaf).then_some(aligns.as_slice()))
+            .unwrap_or(&[])
+    }
+
     /// Maps a visible offset to a block-source offset for cursor placement
     /// when the block switches to raw mode. Offsets in synthetic text snap to
     /// the nearest preceding mapped position.
