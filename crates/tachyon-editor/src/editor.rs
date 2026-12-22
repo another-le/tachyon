@@ -1509,12 +1509,14 @@ impl Editor {
     /// Returns whether the top block was displaced.
     fn apply_splices(&mut self, anchor: Option<usize>) -> bool {
         let splices = self.doc.take_splices();
-        if !splices.is_empty() {
-            self.invalidate_outline();
+        if splices.is_empty() {
+            return false;
         }
+        self.invalidate_outline();
         let top = self.list.logical_scroll_top();
         let (mut item, mut offset) = (top.item_ix, top.offset_in_item);
         let mut displaced = false;
+        let mut restore_top = false;
         let mut count = self.list.item_count();
         let mut remeasure_last: Option<usize> = None;
         for splice in splices {
@@ -1522,11 +1524,17 @@ impl Editor {
             let removed_tail = old.end == count && new_len == 0;
             let appended_tail = old.start == count && old.is_empty() && new_len > 0;
             if old.contains(&item) {
-                item = old.start;
-                // Keep the scroll offset inside `old.start` on a 1->1 edit or a 1->N split (e.g.
-                // typing a new paragraph below a tall code block that is partially scrolled off
-                // the top); only reset to the top when blocks merge or disappear.
-                if old.len() != 1 || new_len == 0 {
+                if old.len() == new_len {
+                    // Same block count (e.g. look-behind reparsing a tall code block together
+                    // with a heading/paragraph immediately below it with no blank line): keep
+                    // both `item` and `offset` intact instead of yanking back to `old.start`.
+                    restore_top = true;
+                } else if item == old.start && new_len > old.len() {
+                    // Splitting the top block into `old.start` + new trailing block(s): keep
+                    // the offset inside `old.start`.
+                    restore_top = true;
+                } else {
+                    item = old.start;
                     offset = px(0.);
                     displaced = true;
                 }
@@ -1552,7 +1560,7 @@ impl Editor {
         }
         if displaced && let Some(index) = anchor.and_then(|at| self.doc.block_at(at)) {
             self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
-        } else if offset > px(0.) && item < self.list.item_count() {
+        } else if (restore_top || offset > px(0.)) && item < self.list.item_count() {
             self.list.scroll_to(ListOffset { item_ix: item, offset_in_item: offset });
         }
         displaced
