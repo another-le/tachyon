@@ -3093,7 +3093,8 @@ impl Editor {
             let mut open: Option<(u8, usize)> = None;
             if let Some(last_nl) = before.rfind('\n') {
                 for line in before[..last_nl].split('\n') {
-                    let trimmed = line.trim_start();
+                    let (prefix, _) = fence_prefix(line);
+                    let trimmed = line[prefix.len()..].trim_start();
                     let bytes = trimmed.as_bytes();
                     if let Some((fc, fl)) = open {
                         let run = bytes.iter().take_while(|&&b| b == fc).count();
@@ -3116,12 +3117,45 @@ impl Editor {
         let block_start = block_range.start;
         let rel = offset.saturating_sub(block_start);
         parsed.ir.leaves.iter().enumerate().any(|(leaf, range)| {
-            range.start <= rel
-                && rel <= range.end
-                && parsed.ir.lines.iter().any(|l| {
-                    l.leaf == leaf
-                        && matches!(l.kind, tachyon_md::LineKind::Code | tachyon_md::LineKind::Html)
-                })
+            if !(range.start <= rel && rel <= range.end) {
+                return false;
+            }
+            let is_code_leaf = parsed.ir.lines.iter().any(|l| {
+                l.leaf == leaf
+                    && matches!(l.kind, tachyon_md::LineKind::Code | tachyon_md::LineKind::Html)
+            });
+            if !is_code_leaf {
+                return false;
+            }
+            let leaf_start = block_start + range.start;
+            let leaf_before = self
+                .doc
+                .buffer()
+                .rope()
+                .byte_slice(leaf_start..offset.min(block_start + range.end))
+                .to_string();
+            let mut open: Option<(u8, usize)> = None;
+            let mut saw_fence = false;
+            if let Some(last_nl) = leaf_before.rfind('\n') {
+                for line in leaf_before[..last_nl].split('\n') {
+                    let (prefix, _) = fence_prefix(line);
+                    let trimmed = line[prefix.len()..].trim_start();
+                    let bytes = trimmed.as_bytes();
+                    if let Some((fc, fl)) = open {
+                        let run = bytes.iter().take_while(|&&b| b == fc).count();
+                        if run >= fl && trimmed[run..].trim().is_empty() {
+                            open = None;
+                        }
+                    } else if let Some(&fc) = bytes.first().filter(|&&b| b == b'`' || b == b'~') {
+                        let run = bytes.iter().take_while(|&&b| b == fc).count();
+                        if run >= 3 {
+                            open = Some((fc, run));
+                            saw_fence = true;
+                        }
+                    }
+                }
+            }
+            !saw_fence || open.is_some()
         })
     }
 
@@ -3276,11 +3310,21 @@ impl Editor {
         // Symmetric Markdown delimiters (`*`, `~`, `=`, `` ` ``, `$`, `_`, `"`).
         if matches!(ch, '*' | '~' | '=' | '`' | '$' | '_' | '"') {
             if next == Some(ch) {
-                let empty_pair = ch != '"'
-                    && prev == Some(ch)
-                    && prev2.is_none_or(|c| {
-                        c.is_whitespace() || c == ch || matches!(c, '(' | '[' | '{' | '>')
+                let mut empty_pair = false;
+                if ch != '"' && prev == Some(ch) {
+                    let line_start = movement::home(rope, head);
+                    let prev_start = head.saturating_sub(ch.len_utf8());
+                    let prefix_str = rope.byte_slice(line_start..prev_start).to_string();
+                    let dbl = format!("{ch}{ch}");
+                    let open_doubles = prefix_str.matches(&dbl).count();
+                    let is_opening_context = prev2.is_none_or(|c| {
+                        c.is_whitespace()
+                            || c == ch
+                            || matches!(c, '(' | '[' | '{' | '>' | '（' | '【' | '，' | '：' | '、')
+                            || open_doubles.is_multiple_of(2)
                     });
+                    empty_pair = is_opening_context;
+                }
                 if empty_pair {
                     let pair = format!("{ch}{ch}");
                     self.replace(head..head, &pair, cx);

@@ -138,10 +138,10 @@ impl Editor {
     /// where a line starting with `-` is not a list item.
     fn in_list_context(&self, offset: usize) -> bool {
         let Some(index) = self.doc.block_at(offset) else { return false };
-        !matches!(
-            self.doc.blocks()[index].parsed().kind,
-            BlockKind::CodeBlock { .. } | BlockKind::Html | BlockKind::Unparsed
-        )
+        if matches!(self.doc.blocks()[index].parsed().kind, BlockKind::Unparsed) {
+            return false;
+        }
+        !self.in_code_block_at(offset)
     }
 
     /// The text Shift+Enter inserts at `at`: a backslash then a newline, which CommonMark reads
@@ -192,11 +192,10 @@ impl Editor {
     /// raw HTML. Unlike [`Editor::in_list_context`], a block still waiting for its parse is not
     /// one: it is unknown, and almost always ordinary text.
     fn in_literal_block(&self, offset: usize) -> bool {
-        let Some(index) = self.doc.block_at(offset) else { return true };
-        matches!(
-            self.doc.blocks()[index].parsed().kind,
-            BlockKind::CodeBlock { .. } | BlockKind::Html
-        )
+        if self.doc.block_at(offset).is_none() {
+            return true;
+        }
+        self.in_code_block_at(offset)
     }
 
     /// Enter in a list item: continues the list. On an empty item it moves the item up a level,
