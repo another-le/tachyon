@@ -4664,3 +4664,24 @@ fn new_paragraph_below_list_after_tall_code_block_does_not_scroll_up(cx: &mut Te
     );
     assert!(painted_zh, "caret should remain painted after Chinese IME new paragraph");
 }
+
+#[gpui::test]
+fn blockquote_inside_list_renders_under_list_indent(cx: &mut TestAppContext) {
+    let doc = "- item one\n- item two\n\n  sub-paragraph\n  > quoted line\n";
+    let (editor, cx) = open(doc, cx);
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        let block = &e.document().blocks()[0];
+        assert_eq!(block.parsed().kind, BlockKind::List { ordered: false });
+        let lines = &block.parsed().ir.lines;
+        let sub_pos = lines
+            .iter()
+            .position(|l| l.indent == 1 && l.quote == 0 && l.marker.is_none())
+            .expect("sub-paragraph line");
+        let quote_pos = lines
+            .iter()
+            .position(|l| l.indent == 1 && l.quote == 1 && l.marker.is_none())
+            .expect("nested blockquote line");
+        assert!(quote_pos > sub_pos, "blockquote line follows sub-paragraph");
+    });
+}

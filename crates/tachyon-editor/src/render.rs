@@ -2570,20 +2570,28 @@ impl Editor {
         }
         let mut raw_shown = false;
         let mut prev_line: Option<&LineInfo> = None;
-        let wrap_quote =
-            |el: AnyElement, quote: u8, border: gpui::Hsla, pad: Pixels| -> AnyElement {
-                let mut wrapped = el;
-                for _ in 0..quote {
-                    wrapped = div()
-                        .w_full()
-                        .border_l_2()
-                        .border_color(border)
-                        .pl(pad)
-                        .child(wrapped)
-                        .into_any_element();
-                }
-                wrapped
-            };
+        let list_outer = matches!(parsed.kind, BlockKind::List { .. });
+        let indent_unit = self.theme.scaled(px(INDENT));
+        let wrap_quote = |el: AnyElement, quote: u8, indent: u8, border: gpui::Hsla, pad: Pixels| {
+            let mut wrapped = el;
+            for _ in 0..quote {
+                wrapped = div()
+                    .w_full()
+                    .border_l_2()
+                    .border_color(border)
+                    .pl(pad)
+                    .child(wrapped)
+                    .into_any_element();
+            }
+            if list_outer && indent > 0 {
+                wrapped = div()
+                    .w_full()
+                    .pl(indent_unit * f32::from(indent))
+                    .child(wrapped)
+                    .into_any_element();
+            }
+            wrapped
+        };
         let mut i = win.start;
         while i < win.end {
             let line = &ir.lines[i];
@@ -2591,6 +2599,7 @@ impl Editor {
                 && needs_leaf_gap(ir, prev, line)
             {
                 let shared_quote = prev.quote.min(line.quote);
+                let shared_indent = prev.indent.min(line.indent);
                 let mut gap = div().w_full().h(self.theme.scaled(px(10.)));
                 for _ in 0..shared_quote {
                     gap = div()
@@ -2599,6 +2608,9 @@ impl Editor {
                         .border_color(self.theme.border.subtle)
                         .pl(self.theme.scaled(px(12.)))
                         .child(gap);
+                }
+                if list_outer && shared_indent > 0 && shared_quote > 0 {
+                    gap = div().w_full().pl(indent_unit * f32::from(shared_indent)).child(gap);
                 }
                 column = column.child(gap);
             }
@@ -2621,6 +2633,7 @@ impl Editor {
             {
                 let leaf = line.leaf;
                 let quote = line.quote;
+                let indent = line.indent;
                 let lang_label = SharedString::from(
                     ir.code_lang(leaf).filter(|l| !l.is_empty()).unwrap_or("text").to_owned(),
                 );
@@ -2751,7 +2764,13 @@ impl Editor {
                     .child(nested_pad());
                 let border = self.theme.border.subtle;
                 let pad = self.theme.scaled(px(12.));
-                column = column.child(wrap_quote(code_box.into_any_element(), quote, border, pad));
+                column = column.child(wrap_quote(
+                    code_box.into_any_element(),
+                    quote,
+                    indent,
+                    border,
+                    pad,
+                ));
                 continue;
             }
             let is_code_or_html = matches!(line.kind, LineKind::Code | LineKind::Html);
@@ -2792,7 +2811,13 @@ impl Editor {
                                 offset,
                                 cx,
                             );
-                            column = column.child(wrap_quote(card, line.quote, border, pad));
+                            column = column.child(wrap_quote(
+                                card,
+                                line.quote,
+                                line.indent,
+                                border,
+                                pad,
+                            ));
                         }
                         seg_start = me;
                     }
@@ -2844,7 +2869,13 @@ impl Editor {
                             crate::math::render_display_math(&latex, svg, &self.theme, offset, cx);
                         let border = self.theme.border.subtle;
                         let pad = self.theme.scaled(px(12.));
-                        column = column.child(wrap_quote(card, line.quote, border, pad));
+                        column = column.child(wrap_quote(
+                            card,
+                            line.quote,
+                            line.indent,
+                            border,
+                            pad,
+                        ));
                         i = j + 1;
                         continue;
                     }
@@ -2881,7 +2912,13 @@ impl Editor {
                             crate::math::render_display_math(inner, svg, &self.theme, offset, cx);
                         let border = self.theme.border.subtle;
                         let pad = self.theme.scaled(px(12.));
-                        column = column.child(wrap_quote(card, line.quote, border, pad));
+                        column = column.child(wrap_quote(
+                            card,
+                            line.quote,
+                            line.indent,
+                            border,
+                            pad,
+                        ));
                         let suffix_start = line.start + p2 + 2;
                         if !ir.text[suffix_start..end].trim().is_empty() {
                             column = column.child(self.render_line(
@@ -3152,8 +3189,18 @@ impl Editor {
             // start), from which the toggle finds the box.
             let leaf_start = parsed.ir.leaves.get(line.leaf).map(|leaf| block_start + leaf.start);
             row = row.child(self.marker(marker, line.indent, leaf_start, line.leaf, cx));
-        } else if line.indent > 0 {
-            row = row.pl(theme.scaled(px(INDENT * f32::from(line.indent))));
+        }
+        if line.quote > 0 && matches!(parsed.kind, BlockKind::List { .. }) {
+            let mut quoted = div().w_full().text_color(theme.text.muted).child(content);
+            for _ in 0..line.quote {
+                quoted = div()
+                    .w_full()
+                    .border_l_2()
+                    .border_color(theme.border.subtle)
+                    .pl(theme.scaled(px(12.)))
+                    .child(quoted);
+            }
+            return row.child(quoted.flex_1().min_w_0()).into_any_element();
         }
         row = row.child(content);
         if line.quote > 0 {
