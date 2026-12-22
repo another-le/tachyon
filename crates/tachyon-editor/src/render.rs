@@ -408,18 +408,21 @@ impl Render for Editor {
                                 && !editor.reveal_recovery_used
                                 && editor.list.viewport_bounds().size.height > px(0.)
                                 && let Some(active) = editor.active_block()
-                                && !editor.rendered.contains(&active)
                             {
                                 editor.reveal_recovery_used = true;
-                                if active > editor.rendered.end {
-                                    editor.list.scroll_to(gpui::ListOffset {
-                                        item_ix: active,
-                                        offset_in_item: px(0.),
-                                    });
-                                } else {
-                                    editor.list.scroll_to_reveal_item(active);
+                                let top = editor.list.logical_scroll_top();
+                                let moved = editor.scroll_to_reveal_block(active);
+                                if !moved && active > top.item_ix {
+                                    if active + 1 == blocks {
+                                        editor.list.scroll_to_end();
+                                    } else {
+                                        editor.list.scroll_to(gpui::ListOffset {
+                                            item_ix: active,
+                                            offset_in_item: px(0.),
+                                        });
+                                    }
                                 }
-                                true
+                                moved || active > top.item_ix
                             } else {
                                 false
                             }

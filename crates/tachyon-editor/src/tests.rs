@@ -4601,3 +4601,66 @@ fn typing_below_tall_code_block_without_blank_line_does_not_scroll_up(cx: &mut T
         "subsequent typing below tall code block jumped up: after={after2:?}"
     );
 }
+
+#[gpui::test]
+fn new_paragraph_below_list_after_tall_code_block_does_not_scroll_up(cx: &mut TestAppContext) {
+    let mut doc = String::from("Intro paragraph before the tall code block.\n\n```c++\n");
+    for i in 0..60 {
+        doc.push_str(&format!("int line_{i} = {i};\n"));
+    }
+    doc.push_str("```\n");
+    doc.push_str("### 6.8 Monitor\n");
+    doc.push_str("Summary paragraph explaining the monitor abstraction.\n\n");
+    doc.push_str("1. Mutual exclusion is handled automatically by the compiler.\n");
+    doc.push_str("2. Synchronization uses condition variables for waiting and signaling.\n");
+    doc.push_str("  - Buffer full calls wait and releases the monitor lock.\n");
+    doc.push_str("  - Item removed calls signal and wakes one waiting process.\n");
+
+    let (editor, cx) = open(&doc, cx);
+    let end = doc.len();
+    editor.update(cx, |e, cx| {
+        e.move_to(end, false, cx);
+        e.list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: gpui::px(900.) });
+    });
+    cx.run_until_parked();
+    let before = editor.read_with(cx, |e, _| e.list.logical_scroll_top());
+    assert!(
+        before.item_ix == 1 && before.offset_in_item >= gpui::px(400.),
+        "scrolled into tall code block: {before:?}"
+    );
+
+    // Test 1: ASCII new paragraph below the list (splits tail while block 1 stays measured).
+    cx.simulate_input("\n");
+    cx.simulate_input("a");
+    cx.run_until_parked();
+    let (after_en, painted_en) =
+        editor.read_with(cx, |e, _| (e.list.logical_scroll_top(), e.caret_painted));
+    assert!(
+        after_en.item_ix > before.item_ix
+            || (after_en.item_ix == before.item_ix
+                && after_en.offset_in_item >= before.offset_in_item - gpui::px(20.)),
+        "English new paragraph jumped up: before={before:?}, after={after_en:?}"
+    );
+    assert!(painted_en, "caret should remain painted after English new paragraph");
+
+    // Test 2: Chinese IME composition starting another new paragraph below.
+    let before_zh = editor.read_with(cx, |e, _| e.list.logical_scroll_top());
+    cx.simulate_input("\n\n");
+    editor.update_in(cx, |e, window, cx| {
+        e.replace_and_mark_text_in_range(None, "n", None, window, cx);
+    });
+    cx.run_until_parked();
+    editor.update_in(cx, |e, window, cx| {
+        e.replace_text_in_range(None, "你好", window, cx);
+    });
+    cx.run_until_parked();
+    let (after_zh, painted_zh) =
+        editor.read_with(cx, |e, _| (e.list.logical_scroll_top(), e.caret_painted));
+    assert!(
+        after_zh.item_ix > before_zh.item_ix
+            || (after_zh.item_ix == before_zh.item_ix
+                && after_zh.offset_in_item >= before_zh.offset_in_item - gpui::px(20.)),
+        "Chinese IME new paragraph jumped up: before={before_zh:?}, after={after_zh:?}"
+    );
+    assert!(painted_zh, "caret should remain painted after Chinese IME new paragraph");
+}

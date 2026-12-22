@@ -1290,6 +1290,31 @@ impl Editor {
         self.active_layout = None;
     }
 
+    /// Reveals block `index` in `self.list` without triggering GPUI's `scroll_to_reveal_item`
+    /// bug where `start_ix >= scroll_top.item_ix` overwrites `offset_in_item` with a smaller
+    /// value (scrolling upward) when trailing items are unmeasured (height 0), or resets
+    /// `offset_in_item` to `0` when `index == scroll_top.item_ix`.
+    /// Returns whether the scroll position actually moved.
+    pub(crate) fn scroll_to_reveal_block(&mut self, index: usize) -> bool {
+        let prev = self.list.logical_scroll_top();
+        if index < prev.item_ix {
+            self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
+            return true;
+        }
+        if index == prev.item_ix {
+            return false;
+        }
+        self.list.scroll_to_reveal_item(index);
+        let next = self.list.logical_scroll_top();
+        if next.item_ix < prev.item_ix
+            || (next.item_ix == prev.item_ix && next.offset_in_item < prev.offset_in_item)
+        {
+            self.list.scroll_to(prev);
+            return false;
+        }
+        next.item_ix != prev.item_ix || next.offset_in_item != prev.offset_in_item
+    }
+
     /// Keeps the caret in view. If its block is off screen (or not measured
     /// yet) the list scrolls to the block; the caret's line is then brought
     /// into view when the block paints (`reveal_caret_at`). Scrolling by
@@ -1308,7 +1333,7 @@ impl Editor {
             // Ctrl+End). Put the block at the top instead.
             self.scroll_to_caret();
         } else {
-            self.list.scroll_to_reveal_item(index);
+            self.scroll_to_reveal_block(index);
         }
     }
 
