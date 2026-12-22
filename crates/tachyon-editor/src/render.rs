@@ -2572,26 +2572,27 @@ impl Editor {
         let mut prev_line: Option<&LineInfo> = None;
         let list_outer = matches!(parsed.kind, BlockKind::List { .. });
         let indent_unit = self.theme.scaled(px(INDENT));
-        let wrap_quote = |el: AnyElement, quote: u8, indent: u8, border: gpui::Hsla, pad: Pixels| {
-            let mut wrapped = el;
-            for _ in 0..quote {
-                wrapped = div()
-                    .w_full()
-                    .border_l_2()
-                    .border_color(border)
-                    .pl(pad)
-                    .child(wrapped)
-                    .into_any_element();
-            }
-            if list_outer && indent > 0 {
-                wrapped = div()
-                    .w_full()
-                    .pl(indent_unit * f32::from(indent))
-                    .child(wrapped)
-                    .into_any_element();
-            }
-            wrapped
-        };
+        let wrap_quote =
+            |el: AnyElement, quote: u8, indent: u8, border: gpui::Hsla, pad: Pixels| {
+                let mut wrapped = el;
+                for _ in 0..quote {
+                    wrapped = div()
+                        .w_full()
+                        .border_l_2()
+                        .border_color(border)
+                        .pl(pad)
+                        .child(wrapped)
+                        .into_any_element();
+                }
+                if list_outer && indent > 0 {
+                    wrapped = div()
+                        .w_full()
+                        .pl(indent_unit * f32::from(indent))
+                        .child(wrapped)
+                        .into_any_element();
+                }
+                wrapped
+            };
         let mut i = win.start;
         while i < win.end {
             let line = &ir.lines[i];
@@ -2869,13 +2870,8 @@ impl Editor {
                             crate::math::render_display_math(&latex, svg, &self.theme, offset, cx);
                         let border = self.theme.border.subtle;
                         let pad = self.theme.scaled(px(12.));
-                        column = column.child(wrap_quote(
-                            card,
-                            line.quote,
-                            line.indent,
-                            border,
-                            pad,
-                        ));
+                        column =
+                            column.child(wrap_quote(card, line.quote, line.indent, border, pad));
                         i = j + 1;
                         continue;
                     }
@@ -2912,13 +2908,8 @@ impl Editor {
                             crate::math::render_display_math(inner, svg, &self.theme, offset, cx);
                         let border = self.theme.border.subtle;
                         let pad = self.theme.scaled(px(12.));
-                        column = column.child(wrap_quote(
-                            card,
-                            line.quote,
-                            line.indent,
-                            border,
-                            pad,
-                        ));
+                        column =
+                            column.child(wrap_quote(card, line.quote, line.indent, border, pad));
                         let suffix_start = line.start + p2 + 2;
                         if !ir.text[suffix_start..end].trim().is_empty() {
                             column = column.child(self.render_line(
