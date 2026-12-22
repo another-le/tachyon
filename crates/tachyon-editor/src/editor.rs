@@ -1286,7 +1286,10 @@ impl Editor {
     fn reveal_cursor(&mut self) {
         self.reveal = true;
         let Some(index) = self.active_block() else { return };
-        if self.rendered.contains(&index) {
+        if self.rendered.contains(&index)
+            && index + 1 < self.rendered.end
+            && self.doc.block_range(index).len() > 1024
+        {
             return;
         }
         if index > self.rendered.end {
@@ -1512,10 +1515,10 @@ impl Editor {
             let appended_tail = old.start == count && old.is_empty() && new_len > 0;
             if old.contains(&item) {
                 item = old.start;
-                // Only a one-for-one replacement (an edit inside the block)
-                // is the same content; after a split or merge the offset
-                // may not fit the new item.
-                if old.len() != 1 || new_len != 1 {
+                // Keep the scroll offset inside `old.start` on a 1->1 edit or a 1->N split (e.g.
+                // typing a new paragraph below a tall code block that is partially scrolled off
+                // the top); only reset to the top when blocks merge or disappear.
+                if old.len() != 1 || new_len == 0 {
                     offset = px(0.);
                     displaced = true;
                 }
