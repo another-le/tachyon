@@ -425,14 +425,51 @@ impl Editor {
             }
         }
 
+        let show_line_numbers =
+            cx.try_global::<crate::Settings>().is_none_or(|s| s.code_line_numbers);
+        let show_gutter = show_line_numbers || has_foldable;
+        let num_w = if lines.len() >= 1000 {
+            theme.scaled(px(40.))
+        } else if lines.len() >= 100 {
+            theme.scaled(px(32.))
+        } else if lines.len() >= 10 {
+            theme.scaled(px(26.))
+        } else {
+            theme.scaled(px(22.))
+        };
+        let border_subtle = theme.border.subtle;
+        let gutter_bg = theme.surface.raised.opacity(0.45);
+        let gutter_pad_row = || {
+            let mut r = div().w_full().h(px(6.)).flex().flex_row();
+            if show_gutter {
+                let mut g = div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .h_full()
+                    .bg(gutter_bg)
+                    .border_r_1()
+                    .border_color(border_subtle)
+                    .pl_1p5()
+                    .pr_1();
+                if show_line_numbers {
+                    g = g.child(div().w(num_w).pr_1());
+                }
+                if has_foldable {
+                    g = g.child(div().w(px(16.)));
+                }
+                r = r.child(g);
+            }
+            r
+        };
+
         let mut body = div()
             .w_full()
-            .px_2()
-            .py_2()
             .font_family(theme.code_font.clone())
             .text_size(theme.code_size)
             .flex()
             .flex_col()
+            .child(gutter_pad_row())
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 ed_body.update(cx, |editor, cx| {
@@ -446,23 +483,55 @@ impl Editor {
             let is_folded = range.is_some() && folded.is_some_and(|s| s.contains(&i));
             let ed_toggle = cx.entity();
 
-            let gutter = if range.is_some() {
-                let row_id = (index << 16) ^ i;
-                div()
-                    .id(("json-fold", row_id))
-                    .w(px(18.))
+            let gutter: Option<AnyElement> = if show_gutter {
+                let mut g = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
                     .flex_none()
-                    .cursor_pointer()
-                    .text_color(if is_folded { accent } else { muted })
-                    .hover(move |s| s.text_color(primary))
-                    .child(if is_folded { "\u{25b8}" } else { "\u{25be}" })
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        ed_toggle.update(cx, |e, cx| e.toggle_json_fold(block_id, i, cx));
-                    })
-                    .into_any_element()
+                    .bg(gutter_bg)
+                    .border_r_1()
+                    .border_color(border_subtle)
+                    .pl_1p5()
+                    .pr_1();
+                if show_line_numbers {
+                    g = g.child(
+                        div()
+                            .w(num_w)
+                            .flex()
+                            .justify_end()
+                            .pr_1()
+                            .text_size(theme.code_size * 0.88)
+                            .text_color(muted)
+                            .child(SharedString::from((i + 1).to_string())),
+                    );
+                }
+                if has_foldable {
+                    let arrow = if range.is_some() {
+                        let row_id = (index << 16) ^ i;
+                        div()
+                            .id(("json-fold", row_id))
+                            .w(px(16.))
+                            .flex()
+                            .justify_center()
+                            .flex_none()
+                            .cursor_pointer()
+                            .text_color(if is_folded { accent } else { muted })
+                            .hover(move |s| s.text_color(primary))
+                            .child(if is_folded { "\u{25b8}" } else { "\u{25be}" })
+                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                ed_toggle.update(cx, |e, cx| e.toggle_json_fold(block_id, i, cx));
+                            })
+                            .into_any_element()
+                    } else {
+                        div().w(px(16.)).flex_none().into_any_element()
+                    };
+                    g = g.child(arrow);
+                }
+                Some(g.into_any_element())
             } else {
-                div().w(px(18.)).flex_none().into_any_element()
+                None
             };
 
             let line_str = lines[i];
@@ -509,9 +578,14 @@ impl Editor {
 
             let line_edit_offset = block_start + ir.visible_to_source(line_start);
             let ed_line = cx.entity();
-            let line_col = div().flex_1().min_w_0().overflow_hidden().child(line_el).on_mouse_down(
-                MouseButton::Left,
-                move |event: &MouseDownEvent, window, cx| {
+            let line_col = div()
+                .flex_1()
+                .min_w_0()
+                .pl_3()
+                .pr_3()
+                .overflow_hidden()
+                .child(line_el)
+                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     ed_line.update(cx, |editor, cx| {
                         editor.mouse_down(
@@ -522,10 +596,9 @@ impl Editor {
                             cx,
                         );
                     });
-                },
-            );
+                });
             body = body.child(
-                div().w_full().flex().flex_row().items_start().child(gutter).child(line_col),
+                div().w_full().flex().flex_row().items_stretch().children(gutter).child(line_col),
             );
 
             if let (true, Some(r)) = (is_folded, range) {
@@ -534,6 +607,7 @@ impl Editor {
                 i += 1;
             }
         }
+        body = body.child(gutter_pad_row());
 
         div()
             .w_full()

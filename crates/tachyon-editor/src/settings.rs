@@ -156,6 +156,8 @@ pub struct Settings {
     /// Auto-pair Markdown syntax delimiters (`*`, `~`, `=`, `` ` ``, `$`, `_`, brackets, quotes)
     /// when typing and wrap non-empty selections.
     pub auto_pair_markdown: bool,
+    /// Show line numbers and a vertical divider gutter on the left of fenced code blocks.
+    pub code_line_numbers: bool,
     /// How to handle external modifications to the open file (`AutoReload` or `Prompt` banner).
     pub external_change: ExternalChangeMode,
     /// Code syntax highlighting color scheme (`tachyon`, `github`, `onedark`, `monokai`, `nord`).
@@ -198,6 +200,7 @@ impl Default for Settings {
             scrollbar: ScrollbarMode::Auto,
             mermaid: true,
             auto_pair_markdown: true,
+            code_line_numbers: true,
             external_change: ExternalChangeMode::AutoReload,
             code_theme: CodeTheme::Tachyon,
             font_family: String::new(),
@@ -284,6 +287,9 @@ mermaid = true
 # non-empty selections.
 auto_pair_markdown = true
 
+# Show line numbers and a vertical divider gutter on the left of fenced code blocks.
+code_line_numbers = true
+
 # What to do when another program modifies the open file on disk: \"auto\" reloads automatically
 # (when there are no unsaved edits); \"prompt\" shows a persistent top banner with Reload and close.
 external_change = \"auto\"
@@ -341,6 +347,7 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("scrollbar", "Scrollbar", Kind::Choice(&["\"auto\"", "\"never\""])),
     ("mermaid", "Mermaid diagrams", Kind::Flag),
     ("auto_pair_markdown", "Auto-pair Markdown delimiters", Kind::Flag),
+    ("code_line_numbers", "Code block line numbers", Kind::Flag),
     ("external_change", "External file changes", Kind::Choice(&["\"auto\"", "\"prompt\""])),
     (
         "code_theme",
@@ -476,6 +483,7 @@ impl Settings {
             }
             "mermaid" => self.mermaid = flag(key)?,
             "auto_pair_markdown" => self.auto_pair_markdown = flag(key)?,
+            "code_line_numbers" => self.code_line_numbers = flag(key)?,
             "external_change" => {
                 self.external_change = match unquoted {
                     "auto" => ExternalChangeMode::AutoReload,
@@ -578,6 +586,7 @@ impl Settings {
             }),
             "mermaid" => flag(self.mermaid),
             "auto_pair_markdown" => flag(self.auto_pair_markdown),
+            "code_line_numbers" => flag(self.code_line_numbers),
             "external_change" => quoted(match self.external_change {
                 ExternalChangeMode::AutoReload => "auto",
                 ExternalChangeMode::Prompt => "prompt",

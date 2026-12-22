@@ -2599,8 +2599,10 @@ impl Editor {
                 let lang_label = SharedString::from(
                     ir.code_lang(leaf).filter(|l| !l.is_empty()).unwrap_or("text").to_owned(),
                 );
+                let show_line_numbers =
+                    cx.try_global::<crate::Settings>().is_none_or(|s| s.code_line_numbers);
                 let mut code_copy = String::new();
-                let mut rows_els: Vec<AnyElement> = Vec::new();
+                let mut code_lines_raw: Vec<Range<usize>> = Vec::new();
                 while i < win.end
                     && ir.lines[i].leaf == leaf
                     && matches!(ir.lines[i].kind, LineKind::Code)
@@ -2611,18 +2613,57 @@ impl Editor {
                         code_copy.push('\n');
                     }
                     code_copy.push_str(&ir.text[cl.start..ce]);
-                    let rendered_el =
-                        self.rendered_text(cl.start..ce, &parsed, block_start, &marks, cx);
-                    let row = div()
-                        .w_full()
-                        .px_3()
-                        .font_family(self.theme.code_font.clone())
-                        .text_size(self.theme.code_size)
-                        .line_height(relative(1.45))
-                        .child(rendered_el);
-                    rows_els.push(row.into_any_element());
+                    code_lines_raw.push(cl.start..ce);
                     prev_line = Some(cl);
                     i += 1;
+                }
+                let line_count = code_lines_raw.len();
+                let num_w = if line_count >= 1000 {
+                    self.theme.scaled(px(40.))
+                } else if line_count >= 100 {
+                    self.theme.scaled(px(32.))
+                } else if line_count >= 10 {
+                    self.theme.scaled(px(26.))
+                } else {
+                    self.theme.scaled(px(22.))
+                };
+                let border_subtle = self.theme.border.subtle;
+                let gutter_bg = self.theme.surface.raised.opacity(0.45);
+                let muted = self.theme.text.muted;
+                let code_font = self.theme.code_font.clone();
+                let code_size = self.theme.code_size;
+                let mut rows_els: Vec<AnyElement> = Vec::with_capacity(line_count);
+                for (line_idx, range) in code_lines_raw.into_iter().enumerate() {
+                    let rendered_el =
+                        self.rendered_text(range, &parsed, block_start, &marks, cx);
+                    let mut row = div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_stretch()
+                        .font_family(code_font.clone())
+                        .text_size(code_size)
+                        .line_height(relative(1.45));
+                    if show_line_numbers {
+                        row = row.child(
+                            div()
+                                .flex_none()
+                                .bg(gutter_bg)
+                                .border_r_1()
+                                .border_color(border_subtle)
+                                .pl_1p5()
+                                .pr_2()
+                                .w(num_w + px(14.))
+                                .flex()
+                                .justify_end()
+                                .items_center()
+                                .text_size(code_size * 0.88)
+                                .text_color(muted)
+                                .child(SharedString::from((line_idx + 1).to_string())),
+                        );
+                    }
+                    row = row.child(div().flex_1().min_w_0().px_3().child(rendered_el));
+                    rows_els.push(row.into_any_element());
                 }
                 let hover_bg = self.theme.surface.code;
                 let hover_fg = self.theme.text.primary;
@@ -2657,6 +2698,21 @@ impl Editor {
                                 ));
                             }),
                     );
+                let nested_pad = || {
+                    let mut r = div().w_full().h(px(4.)).flex().flex_row();
+                    if show_line_numbers {
+                        r = r.child(
+                            div()
+                                .flex_none()
+                                .h_full()
+                                .bg(gutter_bg)
+                                .border_r_1()
+                                .border_color(border_subtle)
+                                .w(num_w + px(14.)),
+                        );
+                    }
+                    r
+                };
                 let code_box = div()
                     .w_full()
                     .my_1()
@@ -2666,7 +2722,9 @@ impl Editor {
                     .rounded(self.theme.radius_small)
                     .overflow_hidden()
                     .child(header)
-                    .child(div().w_full().py_1().children(rows_els));
+                    .child(nested_pad())
+                    .children(rows_els)
+                    .child(nested_pad());
                 let border = self.theme.border.subtle;
                 let pad = self.theme.scaled(px(12.));
                 column = column.child(wrap_quote(code_box.into_any_element(), quote, border, pad));

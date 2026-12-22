@@ -1261,6 +1261,7 @@ impl Editor {
         let start_rendered = settings.start_without_active_block;
         let mermaid = settings.mermaid;
         let auto_pair = settings.auto_pair_markdown;
+        let code_line_numbers = settings.code_line_numbers;
 
         div()
             .flex()
@@ -1310,6 +1311,22 @@ impl Editor {
                         let val = if next { "true" } else { "false" };
                         apply_setting(cx, "auto_pair_markdown", val, move |s| {
                             s.auto_pair_markdown = next;
+                        });
+                    },
+                    cx,
+                ),
+            ))
+            .child(self.setting_row(
+                "代码块显示行号",
+                "在代码块左侧边栏显示行号与竖向分割线",
+                self.toggle_pill(
+                    "code-line-numbers-toggle",
+                    code_line_numbers,
+                    move |_, _, cx| {
+                        let next = !code_line_numbers;
+                        let val = if next { "true" } else { "false" };
+                        apply_setting(cx, "code_line_numbers", val, move |s| {
+                            s.code_line_numbers = next;
                         });
                     },
                     cx,
