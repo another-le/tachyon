@@ -1588,7 +1588,7 @@ impl Editor {
     /// Opens the OS file manager with the current document selected.
     pub(crate) fn reveal_current_file(&mut self, cx: &mut Context<Self>) {
         self.open_menu_open = false;
-        if let Some(path) = self.file().map(std::path::Path::to_path_buf) {
+        if let Some(path) = self.file().map(Path::to_path_buf) {
             cx.reveal_path(&path);
         } else {
             self.notice = Some("当前文档尚未保存，无法打开所在文件夹".into());
