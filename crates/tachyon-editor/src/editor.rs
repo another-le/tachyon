@@ -3081,10 +3081,39 @@ impl Editor {
     pub(crate) fn in_code_block_at(&self, offset: usize) -> bool {
         let Some(index) = self.doc.block_at(offset) else { return false };
         let parsed = self.doc.blocks()[index].parsed();
+        let block_range = self.doc.block_range(index);
+        if matches!(parsed.kind, BlockKind::CodeBlock { fenced: true, .. }) {
+            let rel = offset.saturating_sub(block_range.start).min(block_range.len());
+            let before = self
+                .doc
+                .buffer()
+                .rope()
+                .byte_slice(block_range.start..block_range.start + rel)
+                .to_string();
+            let mut open: Option<(u8, usize)> = None;
+            if let Some(last_nl) = before.rfind('\n') {
+                for line in before[..last_nl].split('\n') {
+                    let trimmed = line.trim_start();
+                    let bytes = trimmed.as_bytes();
+                    if let Some((fc, fl)) = open {
+                        let run = bytes.iter().take_while(|&&b| b == fc).count();
+                        if run >= fl && trimmed[run..].trim().is_empty() {
+                            open = None;
+                        }
+                    } else if let Some(&fc) = bytes.first().filter(|&&b| b == b'`' || b == b'~') {
+                        let run = bytes.iter().take_while(|&&b| b == fc).count();
+                        if run >= 3 {
+                            open = Some((fc, run));
+                        }
+                    }
+                }
+            }
+            return open.is_some();
+        }
         if matches!(parsed.kind, BlockKind::CodeBlock { .. } | BlockKind::Html) {
             return true;
         }
-        let block_start = self.doc.block_range(index).start;
+        let block_start = block_range.start;
         let rel = offset.saturating_sub(block_start);
         parsed.ir.leaves.iter().enumerate().any(|(leaf, range)| {
             range.start <= rel

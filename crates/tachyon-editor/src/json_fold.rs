@@ -503,7 +503,7 @@ impl Editor {
                             .pr_1()
                             .text_size(theme.code_size * 0.88)
                             .text_color(muted)
-                            .child(SharedString::from((i + 1).to_string())),
+                            .child((i + 1).to_string()),
                     );
                 }
                 if has_foldable {

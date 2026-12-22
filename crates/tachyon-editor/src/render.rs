@@ -2634,8 +2634,7 @@ impl Editor {
                 let code_size = self.theme.code_size;
                 let mut rows_els: Vec<AnyElement> = Vec::with_capacity(line_count);
                 for (line_idx, range) in code_lines_raw.into_iter().enumerate() {
-                    let rendered_el =
-                        self.rendered_text(range, &parsed, block_start, &marks, cx);
+                    let rendered_el = self.rendered_text(range, &parsed, block_start, &marks, cx);
                     let mut row = div()
                         .w_full()
                         .flex()
