@@ -4566,7 +4566,9 @@ fn auto_save_writes_modified_file_after_delay_and_respects_toggle(cx: &mut TestA
 
 #[gpui::test]
 fn typing_below_tall_code_block_without_blank_line_does_not_scroll_up(cx: &mut TestAppContext) {
-    let mut doc = String::from("两个生产者分别生产A和B，一个消费者要一个A和一个B才可以组装产品。\n\n```c++\n");
+    let mut doc = String::from(
+        "两个生产者分别生产A和B，一个消费者要一个A和一个B才可以组装产品。\n\n```c++\n",
+    );
     for i in 0..60 {
         doc.push_str(&format!("int line_{i} = {i};\n"));
     }
