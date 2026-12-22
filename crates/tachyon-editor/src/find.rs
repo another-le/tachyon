@@ -283,6 +283,11 @@ impl Editor {
         if self.stop_autoscroll(cx) {
             return;
         }
+        if self.open_menu_open {
+            self.open_menu_open = false;
+            cx.notify();
+            return;
+        }
         if self.context_menu.take().is_some() {
             cx.notify();
             return;

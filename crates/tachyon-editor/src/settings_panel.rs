@@ -311,6 +311,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_menu_open = false;
         if close_panel {
             self.settings_panel = None;
         }
@@ -387,14 +388,111 @@ impl Editor {
 
         let sep = || div().w(px(1.)).h(px(14.)).mx_1().bg(theme.border.subtle);
 
+        let open_menu_open = self.open_menu_open;
+        let has_file = self.file().is_some();
+        let ed_open_toggle = cx.entity();
+        let ed_open_file = cx.entity();
+        let ed_open_dir = cx.entity();
+        let ed_toolbar_bg = cx.entity();
+        let border_ctrl = theme.border.control;
+        let bg_raised = theme.surface.raised;
+        let radius_md = theme.radius_medium;
+
+        let open_trigger = div()
+            .id("tb-open")
+            .px_2()
+            .py_0p5()
+            .rounded(radius)
+            .cursor_pointer()
+            .text_size(font_sz)
+            .when(open_menu_open, |d| {
+                d.bg(accent).text_color(on_accent).font_weight(FontWeight::SEMIBOLD)
+            })
+            .when(!open_menu_open, |d| {
+                d.text_color(muted).hover(move |s| s.bg(hover_bg).text_color(primary))
+            })
+            .child(if open_menu_open { "打开 \u{25b4}" } else { "打开 \u{25be}" })
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                ed_open_toggle.update(cx, |editor, cx| {
+                    editor.open_menu_open = !editor.open_menu_open;
+                    cx.notify();
+                });
+            });
+
+        let open_dropdown = open_menu_open.then(|| {
+            let menu = div()
+                .id("tb-open-menu")
+                .min_w(px(156.))
+                .py_1()
+                .px_1()
+                .bg(bg_raised)
+                .border_1()
+                .border_color(border_ctrl)
+                .rounded(radius_md)
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .id("tb-open-file")
+                        .w_full()
+                        .px_2()
+                        .py_1()
+                        .rounded(radius)
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .text_size(font_sz)
+                        .text_color(primary)
+                        .hover(move |s| s.bg(hover_bg))
+                        .child("打开文件")
+                        .child(div().text_size(px(11.)).text_color(muted).child("Ctrl+O"))
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            ed_open_file.update(cx, |editor, cx| {
+                                editor.run_panel_action("tachyon::Open", false, window, cx);
+                            });
+                        }),
+                )
+                .child(
+                    div()
+                        .id("tb-open-folder")
+                        .w_full()
+                        .px_2()
+                        .py_1()
+                        .rounded(radius)
+                        .cursor_pointer()
+                        .text_size(font_sz)
+                        .text_color(if has_file { primary } else { muted })
+                        .hover(move |s| s.bg(hover_bg))
+                        .child("打开所在文件夹")
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            ed_open_dir.update(cx, |editor, cx| editor.reveal_current_file(cx));
+                        }),
+                );
+            gpui::deferred(div().absolute().top_full().left_0().mt_1().child(menu))
+                .with_priority(1)
+                .into_any_element()
+        });
+
+        let open_group = div().relative().child(open_trigger).children(open_dropdown);
+
         let left = div()
             .flex()
             .flex_row()
             .items_center()
             .gap_0p5()
-            .overflow_hidden()
             .child(btn("tb-new", "新建", false, "tachyon::NewWindow", cx))
-            .child(btn("tb-open", "打开", false, "tachyon::Open", cx))
+            .child(open_group)
             .child(btn("tb-recent", "最近", false, "editor::OpenRecent", cx))
             .child(btn("tb-save", "保存", false, "editor::Save", cx))
             .child(btn("tb-save-as", "另存为", false, "editor::SaveAs", cx))
@@ -429,8 +527,14 @@ impl Editor {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
+                    ed_toolbar_bg.update(cx, |editor, cx| {
+                        if editor.open_menu_open {
+                            editor.open_menu_open = false;
+                            cx.notify();
+                        }
+                    });
                 })
                 .child(left)
                 .child(right)

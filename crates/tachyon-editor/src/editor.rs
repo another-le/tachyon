@@ -439,6 +439,11 @@ pub struct Editor {
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The Settings panel modal (`settings_panel.rs`), `None` while closed.
     pub(crate) settings_panel: Option<crate::settings_panel::SettingsPanelState>,
+    /// Whether the top-toolbar "打开" dropdown submenu is open.
+    pub(crate) open_menu_open: bool,
+    /// Set by `apply_splices` on a 1->N block split so `after_edit` ensures the newly created
+    /// active block is revealed even when `map_drawn` already expanded `self.rendered` over it.
+    reveal_after_split: bool,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
@@ -668,6 +673,8 @@ impl Editor {
             find: None,
             picker: None,
             settings_panel: None,
+            open_menu_open: false,
+            reveal_after_split: false,
             outline: if settings.outline_open {
                 Some(crate::outline::OutlineState::new(settings.zoom))
             } else {
@@ -1286,10 +1293,11 @@ impl Editor {
     fn reveal_cursor(&mut self) {
         self.reveal = true;
         let Some(index) = self.active_block() else { return };
-        if self.rendered.contains(&index)
-            && index + 1 < self.rendered.end
-            && self.doc.block_range(index).len() > 1024
-        {
+        if std::mem::take(&mut self.reveal_after_split) {
+            self.list.scroll_to_reveal_item(index);
+            return;
+        }
+        if self.rendered.contains(&index) {
             return;
         }
         if index > self.rendered.end {
@@ -1525,6 +1533,9 @@ impl Editor {
             } else if old.end <= item {
                 item = item - old.len() + new_len;
             }
+            if new_len > old.len() {
+                self.reveal_after_split = true;
+            }
             self.rendered = map_drawn(&self.rendered, &old, new_len);
             self.list.splice(old.clone(), new_len);
             count = count - old.len() + new_len;
@@ -1574,6 +1585,17 @@ impl Editor {
         self.doc.buffer().rope().byte_slice(self.selection.clone()).to_string()
     }
 
+    /// Opens the OS file manager with the current document selected.
+    pub(crate) fn reveal_current_file(&mut self, cx: &mut Context<Self>) {
+        self.open_menu_open = false;
+        if let Some(path) = self.file().map(std::path::Path::to_path_buf) {
+            cx.reveal_path(&path);
+        } else {
+            self.notice = Some("当前文档尚未保存，无法打开所在文件夹".into());
+        }
+        cx.notify();
+    }
+
     pub(crate) fn mouse_down(
         &mut self,
         offset: usize,
@@ -1582,6 +1604,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_menu_open = false;
         self.flush_pending_paste(cx);
         window.focus(&self.focus, cx);
         let extend = modifiers.shift;
