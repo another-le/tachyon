@@ -4566,26 +4566,36 @@ fn auto_save_writes_modified_file_after_delay_and_respects_toggle(cx: &mut TestA
 
 #[gpui::test]
 fn typing_below_tall_code_block_without_blank_line_does_not_scroll_up(cx: &mut TestAppContext) {
-    let mut doc = String::from("```c++\n");
+    let mut doc = String::from("两个生产者分别生产A和B，一个消费者要一个A和一个B才可以组装产品。\n\n```c++\n");
     for i in 0..60 {
         doc.push_str(&format!("int line_{i} = {i};\n"));
     }
-    doc.push_str("```\n### 6.8 管程");
+    doc.push_str("```\n");
     let (editor, cx) = open(&doc, cx);
     let end = doc.len();
     editor.update(cx, |e, cx| {
         e.move_to(end, false, cx);
-        e.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(400.) });
+        e.list.scroll_to(gpui::ListOffset { item_ix: 1, offset_in_item: gpui::px(400.) });
     });
     cx.run_until_parked();
     let before = editor.read_with(cx, |e, _| e.list.logical_scroll_top());
-    assert!(before.offset_in_item > gpui::px(100.), "scrolled into tall code block: {before:?}");
+    assert_eq!(before.item_ix, 1, "scrolled into tall code block: {before:?}");
 
+    // Splits `old = 0..2` into `new_len = 3` (paragraph + code block + new paragraph below).
+    cx.simulate_input("\n");
     cx.simulate_input("a");
     cx.run_until_parked();
-    let after = editor.read_with(cx, |e, _| e.list.logical_scroll_top());
+    let after1 = editor.read_with(cx, |e, _| (e.list.logical_scroll_top(), e.rendered.clone()));
     assert!(
-        after.item_ix > 0 || after.offset_in_item >= gpui::px(200.),
-        "typing below tall code block jumped scroll up: before={before:?}, after={after:?}"
+        after1.0.item_ix >= 1 && after1.1.contains(&2),
+        "first char below tall code block jumped up: before={before:?}, after={after1:?}"
+    );
+
+    cx.simulate_input("bc");
+    cx.run_until_parked();
+    let after2 = editor.read_with(cx, |e, _| (e.list.logical_scroll_top(), e.rendered.clone()));
+    assert!(
+        after2.0.item_ix >= 1 && after2.1.contains(&2),
+        "subsequent typing below tall code block jumped up: after={after2:?}"
     );
 }

@@ -394,7 +394,7 @@ impl Render for Editor {
                             },
                         );
                         // Painted after the list: the editor's frame ends here.
-                        editor.update(cx, |editor, _| {
+                        let recover_caret = editor.update(cx, |editor, _| {
                             editor.rendered = editor.rendering.take().unwrap_or(0..0);
                             if let Some(stats) = &mut editor.frame_stats {
                                 stats.end();
@@ -404,7 +404,29 @@ impl Render for Editor {
                             if let Some(log) = &mut editor.frame_log {
                                 log.end(drawn, blocks);
                             }
+                            if editor.reveal
+                                && !editor.reveal_recovery_used
+                                && editor.list.viewport_bounds().size.height > px(0.)
+                                && let Some(active) = editor.active_block()
+                                && !editor.rendered.contains(&active)
+                            {
+                                editor.reveal_recovery_used = true;
+                                if active > editor.rendered.end {
+                                    editor.list.scroll_to(gpui::ListOffset {
+                                        item_ix: active,
+                                        offset_in_item: px(0.),
+                                    });
+                                } else {
+                                    editor.list.scroll_to_reveal_item(active);
+                                }
+                                true
+                            } else {
+                                false
+                            }
                         });
+                        if recover_caret {
+                            window.request_animation_frame();
+                        }
                     },
                 )
                 .absolute()

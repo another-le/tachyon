@@ -441,9 +441,12 @@ pub struct Editor {
     pub(crate) settings_panel: Option<crate::settings_panel::SettingsPanelState>,
     /// Whether the top-toolbar "打开" dropdown submenu is open.
     pub(crate) open_menu_open: bool,
-    /// Set by `apply_splices` on a 1->N block split so `after_edit` ensures the newly created
-    /// active block is revealed even when `map_drawn` already expanded `self.rendered` over it.
-    reveal_after_split: bool,
+    /// `BlockId` of `list.logical_scroll_top().item_ix` snapshotted right before an edit/reparse
+    /// so `apply_splices` can track the exact block across look-behind `N -> M` splices (e.g.
+    /// `old = 58..60, new_len = 3`) instead of yanking back to `old.start`.
+    scroll_top_block_id: Option<BlockId>,
+    /// One-shot guard for the post-paint off-screen caret recovery in `render.rs`.
+    pub(crate) reveal_recovery_used: bool,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
@@ -674,7 +677,8 @@ impl Editor {
             picker: None,
             settings_panel: None,
             open_menu_open: false,
-            reveal_after_split: false,
+            scroll_top_block_id: None,
+            reveal_recovery_used: false,
             outline: if settings.outline_open {
                 Some(crate::outline::OutlineState::new(settings.zoom))
             } else {
@@ -1292,11 +1296,8 @@ impl Editor {
     /// block alone would jump to the top of a tall block on every keystroke.
     fn reveal_cursor(&mut self) {
         self.reveal = true;
+        self.reveal_recovery_used = false;
         let Some(index) = self.active_block() else { return };
-        if std::mem::take(&mut self.reveal_after_split) {
-            self.list.scroll_to_reveal_item(index);
-            return;
-        }
         if self.rendered.contains(&index) {
             return;
         }
@@ -1412,6 +1413,7 @@ impl Editor {
         if self.moved_since_edit || paused || multiline || replaces_selection {
             self.doc.seal_undo_group();
         }
+        self.snapshot_scroll_top_block();
         let edited = match text {
             Insert::Text(text) => self.doc.edit(range, text),
             Insert::Prepared(insert) => self.doc.edit_prepared(range, insert),
@@ -1450,6 +1452,14 @@ impl Editor {
         }
     }
 
+    fn snapshot_scroll_top_block(&mut self) {
+        self.scroll_top_block_id = self
+            .doc
+            .blocks()
+            .get(self.list.logical_scroll_top().item_ix)
+            .map(tachyon_doc::Block::id);
+    }
+
     /// Runs pending parse jobs: small ones inline, a large one on the
     /// background executor (one at a time; it continues when it lands). A
     /// large dirty range streams back in chunks, starting at `focus`: the
@@ -1460,6 +1470,9 @@ impl Editor {
         // list is behind the document, so there is no anchor; the caret is
         // revealed instead.
         let anchor = (!self.doc.has_splices()).then(|| self.viewport_offset());
+        if self.scroll_top_block_id.is_none() && !self.doc.has_splices() {
+            self.snapshot_scroll_top_block();
+        }
         while self.parse_task.is_none() {
             let Some(job) = self.doc.parse_job_near(focus, tachyon_doc::PARSE_CHUNK) else {
                 break;
@@ -1480,6 +1493,7 @@ impl Editor {
                     let caret_drawn =
                         editor.active_block().is_some_and(|i| editor.rendered.contains(&i));
                     let anchor = (!caret_drawn).then(|| editor.viewport_offset());
+                    editor.snapshot_scroll_top_block();
                     editor.doc.apply(result);
                     if editor.apply_splices(anchor) && caret_drawn {
                         editor.scroll_to_caret();
@@ -1508,13 +1522,15 @@ impl Editor {
     /// so without it the view would climb one chunk per result.
     /// Returns whether the top block was displaced.
     fn apply_splices(&mut self, anchor: Option<usize>) -> bool {
+        let top_block_id = self.scroll_top_block_id.take();
         let splices = self.doc.take_splices();
         if splices.is_empty() {
             return false;
         }
         self.invalidate_outline();
         let top = self.list.logical_scroll_top();
-        let (mut item, mut offset) = (top.item_ix, top.offset_in_item);
+        let orig_offset = top.offset_in_item;
+        let (mut item, mut offset) = (top.item_ix, orig_offset);
         let mut displaced = false;
         let mut restore_top = false;
         let mut count = self.list.item_count();
@@ -1524,14 +1540,11 @@ impl Editor {
             let removed_tail = old.end == count && new_len == 0;
             let appended_tail = old.start == count && old.is_empty() && new_len > 0;
             if old.contains(&item) {
-                if old.len() == new_len {
-                    // Same block count (e.g. look-behind reparsing a tall code block together
-                    // with a heading/paragraph immediately below it with no blank line): keep
-                    // both `item` and `offset` intact instead of yanking back to `old.start`.
-                    restore_top = true;
-                } else if item == old.start && new_len > old.len() {
-                    // Splitting the top block into `old.start` + new trailing block(s): keep
-                    // the offset inside `old.start`.
+                if (old.len() == 1 && new_len == 1)
+                    || (anchor.is_none() && new_len >= old.len() && item < old.start + new_len)
+                {
+                    // Preserves `item` and `offset` across 1->1 edits, N->N look-behind reparses,
+                    // and N->N+k splits (e.g. `58..60 -> 3` when typing below a tall code block).
                     restore_top = true;
                 } else {
                     item = old.start;
@@ -1540,9 +1553,6 @@ impl Editor {
                 }
             } else if old.end <= item {
                 item = item - old.len() + new_len;
-            }
-            if new_len > old.len() {
-                self.reveal_after_split = true;
             }
             self.rendered = map_drawn(&self.rendered, &old, new_len);
             self.list.splice(old.clone(), new_len);
@@ -1557,6 +1567,16 @@ impl Editor {
             && last < self.list.item_count()
         {
             self.list.splice(last..last + 1, 1);
+        }
+        // If the exact block that was at the top of the viewport still exists after the splice
+        // (matched by its stable `BlockId`), restore both its index and pixel offset.
+        if let Some(id) = top_block_id
+            && let Some(found) = self.doc.blocks().iter().position(|b| b.id() == id)
+        {
+            item = found;
+            offset = orig_offset;
+            displaced = false;
+            restore_top = true;
         }
         if displaced && let Some(index) = anchor.and_then(|at| self.doc.block_at(at)) {
             self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
@@ -2460,6 +2480,7 @@ impl Editor {
             return;
         }
         self.flush_pending_paste(cx);
+        self.snapshot_scroll_top_block();
         if let Some(edits) = self.doc.undo() {
             self.caret_after(&edits);
             self.moved_since_edit = true;
@@ -2471,6 +2492,7 @@ impl Editor {
             return;
         }
         self.flush_pending_paste(cx);
+        self.snapshot_scroll_top_block();
         if let Some(edits) = self.doc.redo() {
             self.caret_after(&edits);
             self.moved_since_edit = true;
