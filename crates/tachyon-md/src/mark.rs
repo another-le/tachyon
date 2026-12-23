@@ -18,16 +18,41 @@ pub(crate) fn apply_highlights(ir: &mut BlockIr) {
     if pairs.is_empty() {
         return;
     }
+    strip_delimiter_pairs(ir, &pairs, 2, Style::HIGHLIGHT);
+}
 
-    // Collect the sorted, non-overlapping `==` delimiter byte ranges to remove.
+/// Applies CJK-friendly `**strong**` and `*emphasis*` for pairs left literal by CommonMark
+/// flanking rules when adjacent to CJK punctuation (e.g. `站在**三个进程（工人）**的视角` or
+/// `一个**“自动挡”工具**`). Preserves exact `BlockIr::map` offsets and skips literal spans.
+pub(crate) fn apply_cjk_emphasis(ir: &mut BlockIr) {
+    if !ir.text.contains('*') {
+        return;
+    }
+    let strong_pairs = find_cjk_emphasis_pairs(ir, true);
+    if !strong_pairs.is_empty() {
+        strip_delimiter_pairs(ir, &strong_pairs, 2, Style::BOLD);
+    }
+    let em_pairs = find_cjk_emphasis_pairs(ir, false);
+    if !em_pairs.is_empty() {
+        strip_delimiter_pairs(ir, &em_pairs, 1, Style::ITALIC);
+    }
+}
+
+fn strip_delimiter_pairs(
+    ir: &mut BlockIr,
+    pairs: &[(usize, usize)],
+    delim_len: usize,
+    style: Style,
+) {
+    // Collect the sorted, non-overlapping delimiter byte ranges to remove.
     let mut removed: Vec<Range<usize>> = Vec::with_capacity(pairs.len() * 2);
-    for &(open, close) in &pairs {
-        removed.push(open..open + 2);
-        removed.push(close..close + 2);
+    for &(open, close) in pairs {
+        removed.push(open..open + delim_len);
+        removed.push(close..close + delim_len);
     }
 
-    // 1. Rebuild visible text without the `==` delimiters.
-    let mut new_text = String::with_capacity(ir.text.len() - removed.len() * 2);
+    // 1. Rebuild visible text without the delimiters.
+    let mut new_text = String::with_capacity(ir.text.len() - removed.len() * delim_len);
     let mut cursor = 0;
     for r in &removed {
         new_text.push_str(&ir.text[cursor..r.start]);
@@ -53,12 +78,12 @@ pub(crate) fn apply_highlights(ir: &mut BlockIr) {
     }
     ir.runs = new_runs;
 
-    // 4. Add Style::HIGHLIGHT over each remapped inner range.
-    for &(open, close) in &pairs {
-        let start = shift_offset(open + 2, &removed);
+    // 4. Add `style` over each remapped inner range.
+    for &(open, close) in pairs {
+        let start = shift_offset(open + delim_len, &removed);
         let end = shift_offset(close, &removed);
         if start < end {
-            add_style(&mut ir.runs, &(start..end), Style::HIGHLIGHT);
+            add_style(&mut ir.runs, &(start..end), style);
         }
     }
 
@@ -68,13 +93,109 @@ pub(crate) fn apply_highlights(ir: &mut BlockIr) {
             shift_offset(link.visible.start, &removed)..shift_offset(link.visible.end, &removed);
     }
 
-    // 6. Remap and split SourceSpans so visible <-> source mapping stays exact across stripped `==`.
+    // 6. Remap and split SourceSpans so visible <-> source mapping stays exact.
     let old_map = std::mem::take(&mut ir.map);
     let mut new_map = Vec::with_capacity(old_map.len() + removed.len());
     for span in old_map {
         split_span_around_removed(span, &removed, &mut new_map);
     }
     ir.map = new_map;
+}
+
+fn is_cjk_punct(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2014}' | '\u{2018}'..='\u{201f}' | '\u{2026}'
+        | '\u{3000}'..='\u{303f}'
+        | '\u{ff00}'..='\u{ffef}'
+    )
+}
+
+fn is_cjk_or_punct(ch: char) -> bool {
+    is_cjk_punct(ch)
+        || matches!(
+            ch,
+            '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
+        )
+}
+
+fn cjk_boundary_ok(text: &str, open: usize, close: usize, delim_len: usize) -> bool {
+    let inner_start = open + delim_len;
+    if inner_start >= close {
+        return false;
+    }
+    let Some(first_inner) = text[inner_start..close].chars().next() else { return false };
+    let Some(last_inner) = text[inner_start..close].chars().next_back() else { return false };
+    if first_inner.is_whitespace() || last_inner.is_whitespace() {
+        return false;
+    }
+    let prev_open = text[..open].chars().next_back();
+    let next_close = text[close + delim_len..].chars().next();
+    let has_cjk_punct = prev_open.is_some_and(is_cjk_punct)
+        || is_cjk_punct(first_inner)
+        || is_cjk_punct(last_inner)
+        || next_close.is_some_and(is_cjk_punct);
+    if !has_cjk_punct {
+        return false;
+    }
+    let open_ok = prev_open.is_some_and(is_cjk_or_punct) || is_cjk_punct(first_inner);
+    let close_ok = next_close.is_some_and(is_cjk_or_punct) || is_cjk_punct(last_inner);
+    open_ok && close_ok
+}
+
+fn find_cjk_emphasis_pairs(ir: &BlockIr, strong: bool) -> Vec<(usize, usize)> {
+    let text = &ir.text;
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let d = if strong { 2 } else { 1 };
+    let mut pairs = Vec::new();
+    let mut i = 0;
+
+    let is_delim = |pos: usize| -> bool {
+        if pos + d > len {
+            return false;
+        }
+        if strong {
+            bytes[pos] == b'*'
+                && bytes[pos + 1] == b'*'
+                && (pos == 0 || bytes[pos - 1] != b'*')
+                && (pos + 2 >= len || bytes[pos + 2] != b'*')
+        } else {
+            bytes[pos] == b'*'
+                && (pos == 0 || bytes[pos - 1] != b'*')
+                && (pos + 1 >= len || bytes[pos + 1] != b'*')
+        }
+    };
+
+    while i + d < len {
+        if is_delim(i) && !is_literal_offset(ir, i) {
+            let inner_start = i + d;
+            let mut j = inner_start;
+            let mut found = None;
+            while j + d <= len {
+                if bytes[j] == b'\n' {
+                    break;
+                }
+                if is_delim(j) && !is_literal_offset(ir, j) {
+                    if cjk_boundary_ok(text, i, j, d) {
+                        found = Some(j);
+                    }
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(close) = found {
+                pairs.push((i, close));
+                i = close + d;
+                continue;
+            }
+            i += d;
+        } else {
+            i += 1;
+        }
+    }
+    pairs
 }
 
 /// Finds non-overlapping `(open_start, close_start)` byte offsets of valid `==...==` spans.
@@ -319,6 +440,91 @@ pub(crate) fn html_highlights(html: &str) -> String {
     out
 }
 
+/// Converts CJK-punctuation-adjacent `**text**` / `*text*` left literal by CommonMark into
+/// `<strong>` / `<em>` tags in generated HTML, skipping tags and `<code>`/`<pre>` elements.
+pub(crate) fn html_cjk_emphasis(html: &str) -> String {
+    if !html.contains('*') {
+        return html.to_owned();
+    }
+    let strong = replace_html_cjk_delim(html, true);
+    replace_html_cjk_delim(&strong, false)
+}
+
+fn replace_html_cjk_delim(html: &str, strong: bool) -> String {
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+    let d = if strong { 2 } else { 1 };
+    let open_tag = if strong { "<strong>" } else { "<em>" };
+    let close_tag = if strong { "</strong>" } else { "</em>" };
+    let is_delim = |pos: usize| -> bool {
+        if pos + d > len {
+            return false;
+        }
+        if strong {
+            bytes[pos] == b'*'
+                && bytes[pos + 1] == b'*'
+                && (pos == 0 || bytes[pos - 1] != b'*')
+                && (pos + 2 >= len || bytes[pos + 2] != b'*')
+        } else {
+            bytes[pos] == b'*'
+                && (pos == 0 || bytes[pos - 1] != b'*')
+                && (pos + 1 >= len || bytes[pos + 1] != b'*')
+        }
+    };
+    let mut out = String::with_capacity(len + 16);
+    let mut i = 0;
+    let mut literal_depth = 0usize;
+
+    while i < len {
+        if bytes[i] == b'<' {
+            let start = i;
+            while i < len && bytes[i] != b'>' {
+                i += 1;
+            }
+            if i < len {
+                i += 1;
+            }
+            let tag = &html[start..i];
+            let lower = tag.to_ascii_lowercase();
+            if lower.starts_with("<code") || lower.starts_with("<pre") {
+                literal_depth += 1;
+            } else if lower.starts_with("</code") || lower.starts_with("</pre") {
+                literal_depth = literal_depth.saturating_sub(1);
+            }
+            out.push_str(tag);
+            continue;
+        }
+        if literal_depth == 0 && is_delim(i) {
+            let inner_start = i + d;
+            let mut j = inner_start;
+            let mut found = None;
+            while j + d <= len {
+                if bytes[j] == b'\n' || bytes[j] == b'<' {
+                    break;
+                }
+                if is_delim(j) {
+                    if cjk_boundary_ok(html, i, j, d) {
+                        found = Some(j);
+                    }
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(close) = found {
+                out.push_str(open_tag);
+                out.push_str(&html[inner_start..close]);
+                out.push_str(close_tag);
+                i = close + d;
+                continue;
+            }
+        }
+        let Some(ch) = html[i..].chars().next() else { break };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{DefTable, SoftBreaks, Style, parse, to_html};
@@ -356,5 +562,31 @@ mod tests {
         let html = to_html("a ==b== `==c==`");
         assert!(html.contains("<mark>b</mark>"));
         assert!(html.contains("<code>==c==</code>"));
+    }
+
+    #[test]
+    fn renders_cjk_punctuation_adjacent_emphasis() {
+        let src = "站在**三个进程（工人）**的视角，一个**“自动挡”工具**和*（斜体）*字";
+        let blocks = parse(src, &DefTable::default(), SoftBreaks::Space);
+        let ir = &blocks[0].ir;
+        assert!(!ir.text.contains('*'), "stars should be stripped: {}", ir.text);
+        let bold: Vec<&str> = ir
+            .runs
+            .iter()
+            .filter(|r| r.style.contains(Style::BOLD))
+            .map(|r| &ir.text[r.range.clone()])
+            .collect();
+        let italic: Vec<&str> = ir
+            .runs
+            .iter()
+            .filter(|r| r.style.contains(Style::ITALIC))
+            .map(|r| &ir.text[r.range.clone()])
+            .collect();
+        assert_eq!(bold, vec!["三个进程（工人）", "“自动挡”工具"]);
+        assert_eq!(italic, vec!["（斜体）"]);
+        let html = to_html(src);
+        assert!(html.contains("<strong>三个进程（工人）</strong>"));
+        assert!(html.contains("<strong>“自动挡”工具</strong>"));
+        assert!(html.contains("<em>（斜体）</em>"));
     }
 }

@@ -192,12 +192,29 @@ impl Render for Editor {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::document_start))
             .on_action(cx.listener(Self::document_end))
-            .on_drop(|paths: &gpui::ExternalPaths, _, cx| {
-                if let Some(open) = cx.try_global::<crate::editor::OpenPaths>().map(|o| o.0.clone())
-                {
-                    open(paths.paths().to_vec(), cx);
+            .on_drop(cx.listener(|editor, paths: &gpui::ExternalPaths, _, cx| {
+                let mut images = Vec::new();
+                let mut docs = Vec::new();
+                for p in paths.paths() {
+                    if editor.doc.mode() == tachyon_doc::DocMode::Markdown
+                        && !editor.locked
+                        && crate::media::is_image_path(p)
+                    {
+                        images.push(p.clone());
+                    } else {
+                        docs.push(p.clone());
+                    }
                 }
-            })
+                if !images.is_empty() {
+                    editor.insert_dropped_images(&images, cx);
+                }
+                if !docs.is_empty()
+                    && let Some(open) =
+                        cx.try_global::<crate::editor::OpenPaths>().map(|o| o.0.clone())
+                {
+                    open(docs, cx);
+                }
+            }))
             .on_action(cx.listener(Self::shift_newline))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::go_to_heading))
@@ -246,6 +263,20 @@ impl Render for Editor {
             .on_action(cx.listener(Self::toggle_outline))
             .on_action(cx.listener(Self::toggle_text_mode))
             .on_action(cx.listener(Self::toggle_view_mode))
+            .on_action(cx.listener(Self::toggle_bold))
+            .on_action(cx.listener(Self::toggle_italic))
+            .on_action(cx.listener(Self::toggle_inline_code))
+            .on_action(cx.listener(Self::toggle_strike))
+            .on_action(cx.listener(Self::insert_link_action))
+            .on_action(cx.listener(Self::heading_1))
+            .on_action(cx.listener(Self::heading_2))
+            .on_action(cx.listener(Self::heading_3))
+            .on_action(cx.listener(Self::heading_4))
+            .on_action(cx.listener(Self::heading_5))
+            .on_action(cx.listener(Self::heading_6))
+            .on_action(cx.listener(Self::move_line_up))
+            .on_action(cx.listener(Self::move_line_down))
+            .on_action(cx.listener(Self::duplicate_line))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|editor, event: &MouseDownEvent, window, cx| {
@@ -405,6 +436,24 @@ impl Render for Editor {
                                 log.end(drawn, blocks);
                             }
                             if editor.reveal
+                                && !editor.editing
+                                && let Some(target_idx) = editor.center_on_reveal
+                                && editor.list.viewport_bounds().size.height > px(0.)
+                                && let Some(b) = editor.list.bounds_for_item(target_idx)
+                            {
+                                editor.center_on_reveal = None;
+                                editor.reveal = false;
+                                let vp = editor.list.viewport_bounds();
+                                let shown_h = b.size.height.min(vp.size.height);
+                                let target_top = vp.top() + (vp.size.height - shown_h) / 2.;
+                                let distance = b.top() - target_top;
+                                if distance.abs() > px(1.) {
+                                    editor.list.scroll_by(distance);
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else if editor.reveal
                                 && !editor.reveal_recovery_used
                                 && editor.list.viewport_bounds().size.height > px(0.)
                                 && let Some(active) = editor.active_block()
@@ -1365,6 +1414,47 @@ impl Editor {
                             }
                             row
                         }))
+                        .children(in_table.then(|| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(item(
+                                    "ctx-tbl-row-above",
+                                    "在上方插入行",
+                                    |e, _, cx| e.table_insert_row(true, cx),
+                                    cx,
+                                ))
+                                .child(item(
+                                    "ctx-tbl-row-below",
+                                    "在下方插入行",
+                                    |e, _, cx| e.table_insert_row(false, cx),
+                                    cx,
+                                ))
+                                .child(item(
+                                    "ctx-tbl-row-del",
+                                    "删除当前行",
+                                    |e, _, cx| e.table_delete_row(cx),
+                                    cx,
+                                ))
+                                .child(item(
+                                    "ctx-tbl-col-left",
+                                    "在左侧插入列",
+                                    |e, _, cx| e.table_insert_column(true, cx),
+                                    cx,
+                                ))
+                                .child(item(
+                                    "ctx-tbl-col-right",
+                                    "在右侧插入列",
+                                    |e, _, cx| e.table_insert_column(false, cx),
+                                    cx,
+                                ))
+                                .child(item(
+                                    "ctx-tbl-col-del",
+                                    "删除当前列",
+                                    |e, _, cx| e.table_delete_column(cx),
+                                    cx,
+                                ))
+                        }))
                         .children(has_selection.then(|| {
                             item(
                                 "ctx-copy-html",
@@ -1885,6 +1975,27 @@ impl Editor {
         });
         let is_last = index + 1 == self.doc.blocks().len();
         if self.doc.mode() == tachyon_doc::DocMode::Markdown
+            && let Some((fm_end, fm_blocks, fm_fields)) = self.frontmatter_info()
+            && index < fm_blocks
+            && !(self.editing && self.head() < fm_end)
+        {
+            if index == 0 {
+                let card = self.render_frontmatter_card(fm_fields, cx);
+                let mut wrapper = div().w_full().flex().justify_center();
+                if is_last && self.resolved_bottom_overscroll > px(0.) {
+                    wrapper = wrapper.pb(self.resolved_bottom_overscroll);
+                }
+                return wrapper
+                    .child(div().w_full().max_w(self.theme.content_width).px_4().child(card))
+                    .into_any_element();
+            }
+            return if is_last && self.resolved_bottom_overscroll > px(0.) {
+                div().pb(self.resolved_bottom_overscroll).into_any_element()
+            } else {
+                div().into_any_element()
+            };
+        }
+        if self.doc.mode() == tachyon_doc::DocMode::Markdown
             && self.block_hidden_by_folded_heading(index)
         {
             return if is_last && self.resolved_bottom_overscroll > px(0.) {
@@ -1907,6 +2018,10 @@ impl Editor {
             if block.is_stale() || (active && leaf.is_none()) {
                 let code = matches!(parsed.kind, BlockKind::CodeBlock { .. } | BlockKind::Html);
                 self.render_raw(index, range, code, window, cx)
+            } else if parsed.kind == BlockKind::Paragraph
+                && parsed.ir.text.trim().eq_ignore_ascii_case("[toc]")
+            {
+                self.render_toc_card(range.start, cx)
             } else if let BlockKind::CodeBlock { fenced: true, lang } = &parsed.kind
                 && crate::mermaid::is_mermaid(lang.as_deref())
                 && let Some(diagram) = self.mermaid_diagram(&parsed.ir.text, cx)
@@ -1995,6 +2110,165 @@ impl Editor {
         wrapper
             .child(div().w_full().max_w(self.theme.content_width).px_4().child(content))
             .into_any_element()
+    }
+
+    /// Collapsible card shown at the top of a Markdown file for YAML frontmatter (`--- ... ---`).
+    fn render_frontmatter_card(
+        &self,
+        fields: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let expanded = self.frontmatter_expanded;
+        let count = fields.len();
+        let arrow = if expanded { "\u{25be}" } else { "\u{25b8}" };
+        let ed_toggle = cx.entity();
+        let ed_edit = cx.entity();
+        let mut card = div()
+            .id("frontmatter-card")
+            .w_full()
+            .my_1()
+            .px_3()
+            .py_1p5()
+            .rounded(theme.radius_small)
+            .border_1()
+            .border_color(theme.border.subtle)
+            .bg(theme.surface.code)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .text_size(theme.scaled(px(12.)))
+                    .text_color(theme.text.muted)
+                    .child(format!("{arrow} 文档属性 ({count})"))
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        ed_toggle.update(cx, |e, cx| {
+                            e.frontmatter_expanded = !e.frontmatter_expanded;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .id("frontmatter-edit")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(theme.radius_small)
+                            .cursor_pointer()
+                            .text_size(theme.scaled(px(11.)))
+                            .child("编辑")
+                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                ed_edit.update(cx, |e, cx| e.move_to(0, false, cx));
+                            }),
+                    ),
+            );
+        if expanded && !fields.is_empty() {
+            for (k, v) in fields {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .text_size(theme.scaled(px(12.)))
+                        .child(div().text_color(theme.text.muted).child(format!("{k}:")))
+                        .child(div().text_color(theme.text.primary).child(v)),
+                );
+            }
+        }
+        card.into_any_element()
+    }
+
+    /// Clickable inline Table of Contents card rendered for standalone `[TOC]` paragraphs.
+    fn render_toc_card(&self, offset: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let headings: Vec<(u8, usize, String)> = self
+            .doc
+            .blocks()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let BlockKind::Heading(level) = b.parsed().kind else { return None };
+                let title = b.parsed().ir.text.lines().next().unwrap_or("").trim().to_owned();
+                if title.is_empty() {
+                    return None;
+                }
+                Some((level, self.doc.block_range(i).start, title))
+            })
+            .collect();
+        let min_level = headings.iter().map(|(l, _, _)| *l).min().unwrap_or(1);
+        let ed_src = cx.entity();
+        let mut card = div()
+            .id(("toc-card", offset))
+            .w_full()
+            .my_1()
+            .px_3()
+            .py_2()
+            .rounded(theme.radius_small)
+            .border_1()
+            .border_color(theme.border.subtle)
+            .bg(theme.surface.code)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .text_size(theme.scaled(px(12.)))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text.muted)
+                    .child("目录")
+                    .child(
+                        div()
+                            .id(("toc-edit", offset))
+                            .px_1p5()
+                            .rounded(theme.radius_small)
+                            .cursor_pointer()
+                            .text_size(theme.scaled(px(11.)))
+                            .font_weight(FontWeight::NORMAL)
+                            .child("编辑")
+                            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                ed_src.update(cx, |e, cx| e.move_to(offset, false, cx));
+                            }),
+                    ),
+            );
+        if headings.is_empty() {
+            card = card.child(
+                div().text_size(theme.scaled(px(12.))).text_color(theme.text.muted).child("无标题"),
+            );
+        } else {
+            for (idx, (level, target_off, title)) in headings.into_iter().enumerate() {
+                let indent = px((level.saturating_sub(min_level) as f32) * 14.);
+                let ed = cx.entity();
+                card = card.child(
+                    div()
+                        .id(("toc-item", (offset << 8) ^ idx))
+                        .pl(indent)
+                        .cursor_pointer()
+                        .text_size(theme.scaled(px(13.)))
+                        .text_color(theme.text.link)
+                        .child(title)
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            ed.update(cx, |e, cx| {
+                                e.move_to(target_off, false, cx);
+                                e.center_caret_in_viewport();
+                            });
+                        }),
+                );
+            }
+        }
+        card.into_any_element()
     }
 
     /// A Mermaid block that is not being edited: its diagram once rendered, scaled down to fit
@@ -2940,7 +3214,15 @@ impl Editor {
                 ));
             }
             for (path, align, offset, _) in images {
-                column = column.child(self.render_image(path, align, offset, cx));
+                let img_el = self.render_image(path, align, offset, cx);
+                let img_el = if line.quote > 0 || (list_outer && line.indent > 0) {
+                    let border = self.theme.border.subtle;
+                    let pad = self.theme.scaled(px(12.));
+                    wrap_quote(img_el, line.quote, line.indent, border, pad)
+                } else {
+                    img_el
+                };
+                column = column.child(img_el);
             }
             i += 1;
         }

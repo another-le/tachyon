@@ -39,6 +39,14 @@ impl ExportFormat {
     }
 }
 
+/// Extra context passed into export rendering off the UI thread.
+#[derive(Clone, Default)]
+pub(crate) struct ExportContext {
+    pub(crate) source_dir: Option<PathBuf>,
+    pub(crate) math: Option<fn(&str, bool) -> Result<String, String>>,
+    pub(crate) mermaid: Option<fn(&str, bool) -> Result<String, String>>,
+}
+
 /// Clean print- and screen-friendly stylesheet embedded in styled HTML, PDF, and PNG exports.
 const EXPORT_CSS: &str = r#"
 :root { color-scheme: light; }
@@ -105,6 +113,11 @@ img { max-width: 100%; height: auto; }
 .toc li.toc-l4 { padding-left: 3.3em; }
 .toc li.toc-l5 { padding-left: 4.4em; }
 .toc li.toc-l6 { padding-left: 5.5em; }
+.math-display { text-align: center; margin: 1em 0; overflow-x: auto; }
+.math-display svg { max-width: 100%; height: auto; }
+.math-inline svg { display: inline-block; vertical-align: middle; }
+.mermaid-diagram { text-align: center; margin: 1em 0; overflow-x: auto; }
+.mermaid-diagram svg { max-width: 100%; height: auto; }
 @media print {
   body { max-width: none; padding: 0; }
   pre, blockquote, table { page-break-inside: avoid; }
@@ -188,22 +201,278 @@ pub(crate) fn add_toc_and_heading_ids(body: &str) -> String {
     toc
 }
 
+/// Strips a leading YAML frontmatter block (`---\n...\n---`) so exports do not render raw keys.
+pub(crate) fn strip_frontmatter(markdown: &str) -> &str {
+    let rest = if let Some(r) = markdown.strip_prefix("---\r\n") {
+        r
+    } else if let Some(r) = markdown.strip_prefix("---\n") {
+        r
+    } else {
+        return markdown;
+    };
+    let mut offset = 0usize;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        offset += line.len();
+        if trimmed == "---" || trimmed == "..." {
+            return &rest[offset..];
+        }
+    }
+    markdown
+}
+
+/// Builds a `<base href="file:///.../">` tag so relative local images resolve from temp HTML.
+pub(crate) fn base_href_tag(source_dir: &Path) -> String {
+    let raw = source_dir.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(raw.len() + 16);
+    encoded.push_str("file://");
+    if !raw.starts_with('/') {
+        encoded.push('/');
+    }
+    for ch in raw.chars() {
+        match ch {
+            ' ' => encoded.push_str("%20"),
+            '%' => encoded.push_str("%25"),
+            '#' => encoded.push_str("%23"),
+            '?' => encoded.push_str("%3F"),
+            '"' => encoded.push_str("%22"),
+            '<' => encoded.push_str("%3C"),
+            '>' => encoded.push_str("%3E"),
+            _ => encoded.push(ch),
+        }
+    }
+    if !encoded.ends_with('/') {
+        encoded.push('/');
+    }
+    format!("<base href=\"{encoded}\">\n")
+}
+
+/// Extracts Mermaid code blocks and LaTeX math into placeholders rendered as inline `<svg>` after
+/// `tachyon_md::to_html`, keeping code blocks and inline code untouched.
+fn render_markdown_with_context(markdown: &str, ctx: &ExportContext) -> String {
+    let body_md = strip_frontmatter(markdown);
+    if ctx.math.is_none() && ctx.mermaid.is_none() {
+        return tachyon_md::to_html(body_md);
+    }
+    let mut placeholders: Vec<(String, String)> = Vec::new();
+    let mut rewritten = String::with_capacity(body_md.len());
+    let mut push_slot = |html_frag: String| -> String {
+        let token = format!("TACHYONEXPORTPLACEHOLDER{}END", placeholders.len());
+        placeholders.push((token.clone(), html_frag));
+        token
+    };
+
+    let lines: Vec<&str> = body_md.split_inclusive('\n').collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        let fence_char = trimmed.as_bytes().first().copied();
+        if matches!(fence_char, Some(b'`' | b'~')) {
+            let fc = fence_char.unwrap_or(b'`') as char;
+            let fence_len = trimmed.bytes().take_while(|&b| b == fc as u8).count();
+            if fence_len >= 3 {
+                let info = trimmed[fence_len..].trim();
+                let is_mermaid = info
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|l| l.eq_ignore_ascii_case("mermaid"));
+                let mut end_i = i + 1;
+                let mut code = String::new();
+                while end_i < lines.len() {
+                    let t = lines[end_i].trim_start();
+                    let cl = t.bytes().take_while(|&b| b == fc as u8).count();
+                    if cl >= fence_len && t[cl..].trim().is_empty() {
+                        break;
+                    }
+                    code.push_str(lines[end_i]);
+                    end_i += 1;
+                }
+                if is_mermaid
+                    && end_i < lines.len()
+                    && let Some(render_mermaid) = ctx.mermaid
+                    && let Ok(svg) = render_mermaid(&code, false)
+                {
+                    let tok = push_slot(format!("<div class=\"mermaid-diagram\">{svg}</div>"));
+                    rewritten.push_str(&tok);
+                    rewritten.push('\n');
+                    i = end_i + 1;
+                    continue;
+                }
+                for l in &lines[i..=(end_i.min(lines.len() - 1))] {
+                    rewritten.push_str(l);
+                }
+                i = end_i + 1;
+                continue;
+            }
+        }
+        // Standalone multi-line `$$ ... $$` display math block.
+        if trimmed.trim() == "$$" && ctx.math.is_some() {
+            let mut end_i = i + 1;
+            let mut latex = String::new();
+            while end_i < lines.len() && lines[end_i].trim() != "$$" {
+                latex.push_str(lines[end_i]);
+                end_i += 1;
+            }
+            if end_i < lines.len() && !latex.trim().is_empty() {
+                let html = render_math_export(latex.trim(), true, ctx.math);
+                let tok = push_slot(html);
+                rewritten.push_str(&tok);
+                rewritten.push('\n');
+                i = end_i + 1;
+                continue;
+            }
+        }
+        // Inline `$...$` / single-line `$$...$$` outside backtick code spans.
+        rewritten.push_str(&replace_inline_math_line(line, ctx.math, &mut push_slot));
+        i += 1;
+    }
+
+    let mut html = tachyon_md::to_html(&rewritten);
+    for (token, frag) in placeholders {
+        let wrapped = format!("<p>{token}</p>");
+        if html.contains(&wrapped) && frag.starts_with("<div ") {
+            html = html.replace(&wrapped, &frag);
+        } else {
+            html = html.replace(&token, &frag);
+        }
+    }
+    html
+}
+
+fn render_math_export(
+    latex: &str,
+    display: bool,
+    renderer: Option<fn(&str, bool) -> Result<String, String>>,
+) -> String {
+    if let Some(render) = renderer
+        && let Ok(svg) = render(latex, false)
+    {
+        return if display {
+            format!("<div class=\"math-display\">{svg}</div>")
+        } else {
+            format!("<span class=\"math-inline\">{svg}</span>")
+        };
+    }
+    let fallback = escape_html(&crate::math::format_inline_latex(latex));
+    if display {
+        format!("<div class=\"math-display\">{fallback}</div>")
+    } else {
+        format!("<span class=\"math-inline\">{fallback}</span>")
+    }
+}
+
+fn replace_inline_math_line(
+    line: &str,
+    renderer: Option<fn(&str, bool) -> Result<String, String>>,
+    push_slot: &mut impl FnMut(String) -> String,
+) -> String {
+    if !line.contains('$') || renderer.is_none() {
+        return line.to_owned();
+    }
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    while i < len {
+        // Skip inline backtick code spans.
+        if bytes[i] == b'`' {
+            let start = i;
+            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            let mut j = i + ticks;
+            let mut found = None;
+            while j < len {
+                if bytes[j] == b'`' {
+                    let cl = bytes[j..].iter().take_while(|&&b| b == b'`').count();
+                    if cl == ticks {
+                        found = Some(j + cl);
+                        break;
+                    }
+                    j += cl;
+                } else {
+                    j += 1;
+                }
+            }
+            let end = found.unwrap_or(len);
+            out.push_str(&line[start..end]);
+            i = end;
+            continue;
+        }
+        if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'$' {
+            out.push_str("\\$");
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let display = i + 1 < len && bytes[i + 1] == b'$';
+            let d = if display { 2 } else { 1 };
+            let inner_start = i + d;
+            let mut j = inner_start;
+            let mut found = None;
+            while j + d <= len {
+                if bytes[j] == b'\\' && j + 1 < len {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'$' && (!display || (j + 1 < len && bytes[j + 1] == b'$')) {
+                    let inner = &line[inner_start..j];
+                    let ok = if display {
+                        !inner.trim().is_empty()
+                    } else {
+                        !inner.is_empty()
+                            && !inner.starts_with(char::is_whitespace)
+                            && !inner.ends_with(char::is_whitespace)
+                            && !inner.contains('\n')
+                    };
+                    if ok {
+                        found = Some(j);
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if let Some(close) = found {
+                let inner = line[inner_start..close].trim();
+                let frag = render_math_export(inner, display, renderer);
+                out.push_str(&push_slot(frag));
+                i = close + d;
+                continue;
+            }
+        }
+        let Some(ch) = line[i..].chars().next() else { break };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// Builds a standalone UTF-8 HTML document with clean typography and print CSS.
 pub(crate) fn build_styled_html(title: &str, markdown: &str, include_toc: bool) -> String {
-    let raw_body = tachyon_md::to_html(markdown);
+    build_styled_html_with_context(title, markdown, include_toc, &ExportContext::default())
+}
+
+/// Builds a standalone UTF-8 HTML document using document base path, math, and Mermaid renderers.
+pub(crate) fn build_styled_html_with_context(
+    title: &str,
+    markdown: &str,
+    include_toc: bool,
+    ctx: &ExportContext,
+) -> String {
+    let raw_body = render_markdown_with_context(markdown, ctx);
     let body = if include_toc { add_toc_and_heading_ids(&raw_body) } else { raw_body };
     let title = escape_html(title);
+    let base = ctx.source_dir.as_deref().map(base_href_tag).unwrap_or_default();
     format!(
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{title}</title>\n<style>{EXPORT_CSS}</style>\n</head>\n\
+         {base}<title>{title}</title>\n<style>{EXPORT_CSS}</style>\n</head>\n\
          <body>\n{body}</body>\n</html>\n"
     )
 }
 
 /// Builds a minimal semantic UTF-8 HTML document with no embedded stylesheet.
 pub(crate) fn build_plain_html(title: &str, markdown: &str, include_toc: bool) -> String {
-    let raw_body = tachyon_md::to_html(markdown);
+    let raw_body = tachyon_md::to_html(strip_frontmatter(markdown));
     let body = if include_toc { add_toc_and_heading_ids(&raw_body) } else { raw_body };
     let title = escape_html(title);
     format!(
@@ -213,9 +482,15 @@ pub(crate) fn build_plain_html(title: &str, markdown: &str, include_toc: bool) -
 }
 
 fn estimate_png_height(markdown: &str) -> u32 {
-    let lines = markdown.lines().count().max(1) as u32;
-    let wrapped_extra = (markdown.chars().count() as u32) / 42;
-    (400 + (lines + wrapped_extra) * 28).clamp(900, 16000)
+    let body = strip_frontmatter(markdown);
+    let lines = body.lines().count().max(1) as u32;
+    let wrapped_extra = (body.chars().count() as u32) / 42;
+    let images = body.matches("![").count() as u32 * 360;
+    let math_blocks = (body.matches("$$").count() / 2) as u32 * 90;
+    let code_blocks = (body.matches("```").count() / 2) as u32 * 40;
+    let tables = body.lines().filter(|l| l.trim_start().starts_with('|')).count() as u32 * 12;
+    (480 + (lines + wrapped_extra) * 28 + images + math_blocks + code_blocks + tables)
+        .clamp(900, 32000)
 }
 
 fn temp_html_path() -> PathBuf {
@@ -230,10 +505,11 @@ fn perform_export(
     markdown: &str,
     include_toc: bool,
     dest: &Path,
+    ctx: &ExportContext,
 ) -> std::io::Result<()> {
     match format {
         ExportFormat::HtmlStyled => {
-            let html = build_styled_html(title, markdown, include_toc);
+            let html = build_styled_html_with_context(title, markdown, include_toc, ctx);
             crate::editor::write_atomically(dest, html.as_bytes())
         }
         ExportFormat::HtmlPlain => {
@@ -241,7 +517,7 @@ fn perform_export(
             crate::editor::write_atomically(dest, html.as_bytes())
         }
         ExportFormat::Pdf => {
-            let html = build_styled_html(title, markdown, include_toc);
+            let html = build_styled_html_with_context(title, markdown, include_toc, ctx);
             let tmp = temp_html_path();
             std::fs::write(&tmp, html.as_bytes())?;
             let result = tachyon_platform::export_html_to_pdf(&tmp, dest);
@@ -250,7 +526,7 @@ fn perform_export(
         }
         ExportFormat::Png => {
             // PNG image export omits the TOC.
-            let html = build_styled_html(title, markdown, false);
+            let html = build_styled_html_with_context(title, markdown, false, ctx);
             let tmp = temp_html_path();
             std::fs::write(&tmp, html.as_bytes())?;
             let height = estimate_png_height(markdown);
@@ -337,6 +613,11 @@ impl Editor {
         let suggested = format!("{stem}.{}", format.extension());
         let title = stem;
         let markdown = self.text();
+        let export_ctx = ExportContext {
+            source_dir: self.file.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf),
+            math: cx.try_global::<crate::MathRenderer>().map(|r| r.0),
+            mermaid: cx.try_global::<crate::MermaidRenderer>().map(|r| r.0),
+        };
         let chosen = cx.prompt_for_new_path(&directory, Some(&suggested));
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -346,7 +627,9 @@ impl Editor {
             });
             let dest = path.clone();
             let result = executor
-                .spawn(async move { perform_export(format, &title, &markdown, include_toc, &dest) })
+                .spawn(async move {
+                    perform_export(format, &title, &markdown, include_toc, &dest, &export_ctx)
+                })
                 .await;
             let _ = this.update(cx, |editor, cx| match result {
                 Ok(()) => {
@@ -407,5 +690,29 @@ mod tests {
         assert!(html.contains("<a href=\"#toc-2\">Sub</a>"));
         assert!(html.contains("<h1 id=\"toc-1\">Top</h1>"));
         assert!(html.contains("<h2 id=\"toc-2\">Sub</h2>"));
+    }
+
+    #[test]
+    fn export_injects_base_href_strips_frontmatter_and_renders_math_and_mermaid() {
+        fn fake_math(s: &str, _: bool) -> Result<String, String> {
+            Ok(format!("<svg data-math=\"{}\"></svg>", escape_html(s)))
+        }
+        fn fake_mermaid(s: &str, _: bool) -> Result<String, String> {
+            Ok(format!("<svg data-mermaid=\"{}\"></svg>", escape_html(s.trim())))
+        }
+        let ctx = ExportContext {
+            source_dir: Some(PathBuf::from(r"C:\notes\my docs")),
+            math: Some(fake_math),
+            mermaid: Some(fake_mermaid),
+        };
+        let md = "---\ntitle: Demo\n---\n\nInline $x^2$ and `keep $y$`\n\n$$\na+b\n$$\n\n\
+                  ```mermaid\ngraph LR\n  A-->B\n```\n";
+        let html = build_styled_html_with_context("Demo", md, false, &ctx);
+        assert!(html.contains("<base href=\"file:///C:/notes/my%20docs/\">"));
+        assert!(!html.contains("title: Demo"));
+        assert!(html.contains("<span class=\"math-inline\"><svg data-math=\"x^2\"></svg></span>"));
+        assert!(html.contains("<code>keep $y$</code>"));
+        assert!(html.contains("<div class=\"math-display\"><svg data-math=\"a+b\"></svg></div>"));
+        assert!(html.contains("<div class=\"mermaid-diagram\"><svg data-mermaid=\"graph LR"));
     }
 }

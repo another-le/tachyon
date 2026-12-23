@@ -710,7 +710,7 @@ pub fn export_html_to_png(
     png_path: &std::path::Path,
     height_px: u32,
 ) -> io::Result<()> {
-    let height = height_px.clamp(900, 16000);
+    let height = height_px.clamp(900, 32000);
     let args = vec![
         "--headless".to_owned(),
         "--disable-gpu".to_owned(),

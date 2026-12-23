@@ -4729,3 +4729,118 @@ fn last_saved_badge_updates_on_load_edit_and_auto_save(cx: &mut TestAppContext) 
         editor.read_with(cx, |e, _| (e.last_saved_time.is_some(), e.last_saved_badge_label()));
     assert!(saved.0 && saved.1.starts_with("已保存 "), "expected saved after auto-save: {saved:?}");
 }
+
+#[gpui::test]
+fn formatting_and_line_shortcuts_work(cx: &mut TestAppContext) {
+    let (editor, cx) = open("alpha\nbeta\ngamma\n", cx);
+    editor.update(cx, |e, cx| {
+        e.selection = 0..5;
+        e.reversed = false;
+        e.toggle_bold(&crate::editor::ToggleBold, cx);
+    });
+    assert_eq!(text(&editor, cx), "**alpha**\nbeta\ngamma\n");
+    editor.update(cx, |e, cx| e.toggle_bold(&crate::editor::ToggleBold, cx));
+    assert_eq!(text(&editor, cx), "alpha\nbeta\ngamma\n");
+
+    editor.update(cx, |e, cx| {
+        e.move_to(0, false, cx);
+        e.heading_2(&crate::editor::Heading2, cx);
+    });
+    assert_eq!(text(&editor, cx), "## alpha\nbeta\ngamma\n");
+    editor.update(cx, |e, cx| e.heading_2(&crate::editor::Heading2, cx));
+    assert_eq!(text(&editor, cx), "alpha\nbeta\ngamma\n");
+
+    editor.update(cx, |e, cx| {
+        e.move_to(0, false, cx);
+        e.move_line_down(&crate::editor::MoveLineDown, cx);
+    });
+    assert_eq!(text(&editor, cx), "beta\nalpha\ngamma\n");
+    editor.update(cx, |e, cx| e.duplicate_line(&crate::editor::DuplicateLine, cx));
+    assert_eq!(text(&editor, cx), "beta\nalpha\nalpha\ngamma\n");
+}
+
+#[gpui::test]
+fn table_row_and_column_operations_work(cx: &mut TestAppContext) {
+    let (editor, cx) = open("| A | B |\n| --- | --- |\n| 1 | 2 |\n", cx);
+    editor.update(cx, |e, cx| {
+        let pos = text_pos(&e.text(), "1");
+        e.move_to(pos, false, cx);
+        e.table_insert_row(false, cx);
+    });
+    assert!(text(&editor, cx).contains("| 1 | 2 |\n|  |  |"));
+    editor.update(cx, |e, cx| e.table_delete_row(cx));
+    assert!(!text(&editor, cx).contains("|  |  |"));
+
+    editor.update(cx, |e, cx| {
+        let pos = text_pos(&e.text(), "A");
+        e.move_to(pos, false, cx);
+        e.table_insert_column(false, cx);
+    });
+    assert!(text(&editor, cx).starts_with("| A |  | B |"));
+    editor.update(cx, |e, cx| {
+        let pos = text_pos(&e.text(), "B");
+        e.move_to(pos, false, cx);
+        e.table_delete_column(cx);
+    });
+    assert!(text(&editor, cx).starts_with("| A |  |"));
+}
+
+#[gpui::test]
+fn frontmatter_detection_and_mode_centering_flag(cx: &mut TestAppContext) {
+    let doc = "---\ntitle: OS\nauthor: me\n---\n\n# Heading\n\nBody text.\n";
+    let (editor, cx) = open(doc, cx);
+    editor.read_with(cx, |e, _| {
+        let (_, _, fields) = e.frontmatter_info().expect("frontmatter detected");
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0], ("title".to_owned(), "OS".to_owned()));
+    });
+    let off = doc.find("Body").expect("body");
+    editor.update(cx, |e, cx| e.move_to(off, false, cx));
+    cx.simulate_keystrokes("ctrl-e");
+    editor.read_with(cx, |e, _| {
+        assert!(e.locked);
+        assert!(e.center_on_reveal.is_none(), "centered and cleared after frame");
+    });
+    cx.simulate_keystrokes("alt-/");
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.document().mode(), tachyon_doc::DocMode::Plain);
+    });
+}
+
+fn text_pos(s: &str, needle: &str) -> usize {
+    s.find(needle).expect("needle in test doc")
+}
+
+#[gpui::test]
+fn list_trailing_blank_line_keeps_leaf_active(cx: &mut TestAppContext) {
+    let (editor, cx) = open("- one\n- two\n\n  sub\n\n", cx);
+    let end = editor.read_with(cx, |e, _| e.document().len());
+    editor.update(cx, |e, cx| e.move_to(end, false, cx));
+    assert!(editor.read_with(cx, |e, _| e.active_leaf().is_some()));
+}
+
+#[test]
+fn file_tree_collects_dirs_first_and_filters_markdown_files() {
+    let dir = backup_dir("file-tree");
+    let sub = dir.join("sub");
+    let ignored = dir.join("node_modules");
+    std::fs::create_dir_all(&sub).expect("sub dir");
+    std::fs::create_dir_all(&ignored).expect("ignored dir");
+    std::fs::write(dir.join("note.md"), "# hi").expect("md");
+    std::fs::write(dir.join("skip.bin"), "x").expect("bin");
+    std::fs::write(sub.join("deep.txt"), "d").expect("txt");
+
+    let mut expanded = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    crate::outline::collect_tree_rows(&dir, 0, &expanded, &mut rows, 100);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].is_dir && rows[0].name.as_ref() == "sub");
+    assert!(!rows[1].is_dir && rows[1].name.as_ref() == "note.md");
+
+    expanded.insert(sub);
+    rows.clear();
+    crate::outline::collect_tree_rows(&dir, 0, &expanded, &mut rows, 100);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1].name.as_ref(), "deep.txt");
+    assert_eq!(rows[1].depth, 1);
+}

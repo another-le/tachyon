@@ -8,6 +8,23 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Fixed HTML/PDF/PNG export: injects `<base href="file:///...">` so relative local images load,
+  strips leading YAML frontmatter, renders LaTeX math and Mermaid diagrams as inline SVGs in styled
+  HTML/PDF/PNG, and improves long-document PNG height estimation up to 32,000 px.
+- Added CJK-friendly `**bold**` and `*italic*` support for delimiters adjacent to CJK punctuation
+  (e.g. `站在**三个进程（工人）**的视角`, `一个**“自动挡”工具**`).
+- Fixed nested images in lists/blockquotes ignoring indentation, and kept leaf-level editing when
+  the caret rests on a blank line inside/after a list or blockquote.
+- Mode switches (`Markdown` ↔ `源码` ↔ `只读预览`) now consistently center the caret line (or
+  block in read-only view mode) vertically in the viewport.
+- Added clipboard image paste (`Ctrl+V` for screenshots or copied image files) and drag-and-drop
+  local image insertion (saved into `assets/` next to the document).
+- Added Markdown formatting shortcuts (`Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `Ctrl+Shift+K`,
+  `Ctrl+Shift+X`, `Ctrl+1..6`), line move/duplicate (`Alt+Up/Down`, `Ctrl+Shift+D`), and table
+  right-click row/column insert & delete actions.
+- Added a `大纲` / `文件` tab switcher to the left sidebar to browse and open sibling notes in the
+  current folder.
+- Added clickable inline `[TOC]` card rendering and a collapsible YAML frontmatter metadata card.
 - Added a bottom-left last-saved timestamp badge (next to the outline toggle button, and kept
   visible while the outline sidebar is open) showing `已保存 HH:MM:SS` / `上次保存 ... · 未保存` /
   `未保存` (switching to `MM-DD HH:MM` or `YYYY-MM-DD HH:MM` for older files). Updated only on

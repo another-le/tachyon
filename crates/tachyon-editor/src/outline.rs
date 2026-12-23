@@ -41,9 +41,62 @@ const RESIZE_HANDLE_WIDTH: f32 = 6.;
 /// Width of the outline list's draggable scrollbar strip, in logical pixels.
 const SCROLLBAR_EDGE: f32 = 10.;
 
-/// Eyebrow label for the sidebar header, letter-spaced with thin spaces (U+2009) to match the
-/// design system's uppercase eyebrow style.
-const HEADER_LABEL: &str = "O\u{2009}U\u{2009}T\u{2009}L\u{2009}I\u{2009}N\u{2009}E";
+fn is_note_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx" | "txt")
+    })
+}
+
+pub(crate) fn collect_tree_rows(
+    dir: &std::path::Path,
+    depth: usize,
+    expanded: &HashSet<std::path::PathBuf>,
+    out: &mut Vec<FileTreeRow>,
+    limit: usize,
+) {
+    if out.len() >= limit {
+        return;
+    }
+    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "target") {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            dirs.push((name, path));
+        } else if is_note_file(&path) {
+            files.push((name, path));
+        }
+    }
+    dirs.sort_by_key(|(n, _)| n.to_lowercase());
+    files.sort_by_key(|(n, _)| n.to_lowercase());
+    for (name, path) in dirs {
+        if out.len() >= limit {
+            return;
+        }
+        let is_exp = expanded.contains(&path);
+        out.push(FileTreeRow {
+            name: name.into(),
+            depth,
+            is_dir: true,
+            expanded: is_exp,
+            path: path.clone(),
+        });
+        if is_exp {
+            collect_tree_rows(&path, depth + 1, expanded, out, limit);
+        }
+    }
+    for (name, path) in files {
+        if out.len() >= limit {
+            return;
+        }
+        out.push(FileTreeRow { name: name.into(), depth, is_dir: false, expanded: false, path });
+    }
+}
 
 /// One heading row in the outline sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,8 +117,27 @@ pub(crate) struct OutlineEntry {
     pub(crate) title: SharedString,
 }
 
+/// Active tab of the left sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SidebarTab {
+    #[default]
+    Outline,
+    Files,
+}
+
+/// One visible row in the sidebar's folder tree tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileTreeRow {
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) name: SharedString,
+    pub(crate) depth: usize,
+    pub(crate) is_dir: bool,
+    pub(crate) expanded: bool,
+}
+
 /// Per-window state for the left outline sidebar; `None` on [`Editor`] while closed.
 pub(crate) struct OutlineState {
+    pub(crate) tab: SidebarTab,
     pub(crate) entries: Vec<OutlineEntry>,
     /// Indices into `entries` that are currently visible (not hidden under a collapsed ancestor).
     pub(crate) visible: Vec<usize>,
@@ -85,11 +157,20 @@ pub(crate) struct OutlineState {
     pub(crate) resizing: bool,
     /// Pointer offset from the outline scrollbar thumb's top, captured on mouse-down.
     pub(crate) scrollbar_drag_offset: Pixels,
+    /// Root folder currently shown in the Files tab (parent directory of `Editor::file`).
+    pub(crate) file_tree_root: Option<std::path::PathBuf>,
+    /// Expanded subdirectory paths inside the Files tab.
+    pub(crate) expanded_dirs: HashSet<std::path::PathBuf>,
+    /// Flattened visible rows for the Files tab.
+    pub(crate) file_tree_rows: Vec<FileTreeRow>,
+    pub(crate) file_tree_list: ListState,
+    pub(crate) file_tree_dirty: bool,
 }
 
 impl OutlineState {
     pub(crate) fn new(zoom: f32) -> Self {
         OutlineState {
+            tab: SidebarTab::Outline,
             entries: Vec::new(),
             visible: Vec::new(),
             collapsed: HashSet::new(),
@@ -100,6 +181,11 @@ impl OutlineState {
             last_zoom: zoom,
             resizing: false,
             scrollbar_drag_offset: px(0.),
+            file_tree_root: None,
+            expanded_dirs: HashSet::new(),
+            file_tree_rows: Vec::new(),
+            file_tree_list: ListState::new(0, ListAlignment::Top, px(400.)),
+            file_tree_dirty: true,
         }
     }
 
@@ -417,6 +503,86 @@ impl Editor {
         }
     }
 
+    /// Scans `root` into flattened visible `FileTreeRow` entries for the sidebar Files tab.
+    fn sync_file_tree(&mut self) {
+        let root = self.file.as_ref().and_then(|p| p.parent()).map(std::path::Path::to_path_buf);
+        let Some(outline) = self.outline.as_mut() else { return };
+        if outline.file_tree_root != root {
+            outline.file_tree_root = root.clone();
+            outline.file_tree_dirty = true;
+        }
+        if !outline.file_tree_dirty {
+            return;
+        }
+        outline.file_tree_dirty = false;
+        outline.file_tree_rows.clear();
+        if let Some(dir) = root {
+            collect_tree_rows(&dir, 0, &outline.expanded_dirs, &mut outline.file_tree_rows, 500);
+        }
+        outline.file_tree_list.reset(outline.file_tree_rows.len());
+    }
+
+    fn render_file_tree_item(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.outline.as_ref().and_then(|o| o.file_tree_rows.get(row)).cloned()
+        else {
+            return div().into_any_element();
+        };
+        let theme = &self.theme;
+        let is_current = self.file.as_deref() == Some(item.path.as_path());
+        let hover_bg = theme.surface.code;
+        let hover_fg = theme.text.primary;
+        let active_bg = theme.editing.selection;
+        let editor = cx.entity();
+        let pad = px(10. + (item.depth as f32) * 14.);
+        let icon = if item.is_dir {
+            if item.expanded { "\u{25be} " } else { "\u{25b8} " }
+        } else {
+            ""
+        };
+        let label: SharedString = format!("{icon}{}", item.name).into();
+        let path_click = item.path.clone();
+        let is_dir = item.is_dir;
+        div()
+            .id(("file-tree-row", row))
+            .w_full()
+            .pl(pad)
+            .pr_2()
+            .py_1()
+            .text_size(px(12.5))
+            .truncate()
+            .cursor_pointer()
+            .text_color(if is_current {
+                theme.accent
+            } else if item.is_dir {
+                theme.text.primary
+            } else {
+                theme.text.muted
+            })
+            .when(is_current, |d| d.bg(active_bg).font_weight(FontWeight::SEMIBOLD))
+            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .child(label)
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if is_dir {
+                    let p = path_click.clone();
+                    editor.update(cx, |e, cx| {
+                        if let Some(o) = e.outline.as_mut() {
+                            if !o.expanded_dirs.remove(&p) {
+                                o.expanded_dirs.insert(p);
+                            }
+                            o.file_tree_dirty = true;
+                            cx.notify();
+                        }
+                    });
+                } else if let Some(open) =
+                    cx.try_global::<crate::editor::OpenPaths>().map(|o| o.0.clone())
+                {
+                    open(vec![path_click.clone()], cx);
+                }
+            })
+            .into_any_element()
+    }
+
     /// The left outline sidebar element, or `None` while closed.
     pub(crate) fn outline_sidebar(
         &mut self,
@@ -428,7 +594,20 @@ impl Editor {
         }
         self.outline.as_ref()?;
         self.sync_outline();
-        let (outline_list, is_empty, resizing, has_any_parent, any_collapsed) = {
+        let active_tab = self.outline.as_ref().map_or(SidebarTab::Outline, |o| o.tab);
+        if active_tab == SidebarTab::Files {
+            self.sync_file_tree();
+        }
+        let (
+            outline_list,
+            is_empty,
+            resizing,
+            has_any_parent,
+            any_collapsed,
+            file_tree_list,
+            file_tree_empty,
+            has_file_root,
+        ) = {
             let outline = self.outline.as_ref()?;
             let has_any_parent = outline.entries.iter().any(|e| e.has_children);
             let any_collapsed = outline
@@ -441,18 +620,72 @@ impl Editor {
                 outline.resizing,
                 has_any_parent,
                 any_collapsed,
+                outline.file_tree_list.clone(),
+                outline.file_tree_rows.is_empty(),
+                outline.file_tree_root.is_some(),
             )
         };
         let theme = &self.theme;
         let close_editor = cx.entity();
         let fold_all_editor = cx.entity();
+        let refresh_editor = cx.entity();
+        let tab_outline_editor = cx.entity();
+        let tab_files_editor = cx.entity();
         let resize_editor = cx.entity();
         let drag_editor = cx.entity();
         let hover_bg = theme.surface.code;
         let hover_fg = theme.text.primary;
         let accent = theme.accent;
 
-        let fold_all_button = has_any_parent.then(|| {
+        let tab_btn = |id: &'static str, label: &'static str, active: bool| {
+            div()
+                .id(id)
+                .px_2()
+                .py_0p5()
+                .rounded(theme.radius_small)
+                .cursor_pointer()
+                .text_size(px(11.5))
+                .when(active, |d| {
+                    d.bg(theme.surface.code)
+                        .text_color(theme.text.primary)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!active, |d| d.text_color(theme.text.muted))
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child(label)
+        };
+
+        let tabs = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                tab_btn("sidebar-tab-outline", "大纲", active_tab == SidebarTab::Outline)
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        tab_outline_editor.update(cx, |e, cx| {
+                            if let Some(o) = e.outline.as_mut() {
+                                o.tab = SidebarTab::Outline;
+                                cx.notify();
+                            }
+                        });
+                    }),
+            )
+            .child(
+                tab_btn("sidebar-tab-files", "文件", active_tab == SidebarTab::Files)
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        tab_files_editor.update(cx, |e, cx| {
+                            if let Some(o) = e.outline.as_mut() {
+                                o.tab = SidebarTab::Files;
+                                o.file_tree_dirty = true;
+                                cx.notify();
+                            }
+                        });
+                    }),
+            );
+
+        let fold_all_button = (active_tab == SidebarTab::Outline && has_any_parent).then(|| {
             div()
                 .id("outline-fold-all")
                 .flex_none()
@@ -466,10 +699,35 @@ impl Editor {
                 .text_size(px(11.))
                 .text_color(theme.text.muted)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child(if any_collapsed { "Expand" } else { "Collapse" })
+                .child(if any_collapsed { "展开" } else { "折叠" })
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     fold_all_editor.update(cx, |editor, cx| editor.toggle_outline_fold_all(cx));
+                })
+        });
+
+        let refresh_button = (active_tab == SidebarTab::Files).then(|| {
+            div()
+                .id("file-tree-refresh")
+                .flex_none()
+                .size(px(20.))
+                .rounded(theme.radius_small)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(theme.text.muted)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child("\u{21bb}")
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    refresh_editor.update(cx, |editor, cx| {
+                        if let Some(o) = editor.outline.as_mut() {
+                            o.file_tree_dirty = true;
+                            cx.notify();
+                        }
+                    });
                 })
         });
 
@@ -478,54 +736,83 @@ impl Editor {
             .items_center()
             .justify_between()
             .flex_none()
-            .px_3()
-            .py_2()
+            .px_2()
+            .py_1p5()
             .border_b_1()
             .border_color(theme.border.subtle)
+            .child(tabs)
             .child(
                 div()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text.muted)
-                    .child(HEADER_LABEL),
-            )
-            .child(
-                div().flex().items_center().gap_1().children(fold_all_button).child(
-                    div()
-                        .id("outline-close")
-                        .flex_none()
-                        .size(px(20.))
-                        .rounded(theme.radius_small)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .text_color(theme.text.muted)
-                        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                        .child("\u{2715}")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            move |_event: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                close_editor.update(cx, |editor, cx| {
-                                    editor.toggle_outline(&ToggleOutline, window, cx);
-                                });
-                            },
-                        ),
-                ),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(fold_all_button)
+                    .children(refresh_button)
+                    .child(
+                        div()
+                            .id("outline-close")
+                            .flex_none()
+                            .size(px(20.))
+                            .rounded(theme.radius_small)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .text_color(theme.text.muted)
+                            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                            .child("\u{2715}")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_event: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    close_editor.update(cx, |editor, cx| {
+                                        editor.toggle_outline(&ToggleOutline, window, cx);
+                                    });
+                                },
+                            ),
+                    ),
             );
 
         let scrollbar_layer = self.outline_scrollbar_layer(cx);
 
-        let body: AnyElement = if is_empty {
+        let body: AnyElement = if active_tab == SidebarTab::Files {
+            if !has_file_root {
+                div()
+                    .flex_1()
+                    .px_3()
+                    .py_3()
+                    .text_size(px(12.5))
+                    .text_color(theme.text.muted)
+                    .child("请先打开或保存文件以浏览同目录笔记")
+                    .into_any_element()
+            } else if file_tree_empty {
+                div()
+                    .flex_1()
+                    .px_3()
+                    .py_3()
+                    .text_size(px(12.5))
+                    .text_color(theme.text.muted)
+                    .child("目录中暂无 Markdown / 文本文件")
+                    .into_any_element()
+            } else {
+                list(
+                    file_tree_list,
+                    cx.processor(|editor, row, _window, cx| editor.render_file_tree_item(row, cx)),
+                )
+                .w_full()
+                .flex_1()
+                .py_1()
+                .into_any_element()
+            }
+        } else if is_empty {
             div()
                 .flex_1()
                 .px_3()
                 .py_3()
                 .text_size(px(13.))
                 .text_color(theme.text.muted)
-                .child("No headings")
+                .child("无标题")
                 .into_any_element()
         } else {
             div()

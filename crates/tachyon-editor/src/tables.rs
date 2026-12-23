@@ -306,6 +306,169 @@ impl Editor {
         self.move_to(target, false, cx);
     }
 
+    /// Returns `(first_line, last_line, sep_line, current_col, col_count)` for the contiguous
+    /// Markdown pipe table surrounding the caret.
+    fn table_context(&self) -> Option<(usize, usize, usize, usize, usize)> {
+        if self.doc.mode() != DocMode::Markdown || self.locked {
+            return None;
+        }
+        let rope = self.doc.buffer().rope();
+        let head = self.head();
+        let line_ix = rope.byte_to_line(head);
+        let line_start = movement::home(rope, head);
+        let line_end = movement::end(rope, head);
+        let line = rope.byte_slice(line_start..line_end).to_string();
+        let row = parse_pipe_row(&line)?;
+        let rel = head.saturating_sub(line_start).min(line.len());
+        let pipes_before = line[..rel].bytes().filter(|&b| b == b'|').count();
+        let col = pipes_before.saturating_sub(1).min(row.cols.saturating_sub(1));
+
+        let total = rope.len_lines();
+        let mut first = line_ix;
+        while first > 0 {
+            let s = rope.line_to_byte(first - 1);
+            let e = movement::end(rope, s);
+            if parse_pipe_row(&rope.byte_slice(s..e).to_string()).is_none() {
+                break;
+            }
+            first -= 1;
+        }
+        let mut last = line_ix;
+        while last + 1 < total {
+            let s = rope.line_to_byte(last + 1);
+            let e = movement::end(rope, s);
+            if parse_pipe_row(&rope.byte_slice(s..e).to_string()).is_none() {
+                break;
+            }
+            last += 1;
+        }
+        let mut sep = None;
+        for idx in first..=last {
+            let s = rope.line_to_byte(idx);
+            let e = movement::end(rope, s);
+            if parse_pipe_row(&rope.byte_slice(s..e).to_string()).is_some_and(|r| r.is_separator) {
+                sep = Some(idx);
+                break;
+            }
+        }
+        Some((first, last, sep?, col, row.cols))
+    }
+
+    /// Inserts an empty row above or below the caret's row (never above the header row).
+    pub(crate) fn table_insert_row(&mut self, above: bool, cx: &mut Context<Self>) {
+        let Some((_, _, sep_ix, _, cols)) = self.table_context() else { return };
+        let rope = self.doc.buffer().rope();
+        let line_ix = rope.byte_to_line(self.head());
+        let line_start = rope.line_to_byte(line_ix);
+        let line_end = movement::end(rope, line_start);
+        let line = rope.byte_slice(line_start..line_end).to_string();
+        let indent = parse_pipe_row(&line).map_or("", |r| r.indent).to_owned();
+        let empty = make_empty_row(&indent, cols);
+        if above && line_ix > sep_ix {
+            let inserted = format!("{empty}\n");
+            let caret = line_start + indent.len() + 2;
+            self.replace_selection_with(line_start..line_start, &inserted, cx);
+            self.move_to(caret, false, cx);
+        } else {
+            let insert_ix = if line_ix < sep_ix { sep_ix } else { line_ix };
+            let at = movement::end(rope, rope.line_to_byte(insert_ix));
+            let inserted = format!("\n{empty}");
+            let caret = at + 1 + indent.len() + 2;
+            self.replace_selection_with(at..at, &inserted, cx);
+            self.move_to(caret, false, cx);
+        }
+    }
+
+    /// Deletes the caret's data row (preserving header and separator rows).
+    pub(crate) fn table_delete_row(&mut self, cx: &mut Context<Self>) {
+        let Some((_, last, sep_ix, _, _)) = self.table_context() else { return };
+        let rope = self.doc.buffer().rope();
+        let line_ix = rope.byte_to_line(self.head());
+        if line_ix <= sep_ix {
+            return;
+        }
+        let start = rope.line_to_byte(line_ix);
+        let end = movement::end(rope, start);
+        let range = if end < self.doc.len() {
+            start..end + 1
+        } else if start > 0 {
+            start - 1..end
+        } else {
+            start..end
+        };
+        let target = if line_ix == last { start.saturating_sub(1) } else { start };
+        self.replace_selection_with(range, "", cx);
+        self.move_to(target.min(self.doc.len()), false, cx);
+    }
+
+    /// Inserts an empty column before or after the caret's column across all rows of the table.
+    pub(crate) fn table_insert_column(&mut self, before: bool, cx: &mut Context<Self>) {
+        let Some((first, last, sep_ix, col, _)) = self.table_context() else { return };
+        let rope = self.doc.buffer().rope();
+        let insert_idx = if before { col } else { col + 1 };
+        let start_byte = rope.line_to_byte(first);
+        let end_byte = movement::end(rope, rope.line_to_byte(last));
+        let mut rebuilt = Vec::with_capacity(last - first + 1);
+        for idx in first..=last {
+            let s = rope.line_to_byte(idx);
+            let e = movement::end(rope, s);
+            let line = rope.byte_slice(s..e).to_string();
+            let indent_len = line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+            let indent = &line[..indent_len];
+            let body = line[indent_len..].trim_end();
+            let mut cells: Vec<&str> = body.split('|').collect();
+            if body.starts_with('|') && !cells.is_empty() {
+                cells.remove(0);
+            }
+            if body.ends_with('|') && !cells.is_empty() {
+                cells.pop();
+            }
+            let at = insert_idx.min(cells.len());
+            let new_cell = if idx == sep_ix { " --- " } else { "  " };
+            cells.insert(at, new_cell);
+            rebuilt.push(format!("{indent}|{}|", cells.join("|")));
+        }
+        let replacement = rebuilt.join("\n");
+        let saved = self.head();
+        self.replace_selection_with(start_byte..end_byte, &replacement, cx);
+        self.move_to(saved.min(self.doc.len()), false, cx);
+    }
+
+    /// Deletes the caret's column across all rows of the table (keeps at least 1 column).
+    pub(crate) fn table_delete_column(&mut self, cx: &mut Context<Self>) {
+        let Some((first, last, _, col, cols)) = self.table_context() else { return };
+        if cols <= 1 {
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let start_byte = rope.line_to_byte(first);
+        let end_byte = movement::end(rope, rope.line_to_byte(last));
+        let mut rebuilt = Vec::with_capacity(last - first + 1);
+        for idx in first..=last {
+            let s = rope.line_to_byte(idx);
+            let e = movement::end(rope, s);
+            let line = rope.byte_slice(s..e).to_string();
+            let indent_len = line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+            let indent = &line[..indent_len];
+            let body = line[indent_len..].trim_end();
+            let mut cells: Vec<&str> = body.split('|').collect();
+            if body.starts_with('|') && !cells.is_empty() {
+                cells.remove(0);
+            }
+            if body.ends_with('|') && !cells.is_empty() {
+                cells.pop();
+            }
+            if col < cells.len() {
+                cells.remove(col);
+            }
+            rebuilt.push(format!("{indent}|{}|", cells.join("|")));
+        }
+        let replacement = rebuilt.join("\n");
+        let saved = self.head();
+        self.replace_selection_with(start_byte..end_byte, &replacement, cx);
+        self.move_to(saved.min(self.doc.len()), false, cx);
+    }
+
     /// Enter inside a Markdown pipe table:
     /// - On an empty data row (`|  |  |`), deletes it and inserts a blank line to exit the table.
     /// - On a freshly typed header row (no separator below and no pipe row above), inserts the

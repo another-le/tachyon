@@ -581,6 +581,114 @@ fn format_picked_image_path(picked: &Path, doc_file: Option<&Path>) -> String {
     picked.to_string_lossy().replace('\\', "/")
 }
 
+pub(crate) fn is_image_path(path: &Path) -> bool {
+    is_candidate_image(path)
+}
+
+fn image_ext(format: gpui::ImageFormat) -> &'static str {
+    match format {
+        gpui::ImageFormat::Png => "png",
+        gpui::ImageFormat::Jpeg => "jpg",
+        gpui::ImageFormat::Webp => "webp",
+        gpui::ImageFormat::Gif => "gif",
+        gpui::ImageFormat::Svg => "svg",
+        gpui::ImageFormat::Bmp => "bmp",
+        gpui::ImageFormat::Tiff => "tiff",
+        gpui::ImageFormat::Ico => "ico",
+        gpui::ImageFormat::Pnm => "pnm",
+    }
+}
+
+fn format_markdown_image_link(path: &Path, doc_file: Option<&Path>) -> String {
+    let display = if let Some(parent) = doc_file.and_then(Path::parent)
+        && let Ok(rel) = path.strip_prefix(parent)
+    {
+        rel.to_string_lossy().replace('\\', "/")
+    } else {
+        path.to_string_lossy().replace('\\', "/")
+    };
+    if display.contains(' ') || display.contains('(') || display.contains(')') {
+        format!("![](<{display}>)")
+    } else {
+        format!("![]({display})")
+    }
+}
+
+fn save_clipboard_image_bytes(
+    bytes: &[u8],
+    ext: &str,
+    doc_file: Option<&Path>,
+) -> std::io::Result<PathBuf> {
+    let dir = match doc_file.and_then(Path::parent) {
+        Some(parent) => parent.join("assets"),
+        None => std::env::temp_dir().join("tachyon-images"),
+    };
+    std::fs::create_dir_all(&dir)?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let mut dest = dir.join(format!("image-{stamp}.{ext}"));
+    let mut seq = 1u32;
+    while dest.exists() {
+        dest = dir.join(format!("image-{stamp}-{seq}.{ext}"));
+        seq += 1;
+    }
+    std::fs::write(&dest, bytes)?;
+    Ok(dest)
+}
+
+impl Editor {
+    /// Checks the system clipboard for an image (screenshot or copied image file) and inserts a
+    /// Markdown image link at the caret. Returns `true` when an image was handled.
+    pub(crate) fn paste_clipboard_image(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.bar_open() || self.locked || self.doc.mode() != tachyon_doc::DocMode::Markdown {
+            return false;
+        }
+        let Some(item) = cx.read_from_clipboard() else { return false };
+        let doc_file = self.file.clone();
+        for entry in item.entries() {
+            match entry {
+                gpui::ClipboardEntry::Image(img) => {
+                    let ext = image_ext(img.format());
+                    match save_clipboard_image_bytes(img.bytes(), ext, doc_file.as_deref()) {
+                        Ok(dest) => {
+                            let md = format_markdown_image_link(&dest, doc_file.as_deref());
+                            self.replace_selection_with(self.selection.clone(), &md, cx);
+                            return true;
+                        }
+                        Err(err) => {
+                            self.set_notice(format!("粘贴图片失败: {err}").into(), cx);
+                            return true;
+                        }
+                    }
+                }
+                gpui::ClipboardEntry::ExternalPaths(ep) => {
+                    let imgs: Vec<PathBuf> =
+                        ep.paths().iter().filter(|p| is_image_path(p)).cloned().collect();
+                    if !imgs.is_empty() {
+                        self.insert_dropped_images(&imgs, cx);
+                        return true;
+                    }
+                }
+                gpui::ClipboardEntry::String(_) => {}
+            }
+        }
+        false
+    }
+
+    /// Inserts Markdown image links for dropped local image files at the caret.
+    pub(crate) fn insert_dropped_images(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if paths.is_empty() || self.refuse_edit(cx) {
+            return;
+        }
+        let doc_file = self.file.as_deref();
+        let snippet = paths
+            .iter()
+            .map(|p| format_markdown_image_link(p, doc_file))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.replace_selection_with(self.selection.clone(), &snippet, cx);
+    }
+}
+
 fn is_candidate_image(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())

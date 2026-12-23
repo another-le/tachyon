@@ -47,7 +47,8 @@ pub fn options() -> Options {
 pub fn to_html(markdown: &str) -> String {
     let mut html = String::with_capacity(markdown.len() * 3 / 2);
     pulldown_cmark::html::push_html(&mut html, Parser::new_ext(markdown, options()));
-    mark::html_highlights(&html)
+    let html = mark::html_highlights(&html);
+    mark::html_cjk_emphasis(&html)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -772,6 +773,7 @@ impl<'a> Builder<'a> {
         }
         autolink::autolink(&mut self.ir);
         mark::apply_highlights(&mut self.ir);
+        mark::apply_cjk_emphasis(&mut self.ir);
         Pending {
             kind: self.kind,
             content: range,

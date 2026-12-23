@@ -82,6 +82,20 @@ actions!(
         ToggleViewMode,
         CloseWindow,
         ToggleNotePin,
+        ToggleBold,
+        ToggleItalic,
+        ToggleInlineCode,
+        ToggleStrike,
+        InsertLink,
+        Heading1,
+        Heading2,
+        Heading3,
+        Heading4,
+        Heading5,
+        Heading6,
+        MoveLineUp,
+        MoveLineDown,
+        DuplicateLine,
     ]
 );
 
@@ -142,6 +156,20 @@ pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec::new("editor::ZoomReset", "重置缩放", "视图与导航", "secondary-0"),
     ShortcutSpec::new("editor::ToggleFrameStats", "帧时间性能浮层", "视图与导航", "ctrl-alt-f"),
     ShortcutSpec::new("editor::OpenPreferences", "打开设置面板", "视图与导航", "secondary-,"),
+    ShortcutSpec::new("editor::ToggleBold", "加粗", "排版", "secondary-b"),
+    ShortcutSpec::new("editor::ToggleItalic", "斜体", "排版", "secondary-i"),
+    ShortcutSpec::new("editor::ToggleInlineCode", "行内代码", "排版", "secondary-shift-k"),
+    ShortcutSpec::new("editor::ToggleStrike", "删除线", "排版", "secondary-shift-x"),
+    ShortcutSpec::new("editor::InsertLink", "插入链接", "排版", "secondary-k"),
+    ShortcutSpec::new("editor::Heading1", "一级标题", "排版", "secondary-1"),
+    ShortcutSpec::new("editor::Heading2", "二级标题", "排版", "secondary-2"),
+    ShortcutSpec::new("editor::Heading3", "三级标题", "排版", "secondary-3"),
+    ShortcutSpec::new("editor::Heading4", "四级标题", "排版", "secondary-4"),
+    ShortcutSpec::new("editor::Heading5", "五级标题", "排版", "secondary-5"),
+    ShortcutSpec::new("editor::Heading6", "六级标题", "排版", "secondary-6"),
+    ShortcutSpec::new("editor::MoveLineUp", "上移当前行", "编辑与查找", "alt-up"),
+    ShortcutSpec::new("editor::MoveLineDown", "下移当前行", "编辑与查找", "alt-down"),
+    ShortcutSpec::new("editor::DuplicateLine", "复制当前行", "编辑与查找", "secondary-shift-d"),
 ];
 
 /// Converts a recorded GPUI `Keystroke` into a `Keystroke::parse`-compatible binding string.
@@ -351,6 +379,26 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
     bind("editor::ToggleViewMode", &["ctrl-e"], |k, c| KeyBinding::new(k, ToggleViewMode, c));
     bind("editor::CloseWindow", &["secondary-w"], |k, c| KeyBinding::new(k, CloseWindow, c));
     bind("editor::ToggleNotePin", &["ctrl-shift-t"], |k, c| KeyBinding::new(k, ToggleNotePin, c));
+    bind("editor::ToggleBold", &["secondary-b"], |k, c| KeyBinding::new(k, ToggleBold, c));
+    bind("editor::ToggleItalic", &["secondary-i"], |k, c| KeyBinding::new(k, ToggleItalic, c));
+    bind("editor::ToggleInlineCode", &["secondary-shift-k"], |k, c| {
+        KeyBinding::new(k, ToggleInlineCode, c)
+    });
+    bind("editor::ToggleStrike", &["secondary-shift-x"], |k, c| {
+        KeyBinding::new(k, ToggleStrike, c)
+    });
+    bind("editor::InsertLink", &["secondary-k"], |k, c| KeyBinding::new(k, InsertLink, c));
+    bind("editor::Heading1", &["secondary-1"], |k, c| KeyBinding::new(k, Heading1, c));
+    bind("editor::Heading2", &["secondary-2"], |k, c| KeyBinding::new(k, Heading2, c));
+    bind("editor::Heading3", &["secondary-3"], |k, c| KeyBinding::new(k, Heading3, c));
+    bind("editor::Heading4", &["secondary-4"], |k, c| KeyBinding::new(k, Heading4, c));
+    bind("editor::Heading5", &["secondary-5"], |k, c| KeyBinding::new(k, Heading5, c));
+    bind("editor::Heading6", &["secondary-6"], |k, c| KeyBinding::new(k, Heading6, c));
+    bind("editor::MoveLineUp", &["alt-up"], |k, c| KeyBinding::new(k, MoveLineUp, c));
+    bind("editor::MoveLineDown", &["alt-down"], |k, c| KeyBinding::new(k, MoveLineDown, c));
+    bind("editor::DuplicateLine", &["secondary-shift-d"], |k, c| {
+        KeyBinding::new(k, DuplicateLine, c)
+    });
 
     bindings
 }
@@ -447,6 +495,9 @@ pub struct Editor {
     scroll_top_block_id: Option<BlockId>,
     /// One-shot guard for the post-paint off-screen caret recovery in `render.rs`.
     pub(crate) reveal_recovery_used: bool,
+    /// When `Some(block_index)`, the next reveal centers the caret line (or block, in read-only
+    /// view mode) vertically in the viewport (used across all mode switches).
+    pub(crate) center_on_reveal: Option<usize>,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
@@ -512,6 +563,8 @@ pub struct Editor {
     pub(crate) math_diagrams: crate::math::MathDiagrams,
     /// `Settings::mermaid` as last applied to this window (`apply_settings`).
     pub(crate) mermaid_shown: bool,
+    /// Whether the collapsible YAML frontmatter metadata card at the top of the file is expanded.
+    pub(crate) frontmatter_expanded: bool,
     /// Window-coordinate y of the bottom edge of the open find bar overlay, refreshed every
     /// frame it renders (see `render::find_bar`); `reveal_caret_at` keeps revealed content below
     /// it so the bar (which floats over the document without reflowing it) never hides the
@@ -682,6 +735,7 @@ impl Editor {
             open_menu_open: false,
             scroll_top_block_id: None,
             reveal_recovery_used: false,
+            center_on_reveal: None,
             outline: if settings.outline_open {
                 Some(crate::outline::OutlineState::new(settings.zoom))
             } else {
@@ -710,6 +764,7 @@ impl Editor {
             diagrams: Default::default(),
             math_diagrams: Default::default(),
             mermaid_shown: settings.mermaid,
+            frontmatter_expanded: false,
             find_bar_bottom: px(0.),
             caret_painted: false,
             file: None,
@@ -799,6 +854,53 @@ impl Editor {
 
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    /// Detects a leading YAML frontmatter block (`---\n...\n---`) at offset 0 purely in the view
+    /// layer (no `tachyon-md` parser changes). Returns `(byte_end, end_block_exclusive, fields)`.
+    pub(crate) fn frontmatter_info(&self) -> Option<(usize, usize, Vec<(String, String)>)> {
+        if self.doc.mode() != DocMode::Markdown {
+            return None;
+        }
+        let rope = self.doc.buffer().rope();
+        let scan_end = rope.len_bytes().min(4096);
+        let head = rope.byte_slice(0..scan_end).to_string();
+        let rest = if let Some(r) = head.strip_prefix("---\r\n") {
+            r
+        } else if let Some(r) = head.strip_prefix("---\n") {
+            r
+        } else {
+            return None;
+        };
+        let prefix_len = head.len() - rest.len();
+        let mut offset = 0usize;
+        let mut fields = Vec::new();
+        let mut closed_at = None;
+        for line in rest.split_inclusive('\n') {
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            offset += line.len();
+            if trimmed == "---" || trimmed == "..." {
+                closed_at = Some(prefix_len + offset);
+                break;
+            }
+            if let Some((k, v)) = trimmed.split_once(':') {
+                let key = k.trim();
+                let val = v.trim();
+                if !key.is_empty() && !key.starts_with('#') {
+                    fields.push((key.to_owned(), val.to_owned()));
+                }
+            }
+        }
+        let byte_end = closed_at?;
+        let end_block = self
+            .doc
+            .blocks()
+            .iter()
+            .enumerate()
+            .take_while(|(i, _)| self.doc.block_range(*i).start < byte_end)
+            .last()
+            .map_or(1, |(i, _)| i + 1);
+        Some((byte_end, end_block, fields))
     }
 
     /// Associates the editor with a file: saves go there and the current
@@ -1045,11 +1147,26 @@ impl Editor {
         }
         let start = self.doc.block_range(index).start;
         let caret = self.head() - start;
-        let leaf = parsed.ir.leaves.iter().position(|leaf| {
+        let leaves = &parsed.ir.leaves;
+        if let Some(leaf) = leaves.iter().position(|leaf| {
             leaf.contains(&caret) || (caret == leaf.end && leaf.end == parsed.len)
-        })?;
-        let range = &parsed.ir.leaves[leaf];
-        Some((leaf, start + range.start..start + range.end))
+        }) {
+            let range = &leaves[leaf];
+            return Some((leaf, start + range.start..start + range.end));
+        }
+        // Caret on a blank gap between leaves or trailing blank line inside a container:
+        // keep leaf granularity instead of expanding the entire list/quote/footnote raw.
+        for (i, pair) in leaves.windows(2).enumerate() {
+            if caret >= pair[0].end && caret < pair[1].start {
+                return Some((i, start + pair[0].start..start + pair[1].start));
+            }
+        }
+        if let Some(last) = leaves.last()
+            && caret >= last.end
+        {
+            return Some((leaves.len() - 1, start + last.start..start + parsed.len));
+        }
+        None
     }
 
     /// Picks the first installed monospace family once the window exists,
@@ -1375,6 +1492,15 @@ impl Editor {
             return false;
         }
         let viewport = self.list.viewport_bounds();
+        if self.center_on_reveal.take().is_some() {
+            let target_top = viewport.top() + (viewport.size.height - line_height) / 2.;
+            let distance = top - target_top;
+            if distance.abs() > px(1.) {
+                self.list.scroll_by(distance);
+                return true;
+            }
+            return false;
+        }
         let margin = line_height.min(viewport.size.height / 4.);
         let top_bound = if self.find.is_some() {
             viewport.top().max(self.find_bar_bottom + crate::render::OVERLAY_MARGIN)
@@ -1637,6 +1763,15 @@ impl Editor {
             self.list.scroll_to(ListOffset { item_ix: item, offset_in_item: offset });
         }
         displaced
+    }
+
+    /// Scrolls the caret's block into view and marks the next frame to center the caret vertically.
+    pub(crate) fn center_caret_in_viewport(&mut self) {
+        let Some(index) = self.doc.block_at(self.head()) else { return };
+        self.reveal = true;
+        self.reveal_recovery_used = false;
+        self.center_on_reveal = Some(index);
+        self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
     }
 
     /// Scrolls the caret's block to the top; the caret's line is brought
@@ -2401,7 +2536,12 @@ impl Editor {
             cx.read_from_clipboard().and_then(|item| item.text())
         };
         self.charge_work("clipboard", started);
-        let Some(text) = text else { return };
+        let Some(text) = text else {
+            if !self.bar_open() {
+                self.paste_clipboard_image(cx);
+            }
+            return;
+        };
         if self.bar_open() {
             return self.find_input(&text, false, cx);
         }
@@ -2463,7 +2603,9 @@ impl Editor {
         let PasteText::Reading { receiver, .. } = &paste.text else { return None };
         let Some(text) = receiver.try_recv().ok().flatten() else {
             let queued = self.pending_paste.take().map_or_else(String::new, |paste| paste.queued);
-            self.apply_queued(queued, cx);
+            if !self.paste_clipboard_image(cx) {
+                self.apply_queued(queued, cx);
+            }
             return None;
         };
         if text.len() <= tachyon_doc::UNPARSED_SPLIT_THRESHOLD {
@@ -2554,6 +2696,237 @@ impl Editor {
     }
 
     /// Closes the window, asking first if there are unsaved changes.
+    pub(crate) fn toggle_bold(&mut self, _: &ToggleBold, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_inline_wrap("**", cx);
+    }
+
+    pub(crate) fn toggle_italic(
+        &mut self,
+        _: &ToggleItalic,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_inline_wrap("*", cx);
+    }
+
+    pub(crate) fn toggle_inline_code(
+        &mut self,
+        _: &ToggleInlineCode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_inline_wrap("`", cx);
+    }
+
+    pub(crate) fn toggle_strike(
+        &mut self,
+        _: &ToggleStrike,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_inline_wrap("~~", cx);
+    }
+
+    pub(crate) fn insert_link_action(
+        &mut self,
+        _: &InsertLink,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.doc.mode() == DocMode::Markdown {
+            self.insert_link_template(cx);
+        }
+    }
+
+    pub(crate) fn heading_1(&mut self, _: &Heading1, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_heading(1, cx);
+    }
+    pub(crate) fn heading_2(&mut self, _: &Heading2, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_heading(2, cx);
+    }
+    pub(crate) fn heading_3(&mut self, _: &Heading3, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_heading(3, cx);
+    }
+    pub(crate) fn heading_4(&mut self, _: &Heading4, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_heading(4, cx);
+    }
+    pub(crate) fn heading_5(&mut self, _: &Heading5, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_heading(5, cx);
+    }
+    pub(crate) fn heading_6(&mut self, _: &Heading6, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_heading(6, cx);
+    }
+
+    pub(crate) fn move_line_up(&mut self, _: &MoveLineUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_lines(-1, cx);
+    }
+
+    pub(crate) fn move_line_down(
+        &mut self,
+        _: &MoveLineDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.move_lines(1, cx);
+    }
+
+    pub(crate) fn duplicate_line(
+        &mut self,
+        _: &DuplicateLine,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let start = movement::home(rope, self.selection.start);
+        let end_pos = if self.selection.end > self.selection.start
+            && self.selection.end == movement::home(rope, self.selection.end)
+        {
+            self.selection.end.saturating_sub(1)
+        } else {
+            self.selection.end
+        };
+        let end = movement::end(rope, end_pos);
+        let chunk = rope.byte_slice(start..end).to_string();
+        let inserted = format!("\n{chunk}");
+        let delta = inserted.len();
+        let (sel_s, sel_e) = (self.selection.start + delta, self.selection.end + delta);
+        self.replace_selection_with(end..end, &inserted, cx);
+        self.selection = sel_s..sel_e;
+        self.update_active();
+        cx.notify();
+    }
+
+    fn toggle_inline_wrap(&mut self, delim: &str, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) || self.doc.mode() != DocMode::Markdown {
+            return;
+        }
+        let d = delim.len();
+        let sel = self.selection.clone();
+        let doc_len = self.doc.len();
+        if sel.is_empty() {
+            let inserted = format!("{delim}{delim}");
+            let caret = sel.start + d;
+            self.replace_selection_with(sel, &inserted, cx);
+            self.move_to(caret, false, cx);
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let selected = self.selected_text();
+        let surrounded = sel.start >= d
+            && sel.end + d <= doc_len
+            && rope.byte_slice(sel.start - d..sel.start).to_string() == delim
+            && rope.byte_slice(sel.end..sel.end + d).to_string() == delim;
+        if surrounded {
+            let outer = (sel.start - d)..(sel.end + d);
+            let new_start = sel.start - d;
+            let new_end = new_start + selected.len();
+            self.replace_selection_with(outer, &selected, cx);
+            self.selection = new_start..new_end;
+            self.update_active();
+            cx.notify();
+        } else if selected.len() >= d * 2
+            && selected.starts_with(delim)
+            && selected.ends_with(delim)
+        {
+            let inner = selected[d..selected.len() - d].to_owned();
+            let new_end = sel.start + inner.len();
+            self.replace_selection_with(sel.clone(), &inner, cx);
+            self.selection = sel.start..new_end;
+            self.update_active();
+            cx.notify();
+        } else {
+            let wrapped = format!("{delim}{selected}{delim}");
+            let new_start = sel.start + d;
+            let new_end = new_start + selected.len();
+            self.replace_selection_with(sel, &wrapped, cx);
+            self.selection = new_start..new_end;
+            self.update_active();
+            cx.notify();
+        }
+    }
+
+    fn toggle_heading(&mut self, level: usize, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) || self.doc.mode() != DocMode::Markdown {
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let head = self.head();
+        let start = movement::home(rope, head);
+        let end = movement::end(rope, head);
+        let line = rope.byte_slice(start..end).to_string();
+        let hashes = line.bytes().take_while(|&b| b == b'#').count();
+        let has_heading = (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ');
+        let rest = if has_heading { &line[hashes + 1..] } else { &line };
+        let new_line = if has_heading && hashes == level {
+            rest.to_owned()
+        } else {
+            format!("{} {rest}", "#".repeat(level))
+        };
+        let delta = new_line.len() as isize - line.len() as isize;
+        let new_caret = (head as isize + delta).max(start as isize) as usize;
+        self.replace_selection_with(start..end, &new_line, cx);
+        self.move_to(new_caret.min(self.doc.len()), false, cx);
+    }
+
+    fn move_lines(&mut self, dir: isize, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let total = rope.len_lines();
+        let first_line = rope.byte_to_line(self.selection.start);
+        let end_pos = if self.selection.end > self.selection.start
+            && self.selection.end == movement::home(rope, self.selection.end)
+        {
+            self.selection.end.saturating_sub(1)
+        } else {
+            self.selection.end
+        };
+        let last_line = rope.byte_to_line(end_pos);
+        let sel_s = self.selection.start;
+        let sel_e = self.selection.end;
+        if dir < 0 {
+            if first_line == 0 {
+                return;
+            }
+            let prev_start = rope.line_to_byte(first_line - 1);
+            let prev_end = movement::end(rope, prev_start);
+            let block_start = rope.line_to_byte(first_line);
+            let block_end = movement::end(rope, rope.line_to_byte(last_line));
+            let prev = rope.byte_slice(prev_start..prev_end).to_string();
+            let block = rope.byte_slice(block_start..block_end).to_string();
+            let replacement = format!("{block}\n{prev}");
+            let shift = prev.len() + 1;
+            self.replace_selection_with(prev_start..block_end, &replacement, cx);
+            self.selection = sel_s.saturating_sub(shift)..sel_e.saturating_sub(shift);
+            self.update_active();
+            cx.notify();
+        } else {
+            if last_line + 1 >= total {
+                return;
+            }
+            let block_start = rope.line_to_byte(first_line);
+            let block_end = movement::end(rope, rope.line_to_byte(last_line));
+            let next_start = rope.line_to_byte(last_line + 1);
+            let next_end = movement::end(rope, next_start);
+            if next_start == self.doc.len() {
+                return;
+            }
+            let block = rope.byte_slice(block_start..block_end).to_string();
+            let next = rope.byte_slice(next_start..next_end).to_string();
+            let replacement = format!("{next}\n{block}");
+            let shift = next.len() + 1;
+            self.replace_selection_with(block_start..next_end, &replacement, cx);
+            let len = self.doc.len();
+            self.selection = (sel_s + shift).min(len)..(sel_e + shift).min(len);
+            self.update_active();
+            cx.notify();
+        }
+    }
+
     pub(crate) fn close_window(
         &mut self,
         _: &CloseWindow,
@@ -2696,6 +3069,7 @@ impl Editor {
             self.notice = None;
         }
         self.update_active();
+        self.center_caret_in_viewport();
         if self.is_note() {
             crate::notes::notify_notes_changed(cx);
         }
@@ -2768,7 +3142,7 @@ impl Editor {
         self.update_active();
         self.reparse(0, cx);
         self.move_to(caret, false, cx);
-        self.scroll_to_caret();
+        self.center_caret_in_viewport();
     }
 
     /// After a save under a new name: switches the document's mode if the new extension calls
