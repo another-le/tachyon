@@ -394,7 +394,7 @@ pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
     Some(read_clipboard_html)
 }
 
-pub fn clipboard_image_reader() -> Option<fn() -> Option<(&'static str, Vec<u8>)>> {
+pub fn clipboard_image_reader() -> Option<crate::ClipboardImageReaderFn> {
     Some(read_clipboard_image)
 }
 

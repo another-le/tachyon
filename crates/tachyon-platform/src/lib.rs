@@ -65,9 +65,12 @@ pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
     imp::clipboard_html_reader()
 }
 
+/// Reads a preferred compressed image format (`ext`, `bytes`) from the OS clipboard.
+pub type ClipboardImageReaderFn = fn() -> Option<(&'static str, Vec<u8>)>;
+
 /// A function that reads a preferred compressed image format (such as `PNG`, `WEBP`, `JPEG`,
 /// `GIF`, or `SVG`) from the OS clipboard, before falling back to GPUI's `CF_DIB`-first read.
-pub fn clipboard_image_reader() -> Option<fn() -> Option<(&'static str, Vec<u8>)>> {
+pub fn clipboard_image_reader() -> Option<ClipboardImageReaderFn> {
     imp::clipboard_image_reader()
 }
 
