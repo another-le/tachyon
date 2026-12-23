@@ -528,6 +528,9 @@ pub struct Editor {
     pub(crate) saved_history_position: u64,
     /// The file's modification time and size as last read or written (see `disk`).
     pub(crate) disk_stamp: Option<crate::disk::DiskStamp>,
+    /// Cached local-time string of the latest save/load timestamp (e.g. `15:02:18`, `12-22 17:49`)
+    /// shown in the bottom-left corner badge; recomputed only on load/reload/save, never per frame.
+    pub(crate) last_saved_time: Option<SharedString>,
     /// The file changed on disk while the document had unsaved changes: Save asks first.
     pub(crate) disk_changed: bool,
     /// Persistent top banner when an external change is detected in `Prompt` mode (or while
@@ -712,6 +715,7 @@ impl Editor {
             file: None,
             saved_history_position: 0,
             disk_stamp: None,
+            last_saved_time: None,
             disk_changed: false,
             disk_banner: None,
             disk_banner_dismissed: None,
@@ -802,6 +806,7 @@ impl Editor {
     pub fn set_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         crate::picker::RecentFiles::note(&path, cx);
         self.disk_stamp = crate::disk::DiskStamp::of(&path);
+        self.update_last_saved_from_stamp(self.disk_stamp, false);
         self.disk_changed = false;
         self.disk_banner = None;
         self.disk_banner_dismissed = None;
@@ -880,6 +885,29 @@ impl Editor {
         }
         if let Some(open) = cx.try_global::<OpenPaths>().map(|o| o.0.clone()) {
             open(vec![path], cx);
+        }
+    }
+
+    /// Updates the cached bottom-left save-time label from a file's `DiskStamp`, optionally
+    /// falling back to `SystemTime::now()` after a write if the filesystem exposes no mtime.
+    pub(crate) fn update_last_saved_from_stamp(
+        &mut self,
+        stamp: Option<crate::disk::DiskStamp>,
+        fallback_now: bool,
+    ) {
+        let time = stamp
+            .and_then(|s| s.modified)
+            .or_else(|| fallback_now.then(std::time::SystemTime::now));
+        self.last_saved_time =
+            time.map(|t| SharedString::from(format_saved_time(t, chrono::Local::now())));
+    }
+
+    /// Label shown in the bottom-left last-saved badge.
+    pub(crate) fn last_saved_badge_label(&self) -> String {
+        match (self.last_saved_time.as_deref(), self.is_modified()) {
+            (Some(t), false) => format!("已保存 {t}"),
+            (Some(t), true) => format!("上次保存 {t} \u{00b7} 未保存"),
+            (None, _) => "未保存".to_owned(),
         }
     }
 
@@ -2935,6 +2963,7 @@ impl Editor {
                     Ok(Some(stamp)) => {
                         editor.settings_saved(&path, cx);
                         editor.disk_stamp = stamp;
+                        editor.update_last_saved_from_stamp(stamp, true);
                         editor.disk_changed = false;
                         editor.disk_banner = None;
                         editor.disk_banner_dismissed = None;
@@ -3002,6 +3031,7 @@ impl Editor {
                 Ok(Some(stamp)) => {
                     editor.settings_saved(&path, cx);
                     editor.disk_stamp = stamp;
+                    editor.update_last_saved_from_stamp(stamp, true);
                     editor.disk_changed = false;
                     editor.disk_banner = None;
                     editor.disk_banner_dismissed = None;
@@ -3699,6 +3729,25 @@ pub(crate) fn map_drawn(drawn: &Range<usize>, old: &Range<usize>, new_len: usize
 pub(crate) fn banner_timeout(cx: &App) -> Duration {
     let secs = cx.try_global::<crate::Settings>().map_or(10, |s| s.banner_timeout_secs);
     Duration::from_secs(secs.clamp(1, 60))
+}
+
+/// Formats a file's last-saved timestamp relative to `now` in local time:
+/// - same day: `HH:MM:SS`
+/// - same year: `MM-DD HH:MM`
+/// - different year: `YYYY-MM-DD HH:MM`
+pub(crate) fn format_saved_time(
+    saved: std::time::SystemTime,
+    now: chrono::DateTime<chrono::Local>,
+) -> String {
+    use chrono::Datelike as _;
+    let dt: chrono::DateTime<chrono::Local> = saved.into();
+    if dt.date_naive() == now.date_naive() {
+        dt.format("%H:%M:%S").to_string()
+    } else if dt.year() == now.year() {
+        dt.format("%m-%d %H:%M").to_string()
+    } else {
+        dt.format("%Y-%m-%d %H:%M").to_string()
+    }
 }
 
 /// The name Save As offers for a document that has no file yet: `untitled.md` for Markdown,

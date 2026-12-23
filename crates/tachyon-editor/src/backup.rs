@@ -141,6 +141,7 @@ impl Editor {
         self.disk_changed = restored.file.is_some() && restored.stamp.is_none();
         self.file = restored.file;
         self.disk_stamp = restored.stamp;
+        self.update_last_saved_from_stamp(restored.stamp, false);
         // A restored backup is never "saved": force `is_modified` regardless of the fresh
         // buffer's own history position (`u64::MAX` is never a real position - see
         // `tachyon_text::Buffer::history_position` - so this can never accidentally match).

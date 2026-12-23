@@ -228,6 +228,7 @@ impl Editor {
                     editor.set_note_plain(true, cx);
                 }
                 editor.disk_stamp = Some(current);
+                editor.update_last_saved_from_stamp(Some(current), false);
                 editor.disk_changed = false;
                 editor.disk_banner = None;
                 editor.disk_banner_dismissed = None;
@@ -266,6 +267,7 @@ impl Editor {
                 }
                 editor.saved_history_position = editor.doc.buffer().history_position();
                 editor.disk_stamp = stamp;
+                editor.update_last_saved_from_stamp(stamp, false);
                 editor.disk_changed = false;
                 editor.disk_banner = None;
                 editor.disk_banner_dismissed = None;

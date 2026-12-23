@@ -542,44 +542,66 @@ impl Editor {
         )
     }
 
-    /// Bottom-left floating button to open the outline sidebar when closed. Absent in sticky notes.
+    /// Bottom-left floating chrome: outline sidebar toggle (when closed) and the latest save-time
+    /// badge. Absent in sticky notes.
     pub(crate) fn corner_toolbar(
         &self,
         sidebar_width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.is_note() || self.outline.is_some() {
+        if self.is_note() {
             return None;
         }
         let theme = &self.theme;
         let hover_bg = theme.surface.code;
         let hover_fg = theme.text.primary;
-        let editor_outline = cx.entity();
-        Some(
+        let mut bar = div()
+            .id("bottom-left-bar")
+            .absolute()
+            .bottom_3()
+            .left(sidebar_width + px(12.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2();
+        if self.outline.is_none() {
+            let editor_outline = cx.entity();
+            bar = bar.child(
+                div()
+                    .id("outline-open-button")
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.radius_small)
+                    .bg(theme.surface.raised)
+                    .border_1()
+                    .border_color(theme.border.control)
+                    .text_size(px(12.))
+                    .text_color(theme.text.muted)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                    .child("\u{2630}")
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        editor_outline.update(cx, |editor, cx| {
+                            editor.toggle_outline(&crate::editor::ToggleOutline, window, cx);
+                        });
+                    }),
+            );
+        }
+        bar = bar.child(
             div()
-                .id("outline-open-button")
-                .absolute()
-                .bottom_3()
-                .left(sidebar_width + px(12.))
+                .id("last-saved-badge")
                 .px_2()
                 .py_1()
                 .rounded(theme.radius_small)
                 .bg(theme.surface.raised)
                 .border_1()
-                .border_color(theme.border.control)
-                .text_size(px(12.))
+                .border_color(theme.border.subtle)
+                .text_size(px(11.))
                 .text_color(theme.text.muted)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child("\u{2630}")
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    editor_outline.update(cx, |editor, cx| {
-                        editor.toggle_outline(&crate::editor::ToggleOutline, window, cx);
-                    });
-                })
-                .into_any_element(),
-        )
+                .child(self.last_saved_badge_label()),
+        );
+        Some(bar.into_any_element())
     }
 
     /// Renders the centered Chinese 6-module Settings modal when open.

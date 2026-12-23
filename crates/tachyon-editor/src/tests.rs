@@ -4685,3 +4685,47 @@ fn blockquote_inside_list_renders_under_list_indent(cx: &mut TestAppContext) {
         assert!(quote_pos > sub_pos, "blockquote line follows sub-paragraph");
     });
 }
+
+#[test]
+fn format_saved_time_uses_time_month_or_year_relative_to_now() {
+    use chrono::TimeZone as _;
+    let now = chrono::Local.with_ymd_and_hms(2026, 12, 23, 15, 5, 0).single().expect("now");
+    let same_day: std::time::SystemTime =
+        chrono::Local.with_ymd_and_hms(2026, 12, 23, 9, 4, 18).single().expect("same day").into();
+    let same_year: std::time::SystemTime =
+        chrono::Local.with_ymd_and_hms(2026, 11, 2, 17, 49, 0).single().expect("same year").into();
+    let prev_year: std::time::SystemTime =
+        chrono::Local.with_ymd_and_hms(2025, 12, 31, 23, 59, 0).single().expect("prev year").into();
+
+    assert_eq!(super::editor::format_saved_time(same_day, now), "09:04:18");
+    assert_eq!(super::editor::format_saved_time(same_year, now), "11-02 17:49");
+    assert_eq!(super::editor::format_saved_time(prev_year, now), "2025-12-31 23:59");
+}
+
+#[gpui::test]
+fn last_saved_badge_updates_on_load_edit_and_auto_save(cx: &mut TestAppContext) {
+    let dir = backup_dir("last-saved-badge");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("doc.md");
+    std::fs::write(&path, "# Hello\n").expect("seed file");
+
+    let (editor, cx) = open("# Hello\n", cx);
+    assert_eq!(editor.read_with(cx, |e, _| e.last_saved_badge_label()), "未保存");
+
+    editor.update(cx, |e, cx| e.set_file(path.clone(), cx));
+    let loaded = editor.read_with(cx, |e, _| e.last_saved_badge_label());
+    assert!(loaded.starts_with("已保存 "), "expected saved label after load, got {loaded}");
+
+    cx.simulate_input("!");
+    let dirty = editor.read_with(cx, |e, _| e.last_saved_badge_label());
+    assert!(
+        dirty.starts_with("上次保存 ") && dirty.ends_with("未保存"),
+        "expected dirty label after edit, got {dirty}"
+    );
+
+    cx.executor().advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    let saved =
+        editor.read_with(cx, |e, _| (e.last_saved_time.is_some(), e.last_saved_badge_label()));
+    assert!(saved.0 && saved.1.starts_with("已保存 "), "expected saved after auto-save: {saved:?}");
+}

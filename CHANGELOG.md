@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added a bottom-left last-saved timestamp badge (next to the outline toggle button, and kept
+  visible while the outline sidebar is open) showing `已保存 HH:MM:SS` / `上次保存 ... · 未保存` /
+  `未保存` (switching to `MM-DD HH:MM` or `YYYY-MM-DD HH:MM` for older files). Updated only on
+  load, reload, and save (including auto-save), never per frame.
 - Improved LaTeX math compatibility across complex documents: renders `$$...$$` display math inside
   blockquotes (even immediately after a text line), strips `%` comments / `\notag` / `\label` /
   `\\[2ex]` row-height args, maps MathJax aliases (`\infin`, `\exist`, `\grad`, `\degree`,
