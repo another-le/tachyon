@@ -139,7 +139,7 @@ fn strip_delimiter_pairs(
     for run in old_runs {
         let start = shift_offset(run.range.start, &removed);
         let end = shift_offset(run.range.end, &removed);
-        if start < end {
+        if start < end || (run.range.is_empty() && run.style.contains(Style::IMAGE)) {
             new_runs.push(StyleRun { range: start..end, style: run.style });
         }
     }

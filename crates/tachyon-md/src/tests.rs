@@ -385,3 +385,18 @@ fn preserved_soft_breaks_do_not_change_block_boundaries() {
     };
     assert_eq!(key(SoftBreaks::Space), key(SoftBreaks::Line));
 }
+
+#[test]
+fn empty_alt_image_keeps_image_style_run() {
+    let blocks = parse("![](pictures/demo.png)", &DefTable::default(), SoftBreaks::Space);
+    let ir = &blocks[0].ir;
+    assert_eq!(ir.links.len(), 1);
+    assert_eq!(ir.links[0].dest, "pictures/demo.png");
+    assert_eq!(ir.links[0].visible, 0..0);
+    assert!(ir.runs.iter().any(|r| r.style.contains(Style::IMAGE) && r.range == (0..0)));
+
+    let marked = parse("==hi== ![](pictures/demo.png)", &DefTable::default(), SoftBreaks::Space);
+    let ir2 = &marked[0].ir;
+    let img_link = ir2.links.iter().find(|l| l.dest == "pictures/demo.png").expect("img link");
+    assert!(ir2.runs.iter().any(|r| r.style.contains(Style::IMAGE) && r.range == img_link.visible));
+}

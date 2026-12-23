@@ -1132,10 +1132,20 @@ impl<'a> Builder<'a> {
             TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
                 self.styles.pop();
             }
-            TagEnd::Link | TagEnd::Image => {
+            TagEnd::Link => {
                 self.styles.pop();
                 if let Some((start, dest)) = self.links.pop() {
                     let end = self.ir.text.len();
+                    self.ir.links.push(LinkSpan { visible: start..end, dest });
+                }
+            }
+            TagEnd::Image => {
+                self.styles.pop();
+                if let Some((start, dest)) = self.links.pop() {
+                    let end = self.ir.text.len();
+                    if start == end {
+                        self.ir.runs.push(StyleRun { range: start..end, style: Style::IMAGE });
+                    }
                     self.ir.links.push(LinkSpan { visible: start..end, dest });
                 }
             }

@@ -65,6 +65,12 @@ pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
     imp::clipboard_html_reader()
 }
 
+/// A function that reads a preferred compressed image format (such as `PNG`, `WEBP`, `JPEG`,
+/// `GIF`, or `SVG`) from the OS clipboard, before falling back to GPUI's `CF_DIB`-first read.
+pub fn clipboard_image_reader() -> Option<fn() -> Option<(&'static str, Vec<u8>)>> {
+    imp::clipboard_image_reader()
+}
+
 /// Puts `html` on the clipboard as rich text, with `text` as its plain-text form, for `window`'s
 /// process (Windows: the `HTML Format` and `CF_UNICODETEXT` formats). Returns whether it did;
 /// `false` where rich text is not supported yet (Linux and macOS: GPUI's clipboard is text only).

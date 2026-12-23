@@ -600,6 +600,11 @@ fn image_ext(format: gpui::ImageFormat) -> &'static str {
 }
 
 fn format_markdown_image_link(path: &Path, doc_file: Option<&Path>) -> String {
+    let alt = path
+        .file_stem()
+        .or_else(|| path.file_name())
+        .map(|s| s.to_string_lossy().replace(['[', ']'], ""))
+        .unwrap_or_default();
     let display = if let Some(parent) = doc_file.and_then(Path::parent)
         && let Ok(rel) = path.strip_prefix(parent)
     {
@@ -608,11 +613,17 @@ fn format_markdown_image_link(path: &Path, doc_file: Option<&Path>) -> String {
         path.to_string_lossy().replace('\\', "/")
     };
     if display.contains(' ') || display.contains('(') || display.contains(')') {
-        format!("![](<{display}>)")
+        format!("![{alt}](<{display}>)")
     } else {
-        format!("![]({display})")
+        format!("![{alt}]({display})")
     }
 }
+
+/// Reads a preferred compressed image format (such as `PNG`, `WEBP`, `JPEG`, `GIF`, or `SVG`)
+/// from the OS clipboard, before falling back to GPUI's `CF_DIB`-first `read_from_clipboard`.
+pub struct ImageClipboardReader(pub fn() -> Option<(&'static str, Vec<u8>)>);
+
+impl gpui::Global for ImageClipboardReader {}
 
 fn save_clipboard_image_bytes(
     bytes: &[u8],
@@ -620,7 +631,7 @@ fn save_clipboard_image_bytes(
     doc_file: Option<&Path>,
 ) -> std::io::Result<PathBuf> {
     let dir = match doc_file.and_then(Path::parent) {
-        Some(parent) => parent.join("assets"),
+        Some(parent) => parent.join("pictures"),
         None => std::env::temp_dir().join("tachyon-images"),
     };
     std::fs::create_dir_all(&dir)?;
@@ -635,23 +646,229 @@ fn save_clipboard_image_bytes(
     Ok(dest)
 }
 
+fn read_u16_le(data: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(data.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn read_u32_le(data: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(data.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn read_i32_le(data: &[u8], off: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(data.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn extract_masked_channel(pixel: u32, mask: u32) -> u8 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let max = mask >> shift;
+    if max == 0 {
+        return 0;
+    }
+    let raw = (pixel & mask) >> shift;
+    ((u64::from(raw) * 255 + u64::from(max) / 2) / u64::from(max)) as u8
+}
+
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for part in parts {
+        for &byte in *part {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    const MOD_ADLER: u32 = 65_521;
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in data {
+        a = (a + u32::from(byte)) % MOD_ADLER;
+        b = (b + a) % MOD_ADLER;
+    }
+    (b << 16) | a
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(tag);
+    out.extend_from_slice(data);
+    let crc = crc32(&[tag, data]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// Lossless pure-Rust converter from standard uncompressed 24-bit/32-bit BMP (`BI_RGB` /
+/// `BI_BITFIELDS`) to PNG using zlib stored blocks, avoiding extra crates or `Cargo.lock` churn.
+fn bmp_to_png(bmp: &[u8]) -> Option<Vec<u8>> {
+    if bmp.len() < 54 || &bmp[..2] != b"BM" {
+        return None;
+    }
+    let pixel_offset = read_u32_le(bmp, 10)? as usize;
+    let dib_size = read_u32_le(bmp, 14)? as usize;
+    if dib_size < 40 || pixel_offset >= bmp.len() {
+        return None;
+    }
+    let width_signed = read_i32_le(bmp, 18)?;
+    let height_signed = read_i32_le(bmp, 22)?;
+    if width_signed <= 0 || height_signed == 0 {
+        return None;
+    }
+    let width = width_signed as usize;
+    let top_down = height_signed < 0;
+    let height = height_signed.unsigned_abs() as usize;
+    if width > 16_384 || height > 16_384 || width.checked_mul(height)? > 64_000_000 {
+        return None;
+    }
+    let planes = read_u16_le(bmp, 26)?;
+    let bpp = read_u16_le(bmp, 28)?;
+    let compression = read_u32_le(bmp, 30)?;
+    if planes != 1 {
+        return None;
+    }
+    let (r_mask, g_mask, b_mask, a_mask) = if compression == 3 && bpp == 32 && bmp.len() >= 66 {
+        let rm = read_u32_le(bmp, 54)?;
+        let gm = read_u32_le(bmp, 58)?;
+        let bm = read_u32_le(bmp, 62)?;
+        let am = if dib_size >= 56 && bmp.len() >= 70 { read_u32_le(bmp, 66)? } else { 0 };
+        (rm, gm, bm, am)
+    } else if compression == 0 && bpp == 32 {
+        let am = if dib_size >= 56 && bmp.len() >= 70 { read_u32_le(bmp, 66)? } else { 0 };
+        (0x00ff_0000, 0x0000_ff00, 0x0000_00ff, am)
+    } else if compression == 0 && bpp == 24 {
+        (0, 0, 0, 0)
+    } else {
+        return None;
+    };
+
+    let bytes_per_px = (bpp / 8) as usize;
+    let row_data = width.checked_mul(bytes_per_px)?;
+    let row_stride = row_data.checked_add(3)? & !3;
+
+    // Many Windows `CF_DIB` 32-bit bitmaps leave the alpha byte 0 on every pixel; only emit RGBA
+    // when an alpha mask is declared and at least one pixel actually has non-zero alpha.
+    let mut use_alpha = false;
+    if bpp == 32 && a_mask != 0 {
+        'scan: for y in 0..height {
+            let row_start = pixel_offset.checked_add(y.checked_mul(row_stride)?)?;
+            let row = bmp.get(row_start..row_start.checked_add(row_data)?)?;
+            for px_bytes in row.chunks_exact(4) {
+                let p = u32::from_le_bytes([px_bytes[0], px_bytes[1], px_bytes[2], px_bytes[3]]);
+                if extract_masked_channel(p, a_mask) != 0 {
+                    use_alpha = true;
+                    break 'scan;
+                }
+            }
+        }
+    }
+
+    let out_bpp = if use_alpha { 4 } else { 3 };
+    let color_type = if use_alpha { 6u8 } else { 2u8 };
+    let raw_row_len = 1usize.checked_add(width.checked_mul(out_bpp)?)?;
+    let mut raw = Vec::with_capacity(raw_row_len.checked_mul(height)?);
+    for y in 0..height {
+        let src_y = if top_down { y } else { height - 1 - y };
+        let row_start = pixel_offset.checked_add(src_y.checked_mul(row_stride)?)?;
+        let row = bmp.get(row_start..row_start.checked_add(row_data)?)?;
+        raw.push(0); // PNG filter type: None
+        if bpp == 24 {
+            for px_bytes in row.chunks_exact(3) {
+                raw.extend_from_slice(&[px_bytes[2], px_bytes[1], px_bytes[0]]);
+            }
+        } else {
+            for px_bytes in row.chunks_exact(4) {
+                let p = u32::from_le_bytes([px_bytes[0], px_bytes[1], px_bytes[2], px_bytes[3]]);
+                raw.push(extract_masked_channel(p, r_mask));
+                raw.push(extract_masked_channel(p, g_mask));
+                raw.push(extract_masked_channel(p, b_mask));
+                if use_alpha {
+                    raw.push(extract_masked_channel(p, a_mask));
+                }
+            }
+        }
+    }
+
+    // Wrap raw scanlines in a valid zlib stream using uncompressed DEFLATE stored blocks.
+    let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65_535 + 1) * 5 + 6);
+    zlib.extend_from_slice(&[0x78, 0x01]);
+    let chunks: Vec<&[u8]> =
+        if raw.is_empty() { vec![&[][..]] } else { raw.chunks(65_535).collect() };
+    for (i, chunk) in chunks.iter().enumerate() {
+        let last = u8::from(i + 1 == chunks.len());
+        let len = chunk.len() as u16;
+        zlib.push(last);
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(chunk);
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&(width as u32).to_be_bytes());
+    ihdr[4..8].copy_from_slice(&(height as u32).to_be_bytes());
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = color_type;
+    let mut out = Vec::with_capacity(zlib.len() + 64);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    write_png_chunk(&mut out, b"IHDR", &ihdr);
+    write_png_chunk(&mut out, b"IDAT", &zlib);
+    write_png_chunk(&mut out, b"IEND", &[]);
+    Some(out)
+}
+
 impl Editor {
+    fn insert_saved_image(&mut self, dest: &Path, cx: &mut Context<Self>) {
+        let doc_file = self.file.clone();
+        if let Some(slot) = self.image_slot_at_caret() {
+            let formatted = format_picked_image_path(dest, doc_file.as_deref());
+            self.apply_image_path_in_slot(&slot, &formatted, false, cx);
+            return;
+        }
+        let md = format_markdown_image_link(dest, doc_file.as_deref());
+        self.replace_selection_with(self.selection.clone(), &md, cx);
+    }
+
     /// Checks the system clipboard for an image (screenshot or copied image file) and inserts a
     /// Markdown image link at the caret. Returns `true` when an image was handled.
     pub(crate) fn paste_clipboard_image(&mut self, cx: &mut Context<Self>) -> bool {
         if self.bar_open() || self.locked || self.doc.mode() != tachyon_doc::DocMode::Markdown {
             return false;
         }
-        let Some(item) = cx.read_from_clipboard() else { return false };
         let doc_file = self.file.clone();
+        if let Some(read_image) = cx.try_global::<ImageClipboardReader>().map(|r| r.0)
+            && let Some((ext, bytes)) = read_image()
+        {
+            match save_clipboard_image_bytes(&bytes, ext, doc_file.as_deref()) {
+                Ok(dest) => {
+                    self.insert_saved_image(&dest, cx);
+                    return true;
+                }
+                Err(err) => {
+                    self.set_notice(format!("粘贴图片失败: {err}").into(), cx);
+                    return true;
+                }
+            }
+        }
+        let Some(item) = cx.read_from_clipboard() else { return false };
         for entry in item.entries() {
             match entry {
                 gpui::ClipboardEntry::Image(img) => {
-                    let ext = image_ext(img.format());
-                    match save_clipboard_image_bytes(img.bytes(), ext, doc_file.as_deref()) {
+                    let converted = (img.format() == gpui::ImageFormat::Bmp)
+                        .then(|| bmp_to_png(img.bytes()))
+                        .flatten();
+                    let (ext, bytes): (&str, &[u8]) = match converted.as_deref() {
+                        Some(png) => ("png", png),
+                        None => (image_ext(img.format()), img.bytes()),
+                    };
+                    match save_clipboard_image_bytes(bytes, ext, doc_file.as_deref()) {
                         Ok(dest) => {
-                            let md = format_markdown_image_link(&dest, doc_file.as_deref());
-                            self.replace_selection_with(self.selection.clone(), &md, cx);
+                            self.insert_saved_image(&dest, cx);
                             return true;
                         }
                         Err(err) => {
@@ -677,6 +894,13 @@ impl Editor {
     /// Inserts Markdown image links for dropped local image files at the caret.
     pub(crate) fn insert_dropped_images(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         if paths.is_empty() || self.refuse_edit(cx) {
+            return;
+        }
+        if paths.len() == 1
+            && let Some(slot) = self.image_slot_at_caret()
+        {
+            let formatted = format_picked_image_path(&paths[0], self.file.as_deref());
+            self.apply_image_path_in_slot(&slot, &formatted, false, cx);
             return;
         }
         let doc_file = self.file.as_deref();
@@ -765,5 +989,43 @@ mod tests {
         assert_eq!(ImageAlign::from_dest("a.png#center"), ImageAlign::Center);
         assert_eq!(ImageAlign::from_dest("a.png#right"), ImageAlign::Right);
         assert_eq!(strip_align_fragment("a.png#center"), "a.png");
+    }
+
+    #[test]
+    fn converts_uncompressed_bmp_to_valid_png_and_saves_in_pictures() {
+        // Minimal 2x2 24-bit BI_RGB BMP (stride = 8 bytes per row, 16 bytes pixel data).
+        let mut bmp = Vec::with_capacity(54 + 16);
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&(70u32).to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 4]);
+        bmp.extend_from_slice(&(54u32).to_le_bytes());
+        bmp.extend_from_slice(&(40u32).to_le_bytes());
+        bmp.extend_from_slice(&(2i32).to_le_bytes());
+        bmp.extend_from_slice(&(2i32).to_le_bytes());
+        bmp.extend_from_slice(&(1u16).to_le_bytes());
+        bmp.extend_from_slice(&(24u16).to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 24]);
+        bmp.extend_from_slice(&[0, 0, 255, 0, 255, 0, 0, 0]);
+        bmp.extend_from_slice(&[255, 0, 0, 255, 255, 255, 0, 0]);
+
+        let png = bmp_to_png(&bmp).expect("valid png");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes([png[16], png[17], png[18], png[19]]), 2);
+        assert_eq!(u32::from_be_bytes([png[20], png[21], png[22], png[23]]), 2);
+        assert_eq!(png[25], 2); // RGB
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+
+        let dir = std::env::temp_dir().join(format!("tachyon-media-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let doc = dir.join("note.md");
+        let saved = save_clipboard_image_bytes(&png, "png", Some(&doc)).expect("saved");
+        assert!(saved.starts_with(dir.join("pictures")), "expected pictures/: {saved:?}");
+        assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
+        let md = format_markdown_image_link(&saved, Some(&doc));
+        let stem = saved.file_stem().and_then(|s| s.to_str()).expect("stem");
+        assert_eq!(md, format!("![{stem}](pictures/{stem}.png)"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

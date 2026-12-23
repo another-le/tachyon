@@ -3333,8 +3333,9 @@ impl Editor {
             .filter(|link| {
                 ir.runs.iter().any(|run| {
                     run.style.contains(tachyon_md::Style::IMAGE)
-                        && run.range.start <= link.visible.start
-                        && link.visible.start < run.range.end
+                        && ((run.range.start <= link.visible.start
+                            && link.visible.start < run.range.end)
+                            || (link.visible.is_empty() && run.range == link.visible))
                 })
             })
             .filter_map(|link| {

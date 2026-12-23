@@ -394,6 +394,10 @@ pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
     Some(read_clipboard_html)
 }
 
+pub fn clipboard_image_reader() -> Option<fn() -> Option<(&'static str, Vec<u8>)>> {
+    Some(read_clipboard_image)
+}
+
 /// `CF_UNICODETEXT`: Windows provides it for any text on the clipboard, converting from the ANSI
 /// formats if needed.
 const CF_UNICODETEXT: u32 = 13;
@@ -619,6 +623,80 @@ fn read_clipboard_html() -> Option<String> {
     // SAFETY: balances the GlobalLock above; `slice` is not used after this.
     unsafe { GlobalUnlock(handle) };
     extract_cf_html_fragment(&raw)
+}
+
+/// Reads a preferred compressed image format (`PNG`, `WEBP`, `JPEG`, `GIF`, `SVG`) from the
+/// Windows clipboard so screenshots are saved directly as compact PNGs instead of GPUI's
+/// `CF_DIB`-first uncompressed BMP conversion.
+fn read_clipboard_image() -> Option<(&'static str, Vec<u8>)> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: only constructed after OpenClipboard succeeded on this thread.
+            unsafe { CloseClipboard() };
+        }
+    }
+
+    const FORMATS: [(&str, &str); 8] = [
+        ("PNG", "png"),
+        ("image/png", "png"),
+        ("image/webp", "webp"),
+        ("JPEG", "jpg"),
+        ("image/jpeg", "jpg"),
+        ("GIF", "gif"),
+        ("image/gif", "gif"),
+        ("image/svg+xml", "svg"),
+    ];
+
+    let mut candidate = None;
+    for (name, ext) in FORMATS {
+        // SAFETY: `wide(name)` is NUL-terminated.
+        let fmt = unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) };
+        if fmt == 0 {
+            continue;
+        }
+        // SAFETY: `IsClipboardFormatAvailable` does not require the clipboard to be open.
+        if unsafe { IsClipboardFormatAvailable(fmt) } != 0 {
+            candidate = Some((fmt, ext));
+            break;
+        }
+    }
+    let (format, ext) = candidate?;
+    let _guard = CLIPBOARD_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !open_clipboard(ptr::null_mut()) {
+        return None;
+    }
+    let _open = Open;
+    // SAFETY: the clipboard is open; the handle stays owned by the clipboard.
+    let handle = unsafe { GetClipboardData(format) };
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: `handle` is a global memory object holding the image bytes.
+    let data = unsafe { GlobalLock(handle) } as *const u8;
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: as above.
+    let size = unsafe { GlobalSize(handle) };
+    if size == 0 {
+        // SAFETY: balances the GlobalLock above; nothing to read.
+        unsafe { GlobalUnlock(handle) };
+        return None;
+    }
+    // SAFETY: `data` is locked and points at `size` bytes until GlobalUnlock.
+    let bytes = unsafe { std::slice::from_raw_parts(data, size) }.to_vec();
+    // SAFETY: balances the GlobalLock above; `bytes` is an owned copy.
+    unsafe { GlobalUnlock(handle) };
+    if ext == "png" && !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    Some((ext, bytes))
 }
 
 /// The `HTML Format` clipboard payload for `fragment`: a header of byte offsets (UTF-8), then the

@@ -18,7 +18,9 @@ All notable user-visible changes are recorded here. The format follows
 - Mode switches (`Markdown` ↔ `源码` ↔ `只读预览`) now keep the caret line at its pre-switch
   vertical position in the viewport instead of jumping to center.
 - Added clipboard image paste (`Ctrl+V` for screenshots or copied image files) and drag-and-drop
-  local image insertion (saved into `assets/` next to the document).
+  local image insertion (saved into `pictures/` next to the document; prefers native PNG from the
+  Windows clipboard, converts BMP bitmaps to PNG, and fills alt text `[]` with the file name).
+- Fixed Markdown images with empty alt text (`![](path.png)`) not displaying in rendered blocks.
 - Added Markdown formatting shortcuts (`Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `Ctrl+Shift+K`,
   `Ctrl+Shift+X`, `Ctrl+1..6`), line move/duplicate (`Alt+Up/Down`, `Ctrl+Shift+D`), and table
   right-click row/column insert & delete actions.

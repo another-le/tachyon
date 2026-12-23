@@ -165,6 +165,10 @@ pub fn clipboard_html_reader() -> Option<fn() -> Option<String>> {
     None
 }
 
+pub fn clipboard_image_reader() -> Option<fn() -> Option<(&'static str, Vec<u8>)>> {
+    None
+}
+
 /// No tray icon here yet; uninhabited, so no value exists.
 pub enum Tray {}
 
