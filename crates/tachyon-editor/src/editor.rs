@@ -1148,9 +1148,10 @@ impl Editor {
         let start = self.doc.block_range(index).start;
         let caret = self.head() - start;
         let leaves = &parsed.ir.leaves;
-        if let Some(leaf) = leaves.iter().position(|leaf| {
-            leaf.contains(&caret) || (caret == leaf.end && leaf.end == parsed.len)
-        }) {
+        if let Some(leaf) = leaves
+            .iter()
+            .position(|leaf| leaf.contains(&caret) || (caret == leaf.end && leaf.end == parsed.len))
+        {
             let range = &leaves[leaf];
             return Some((leaf, start + range.start..start + range.end));
         }

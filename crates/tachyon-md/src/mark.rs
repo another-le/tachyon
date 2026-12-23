@@ -30,11 +30,11 @@ pub(crate) fn apply_cjk_emphasis(ir: &mut BlockIr) {
     }
     let strong_pairs = find_cjk_emphasis_pairs(ir, true);
     if !strong_pairs.is_empty() {
-        strip_delimiter_pairs(ir, &strong_pairs, 2, Style::BOLD);
+        strip_delimiter_pairs(ir, &strong_pairs, 2, Style::STRONG);
     }
     let em_pairs = find_cjk_emphasis_pairs(ir, false);
     if !em_pairs.is_empty() {
-        strip_delimiter_pairs(ir, &em_pairs, 1, Style::ITALIC);
+        strip_delimiter_pairs(ir, &em_pairs, 1, Style::EMPHASIS);
     }
 }
 
@@ -573,13 +573,13 @@ mod tests {
         let bold: Vec<&str> = ir
             .runs
             .iter()
-            .filter(|r| r.style.contains(Style::BOLD))
+            .filter(|r| r.style.contains(Style::STRONG))
             .map(|r| &ir.text[r.range.clone()])
             .collect();
         let italic: Vec<&str> = ir
             .runs
             .iter()
-            .filter(|r| r.style.contains(Style::ITALIC))
+            .filter(|r| r.style.contains(Style::EMPHASIS))
             .map(|r| &ir.text[r.range.clone()])
             .collect();
         assert_eq!(bold, vec!["三个进程（工人）", "“自动挡”工具"]);

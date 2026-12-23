@@ -534,11 +534,8 @@ impl Editor {
         let active_bg = theme.editing.selection;
         let editor = cx.entity();
         let pad = px(10. + (item.depth as f32) * 14.);
-        let icon = if item.is_dir {
-            if item.expanded { "\u{25be} " } else { "\u{25b8} " }
-        } else {
-            ""
-        };
+        let icon =
+            if item.is_dir { if item.expanded { "\u{25be} " } else { "\u{25b8} " } } else { "" };
         let label: SharedString = format!("{icon}{}", item.name).into();
         let path_click = item.path.clone();
         let is_dir = item.is_dir;
