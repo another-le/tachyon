@@ -4733,29 +4733,31 @@ fn last_saved_badge_updates_on_load_edit_and_auto_save(cx: &mut TestAppContext) 
 #[gpui::test]
 fn formatting_and_line_shortcuts_work(cx: &mut TestAppContext) {
     let (editor, cx) = open("alpha\nbeta\ngamma\n", cx);
-    editor.update(cx, |e, cx| {
+    editor.update_in(cx, |e, window, cx| {
         e.selection = 0..5;
         e.reversed = false;
-        e.toggle_bold(&crate::editor::ToggleBold, cx);
+        e.toggle_bold(&crate::editor::ToggleBold, window, cx);
     });
     assert_eq!(text(&editor, cx), "**alpha**\nbeta\ngamma\n");
-    editor.update(cx, |e, cx| e.toggle_bold(&crate::editor::ToggleBold, cx));
+    editor.update_in(cx, |e, window, cx| e.toggle_bold(&crate::editor::ToggleBold, window, cx));
     assert_eq!(text(&editor, cx), "alpha\nbeta\ngamma\n");
 
-    editor.update(cx, |e, cx| {
+    editor.update_in(cx, |e, window, cx| {
         e.move_to(0, false, cx);
-        e.heading_2(&crate::editor::Heading2, cx);
+        e.heading_2(&crate::editor::Heading2, window, cx);
     });
     assert_eq!(text(&editor, cx), "## alpha\nbeta\ngamma\n");
-    editor.update(cx, |e, cx| e.heading_2(&crate::editor::Heading2, cx));
+    editor.update_in(cx, |e, window, cx| e.heading_2(&crate::editor::Heading2, window, cx));
     assert_eq!(text(&editor, cx), "alpha\nbeta\ngamma\n");
 
-    editor.update(cx, |e, cx| {
+    editor.update_in(cx, |e, window, cx| {
         e.move_to(0, false, cx);
-        e.move_line_down(&crate::editor::MoveLineDown, cx);
+        e.move_line_down(&crate::editor::MoveLineDown, window, cx);
     });
     assert_eq!(text(&editor, cx), "beta\nalpha\ngamma\n");
-    editor.update(cx, |e, cx| e.duplicate_line(&crate::editor::DuplicateLine, cx));
+    editor.update_in(cx, |e, window, cx| {
+        e.duplicate_line(&crate::editor::DuplicateLine, window, cx)
+    });
     assert_eq!(text(&editor, cx), "beta\nalpha\nalpha\ngamma\n");
 }
 
