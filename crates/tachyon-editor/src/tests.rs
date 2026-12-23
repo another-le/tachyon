@@ -4800,11 +4800,12 @@ fn frontmatter_detection_and_mode_centering_flag(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-e");
     editor.read_with(cx, |e, _| {
         assert!(e.locked);
-        assert!(e.center_on_reveal.is_none(), "centered and cleared after frame");
+        assert!(e.reveal_target_y.is_none(), "anchored and cleared after frame");
     });
     cx.simulate_keystrokes("alt-/");
     editor.read_with(cx, |e, _| {
         assert_eq!(e.document().mode(), tachyon_doc::DocMode::Plain);
+        assert!(e.reveal_target_y.is_none(), "plain switch anchored and cleared");
     });
 }
 
@@ -4844,4 +4845,25 @@ fn file_tree_collects_dirs_first_and_filters_markdown_files() {
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[1].name.as_ref(), "deep.txt");
     assert_eq!(rows[1].depth, 1);
+}
+
+#[gpui::test]
+fn cjk_utf8_boundaries_do_not_panic_in_frontmatter_or_wrap(cx: &mut TestAppContext) {
+    let body = "中".repeat(1500);
+    let (plain, cx) = open(&body, cx);
+    assert!(plain.read_with(cx, |e, _| e.frontmatter_info().is_none()));
+
+    let with_fm = format!("---\ntitle: 测试\n---\n\n{body}");
+    let (fm_ed, cx) = open(&with_fm, cx);
+    assert!(fm_ed.read_with(cx, |e, _| e.frontmatter_info().is_some()));
+
+    let (editor, cx) = open("中文hello世界\n", cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.selection = 6..11;
+        e.reversed = false;
+        e.toggle_bold(&crate::editor::ToggleBold, window, cx);
+    });
+    assert_eq!(text(&editor, cx), "中文**hello**世界\n");
+    editor.update_in(cx, |e, window, cx| e.toggle_bold(&crate::editor::ToggleBold, window, cx));
+    assert_eq!(text(&editor, cx), "中文hello世界\n");
 }

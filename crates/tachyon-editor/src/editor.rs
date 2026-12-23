@@ -495,9 +495,12 @@ pub struct Editor {
     scroll_top_block_id: Option<BlockId>,
     /// One-shot guard for the post-paint off-screen caret recovery in `render.rs`.
     pub(crate) reveal_recovery_used: bool,
-    /// When `Some(block_index)`, the next reveal centers the caret line (or block, in read-only
-    /// view mode) vertically in the viewport (used across all mode switches).
-    pub(crate) center_on_reveal: Option<usize>,
+    /// When `Some((block_index, desired_viewport_y))`, the next reveal places the caret line
+    /// (or estimated position within `block_index` in read-only view mode) at
+    /// `desired_viewport_y` from the viewport top, or vertically centered when `None`.
+    pub(crate) reveal_target_y: Option<(usize, Option<Pixels>)>,
+    /// Last observed caret Y offset from the top of the list viewport while editing.
+    pub(crate) last_caret_viewport_y: Option<Pixels>,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
@@ -738,7 +741,8 @@ impl Editor {
             open_menu_open: false,
             scroll_top_block_id: None,
             reveal_recovery_used: false,
-            center_on_reveal: None,
+            reveal_target_y: None,
+            last_caret_viewport_y: None,
             outline: if settings.outline_open {
                 Some(crate::outline::OutlineState::new(settings.zoom))
             } else {
@@ -866,7 +870,19 @@ impl Editor {
             return None;
         }
         let rope = self.doc.buffer().rope();
-        let scan_end = rope.len_bytes().min(4096);
+        let len = rope.len_bytes();
+        if len < 4
+            || rope.byte(0) != b'-'
+            || rope.byte(1) != b'-'
+            || rope.byte(2) != b'-'
+            || (rope.byte(3) != b'\n' && rope.byte(3) != b'\r')
+        {
+            return None;
+        }
+        let mut scan_end = len.min(4096);
+        while scan_end > 0 && scan_end < len && (rope.byte(scan_end) & 0xC0) == 0x80 {
+            scan_end -= 1;
+        }
         let head = rope.byte_slice(0..scan_end).to_string();
         let rest = if let Some(r) = head.strip_prefix("---\r\n") {
             r
@@ -1494,8 +1510,10 @@ impl Editor {
             return false;
         }
         let viewport = self.list.viewport_bounds();
-        if self.center_on_reveal.take().is_some() {
-            let target_top = viewport.top() + (viewport.size.height - line_height) / 2.;
+        if let Some((_, desired_y)) = self.reveal_target_y.take() {
+            let max_rel = (viewport.size.height - line_height).max(px(0.));
+            let rel = desired_y.map_or(max_rel / 2., |y| y.clamp(px(0.), max_rel));
+            let target_top = viewport.top() + rel;
             let distance = top - target_top;
             if distance.abs() > px(1.) {
                 self.list.scroll_by(distance);
@@ -1767,13 +1785,43 @@ impl Editor {
         displaced
     }
 
-    /// Scrolls the caret's block into view and marks the next frame to center the caret vertically.
-    pub(crate) fn center_caret_in_viewport(&mut self) {
+    /// Captures the caret's current vertical offset from the top of the viewport so mode
+    /// switches can keep the user's line at the same spot on screen.
+    pub(crate) fn capture_caret_viewport_y(&self) -> Option<Pixels> {
+        let vp = self.list.viewport_bounds();
+        if vp.size.height <= px(0.) {
+            return None;
+        }
+        let cur_block = self.doc.block_at(self.head())?;
+        if self.editing
+            && self.rendered.contains(&cur_block)
+            && let Some(y) = self.last_caret_viewport_y
+            && y >= px(0.)
+            && y < vp.size.height
+        {
+            return Some(y);
+        }
+        let b = self.list.bounds_for_item(cur_block)?;
+        let r = self.doc.block_range(cur_block);
+        let frac = if r.is_empty() {
+            0.
+        } else {
+            ((self.head().saturating_sub(r.start)) as f32 / r.len() as f32).clamp(0., 1.)
+        };
+        let rel = b.top() + b.size.height * frac - vp.top();
+        (rel >= px(0.) && rel < vp.size.height).then_some(rel)
+    }
+
+    /// Ensures the caret's block is laid out and schedules the next reveal to place it at
+    /// `viewport_y` from the viewport top (or vertically centered when `None`).
+    pub(crate) fn anchor_caret_at_viewport_y(&mut self, viewport_y: Option<Pixels>) {
         let Some(index) = self.doc.block_at(self.head()) else { return };
         self.reveal = true;
         self.reveal_recovery_used = false;
-        self.center_on_reveal = Some(index);
-        self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
+        self.reveal_target_y = Some((index, viewport_y));
+        if !self.rendered.contains(&index) {
+            self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
+        }
     }
 
     /// Scrolls the caret's block to the top; the caret's line is brought
@@ -2817,10 +2865,11 @@ impl Editor {
         }
         let rope = self.doc.buffer().rope();
         let selected = self.selected_text();
+        let delim_bytes = delim.as_bytes();
         let surrounded = sel.start >= d
             && sel.end + d <= doc_len
-            && rope.byte_slice(sel.start - d..sel.start) == delim
-            && rope.byte_slice(sel.end..sel.end + d) == delim;
+            && delim_bytes.iter().enumerate().all(|(k, &b)| rope.byte(sel.start - d + k) == b)
+            && delim_bytes.iter().enumerate().all(|(k, &b)| rope.byte(sel.end + k) == b);
         if surrounded {
             let outer = (sel.start - d)..(sel.end + d);
             let new_start = sel.start - d;
@@ -3059,6 +3108,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.flush_pending_paste(cx);
+        let saved_y = self.capture_caret_viewport_y();
         self.locked = !self.locked;
         if self.locked
             && self.doc.mode() == DocMode::Plain
@@ -3071,7 +3121,7 @@ impl Editor {
             self.notice = None;
         }
         self.update_active();
-        self.center_caret_in_viewport();
+        self.anchor_caret_at_viewport_y(saved_y);
         if self.is_note() {
             crate::notes::notify_notes_changed(cx);
         }
@@ -3125,6 +3175,7 @@ impl Editor {
     /// notice for the manual toggle, a silent skip for a session written before the document
     /// grew) - this always retags.
     pub(crate) fn retag_to(&mut self, mode: DocMode, cx: &mut Context<Self>) {
+        let saved_y = self.capture_caret_viewport_y();
         let caret = self.head().min(self.doc.len());
         let placeholder = std::mem::replace(&mut self.doc, Document::new_plain(""));
         self.doc = placeholder.retagged(mode);
@@ -3144,7 +3195,7 @@ impl Editor {
         self.update_active();
         self.reparse(0, cx);
         self.move_to(caret, false, cx);
-        self.center_caret_in_viewport();
+        self.anchor_caret_at_viewport_y(saved_y);
     }
 
     /// After a save under a new name: switches the document's mode if the new extension calls

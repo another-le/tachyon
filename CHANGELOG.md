@@ -15,8 +15,8 @@ All notable user-visible changes are recorded here. The format follows
   (e.g. `站在**三个进程（工人）**的视角`, `一个**“自动挡”工具**`).
 - Fixed nested images in lists/blockquotes ignoring indentation, and kept leaf-level editing when
   the caret rests on a blank line inside/after a list or blockquote.
-- Mode switches (`Markdown` ↔ `源码` ↔ `只读预览`) now consistently center the caret line (or
-  block in read-only view mode) vertically in the viewport.
+- Mode switches (`Markdown` ↔ `源码` ↔ `只读预览`) now keep the caret line at its pre-switch
+  vertical position in the viewport instead of jumping to center.
 - Added clipboard image paste (`Ctrl+V` for screenshots or copied image files) and drag-and-drop
   local image insertion (saved into `assets/` next to the document).
 - Added Markdown formatting shortcuts (`Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `Ctrl+Shift+K`,

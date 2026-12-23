@@ -437,16 +437,28 @@ impl Render for Editor {
                             }
                             if editor.reveal
                                 && !editor.editing
-                                && let Some(target_idx) = editor.center_on_reveal
+                                && let Some((target_idx, desired_y)) = editor.reveal_target_y
                                 && editor.list.viewport_bounds().size.height > px(0.)
                                 && let Some(b) = editor.list.bounds_for_item(target_idx)
                             {
-                                editor.center_on_reveal = None;
+                                editor.reveal_target_y = None;
                                 editor.reveal = false;
                                 let vp = editor.list.viewport_bounds();
-                                let shown_h = b.size.height.min(vp.size.height);
-                                let target_top = vp.top() + (vp.size.height - shown_h) / 2.;
-                                let distance = b.top() - target_top;
+                                let r = editor.doc.block_range(target_idx);
+                                let frac = if r.is_empty() {
+                                    0.
+                                } else {
+                                    ((editor.head().saturating_sub(r.start)) as f32
+                                        / r.len() as f32)
+                                        .clamp(0., 1.)
+                                };
+                                let anchor_y = b.top() + b.size.height * frac;
+                                let line_h = editor.theme.text_size * 1.6;
+                                let max_rel = (vp.size.height - line_h).max(px(0.));
+                                let rel =
+                                    desired_y.map_or(max_rel / 2., |y| y.clamp(px(0.), max_rel));
+                                let target_top = vp.top() + rel;
+                                let distance = anchor_y - target_top;
                                 if distance.abs() > px(1.) {
                                     editor.list.scroll_by(distance);
                                     true
@@ -2262,7 +2274,7 @@ impl Editor {
                             cx.stop_propagation();
                             ed.update(cx, |e, cx| {
                                 e.move_to(target_off, false, cx);
-                                e.center_caret_in_viewport();
+                                e.anchor_caret_at_viewport_y(None);
                             });
                         }),
                 );
@@ -2630,6 +2642,14 @@ impl Editor {
                         }
                         if show_caret && caret_position.is_some() {
                             editor.caret_painted = true;
+                        }
+                        if let Some(p) = caret_position {
+                            let vp = editor.list.viewport_bounds();
+                            if vp.size.height > px(0.) {
+                                let rel = p.y - vp.top();
+                                editor.last_caret_viewport_y =
+                                    (rel >= px(0.) && rel < vp.size.height).then_some(rel);
+                            }
                         }
                         need_frame
                             || caret_position
