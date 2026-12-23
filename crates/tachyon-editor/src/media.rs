@@ -758,8 +758,8 @@ fn bmp_to_png(bmp: &[u8]) -> Option<Vec<u8>> {
         'scan: for y in 0..height {
             let row_start = pixel_offset.checked_add(y.checked_mul(row_stride)?)?;
             let row = bmp.get(row_start..row_start.checked_add(row_data)?)?;
-            for px_bytes in row.chunks_exact(4) {
-                let p = u32::from_le_bytes([px_bytes[0], px_bytes[1], px_bytes[2], px_bytes[3]]);
+            for &px_bytes in row.as_chunks::<4>().0 {
+                let p = u32::from_le_bytes(px_bytes);
                 if extract_masked_channel(p, a_mask) != 0 {
                     use_alpha = true;
                     break 'scan;
@@ -778,12 +778,12 @@ fn bmp_to_png(bmp: &[u8]) -> Option<Vec<u8>> {
         let row = bmp.get(row_start..row_start.checked_add(row_data)?)?;
         raw.push(0); // PNG filter type: None
         if bpp == 24 {
-            for px_bytes in row.chunks_exact(3) {
+            for px_bytes in row.as_chunks::<3>().0 {
                 raw.extend_from_slice(&[px_bytes[2], px_bytes[1], px_bytes[0]]);
             }
         } else {
-            for px_bytes in row.chunks_exact(4) {
-                let p = u32::from_le_bytes([px_bytes[0], px_bytes[1], px_bytes[2], px_bytes[3]]);
+            for &px_bytes in row.as_chunks::<4>().0 {
+                let p = u32::from_le_bytes(px_bytes);
                 raw.push(extract_masked_channel(p, r_mask));
                 raw.push(extract_masked_channel(p, g_mask));
                 raw.push(extract_masked_channel(p, b_mask));
