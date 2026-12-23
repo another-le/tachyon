@@ -4755,9 +4755,8 @@ fn formatting_and_line_shortcuts_work(cx: &mut TestAppContext) {
         e.move_line_down(&crate::editor::MoveLineDown, window, cx);
     });
     assert_eq!(text(&editor, cx), "beta\nalpha\ngamma\n");
-    editor.update_in(cx, |e, window, cx| {
-        e.duplicate_line(&crate::editor::DuplicateLine, window, cx)
-    });
+    editor
+        .update_in(cx, |e, window, cx| e.duplicate_line(&crate::editor::DuplicateLine, window, cx));
     assert_eq!(text(&editor, cx), "beta\nalpha\nalpha\ngamma\n");
 }
 

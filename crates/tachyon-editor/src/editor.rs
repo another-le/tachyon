@@ -662,6 +662,9 @@ pub struct Editor {
 /// Zoom levels `Ctrl+=` and `Ctrl+-` step through, as in browsers.
 const ZOOM_STEPS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3.];
 
+/// Parsed YAML frontmatter span `(byte_end, end_block_exclusive, fields)`.
+pub(crate) type FrontmatterInfo = (usize, usize, Vec<(String, String)>);
+
 impl Editor {
     pub fn new(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with_document(Document::new(text), window, cx)
@@ -858,7 +861,7 @@ impl Editor {
 
     /// Detects a leading YAML frontmatter block (`---\n...\n---`) at offset 0 purely in the view
     /// layer (no `tachyon-md` parser changes). Returns `(byte_end, end_block_exclusive, fields)`.
-    pub(crate) fn frontmatter_info(&self) -> Option<(usize, usize, Vec<(String, String)>)> {
+    pub(crate) fn frontmatter_info(&self) -> Option<FrontmatterInfo> {
         if self.doc.mode() != DocMode::Markdown {
             return None;
         }
@@ -867,10 +870,8 @@ impl Editor {
         let head = rope.byte_slice(0..scan_end).to_string();
         let rest = if let Some(r) = head.strip_prefix("---\r\n") {
             r
-        } else if let Some(r) = head.strip_prefix("---\n") {
-            r
         } else {
-            return None;
+            head.strip_prefix("---\n")?
         };
         let prefix_len = head.len() - rest.len();
         let mut offset = 0usize;
@@ -2818,8 +2819,8 @@ impl Editor {
         let selected = self.selected_text();
         let surrounded = sel.start >= d
             && sel.end + d <= doc_len
-            && rope.byte_slice(sel.start - d..sel.start).to_string() == delim
-            && rope.byte_slice(sel.end..sel.end + d).to_string() == delim;
+            && rope.byte_slice(sel.start - d..sel.start) == delim
+            && rope.byte_slice(sel.end..sel.end + d) == delim;
         if surrounded {
             let outer = (sel.start - d)..(sel.end + d);
             let new_start = sel.start - d;

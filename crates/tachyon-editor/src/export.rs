@@ -39,12 +39,14 @@ impl ExportFormat {
     }
 }
 
+pub(crate) type SvgRenderer = fn(&str, bool) -> Result<String, String>;
+
 /// Extra context passed into export rendering off the UI thread.
 #[derive(Clone, Default)]
 pub(crate) struct ExportContext {
     pub(crate) source_dir: Option<PathBuf>,
-    pub(crate) math: Option<fn(&str, bool) -> Result<String, String>>,
-    pub(crate) mermaid: Option<fn(&str, bool) -> Result<String, String>>,
+    pub(crate) math: Option<SvgRenderer>,
+    pub(crate) mermaid: Option<SvgRenderer>,
 }
 
 /// Clean print- and screen-friendly stylesheet embedded in styled HTML, PDF, and PNG exports.
@@ -340,11 +342,7 @@ fn render_markdown_with_context(markdown: &str, ctx: &ExportContext) -> String {
     html
 }
 
-fn render_math_export(
-    latex: &str,
-    display: bool,
-    renderer: Option<fn(&str, bool) -> Result<String, String>>,
-) -> String {
+fn render_math_export(latex: &str, display: bool, renderer: Option<SvgRenderer>) -> String {
     if let Some(render) = renderer
         && let Ok(svg) = render(latex, false)
     {
@@ -364,7 +362,7 @@ fn render_math_export(
 
 fn replace_inline_math_line(
     line: &str,
-    renderer: Option<fn(&str, bool) -> Result<String, String>>,
+    renderer: Option<SvgRenderer>,
     push_slot: &mut impl FnMut(String) -> String,
 ) -> String {
     if !line.contains('$') || renderer.is_none() {
@@ -447,6 +445,7 @@ fn replace_inline_math_line(
 }
 
 /// Builds a standalone UTF-8 HTML document with clean typography and print CSS.
+#[cfg(test)]
 pub(crate) fn build_styled_html(title: &str, markdown: &str, include_toc: bool) -> String {
     build_styled_html_with_context(title, markdown, include_toc, &ExportContext::default())
 }
