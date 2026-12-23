@@ -45,10 +45,14 @@ pub fn options() -> Options {
 
 /// `markdown` rendered as HTML, with the same dialect as the editor (for copying as rich text).
 pub fn to_html(markdown: &str) -> String {
+    let (sanitized, cjk) = mark::sanitize_cjk_emphasis(markdown);
+    let src = sanitized.as_deref().unwrap_or(markdown);
     let mut html = String::with_capacity(markdown.len() * 3 / 2);
-    pulldown_cmark::html::push_html(&mut html, Parser::new_ext(markdown, options()));
-    let html = mark::html_highlights(&html);
-    mark::html_cjk_emphasis(&html)
+    let events = Parser::new_ext(src, options())
+        .into_offset_iter()
+        .map(|(ev, range)| cjk.restore_event(ev, &range));
+    pulldown_cmark::html::push_html(&mut html, events);
+    mark::html_highlights(&html)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,8 +160,10 @@ pub fn parse(src: &str, defs: &DefTable, breaks: SoftBreaks) -> Vec<ParsedBlock>
     // from this prefix is dropped and ranges are shifted back.
     let prefix = defs.footnote_prefix();
     let offset = prefix.len();
+    let (sanitized_src, cjk) = mark::sanitize_cjk_emphasis(src);
+    let parser_src = sanitized_src.as_deref().unwrap_or(src);
     let input: Cow<'_, str> =
-        if prefix.is_empty() { Cow::Borrowed(src) } else { Cow::Owned(prefix + src) };
+        if prefix.is_empty() { Cow::Borrowed(parser_src) } else { Cow::Owned(prefix + parser_src) };
     let input = input.as_ref();
 
     let lookups = std::cell::RefCell::new(Vec::<(usize, String)>::new());
@@ -185,6 +191,7 @@ pub fn parse(src: &str, defs: &DefTable, breaks: SoftBreaks) -> Vec<ParsedBlock>
             continue;
         }
         let range = range.start - offset..range.end - offset;
+        let event = cjk.restore_event(event, &range);
         // Container ranges can run past their content (over trailing link
         // definitions); every other event marks real content.
         let container = matches!(
@@ -773,7 +780,6 @@ impl<'a> Builder<'a> {
         }
         autolink::autolink(&mut self.ir);
         mark::apply_highlights(&mut self.ir);
-        mark::apply_cjk_emphasis(&mut self.ir);
         Pending {
             kind: self.kind,
             content: range,

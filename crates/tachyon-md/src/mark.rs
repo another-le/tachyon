@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use pulldown_cmark::{CowStr, Event};
+
 use crate::ir::{BlockIr, LineKind, SourceSpan, Style, StyleRun};
 
 /// Styles whose text is never scanned for `==highlight==`.
@@ -21,21 +23,86 @@ pub(crate) fn apply_highlights(ir: &mut BlockIr) {
     strip_delimiter_pairs(ir, &pairs, 2, Style::HIGHLIGHT);
 }
 
-/// Applies CJK-friendly `**strong**` and `*emphasis*` for pairs left literal by CommonMark
-/// flanking rules when adjacent to CJK punctuation (e.g. `站在**三个进程（工人）**的视角` or
-/// `一个**“自动挡”工具**`). Preserves exact `BlockIr::map` offsets and skips literal spans.
-pub(crate) fn apply_cjk_emphasis(ir: &mut BlockIr) {
-    if !ir.text.contains('*') {
-        return;
+/// Same-byte-length replacement map allowing CommonMark emphasis delimiters (`*`/`**`) adjacent
+/// to CJK punctuation (e.g. `站在**三个进程（工人）**的视角，一个**“自动挡”工具**`) to satisfy
+/// CommonMark flanking rules inside `pulldown-cmark` without shifting any source byte offsets.
+pub(crate) struct CjkEmphasisMap {
+    sentinel: char,
+    replacements: Vec<(usize, char)>,
+}
+
+impl CjkEmphasisMap {
+    fn empty() -> Self {
+        Self { sentinel: '\u{a000}', replacements: Vec::new() }
     }
-    let strong_pairs = find_cjk_emphasis_pairs(ir, true);
-    if !strong_pairs.is_empty() {
-        strip_delimiter_pairs(ir, &strong_pairs, 2, Style::STRONG);
+
+    pub(crate) fn restore_event<'a>(&self, event: Event<'a>, range: &Range<usize>) -> Event<'a> {
+        if self.replacements.is_empty() {
+            return event;
+        }
+        match event {
+            Event::Text(s) => Event::Text(self.restore_str(s, range)),
+            Event::Code(s) => Event::Code(self.restore_str(s, range)),
+            Event::Html(s) => Event::Html(self.restore_str(s, range)),
+            Event::InlineHtml(s) => Event::InlineHtml(self.restore_str(s, range)),
+            Event::InlineMath(s) => Event::InlineMath(self.restore_str(s, range)),
+            Event::DisplayMath(s) => Event::DisplayMath(self.restore_str(s, range)),
+            other => other,
+        }
     }
-    let em_pairs = find_cjk_emphasis_pairs(ir, false);
-    if !em_pairs.is_empty() {
-        strip_delimiter_pairs(ir, &em_pairs, 1, Style::EMPHASIS);
+
+    fn restore_str<'a>(&self, s: CowStr<'a>, range: &Range<usize>) -> CowStr<'a> {
+        if !s.contains(self.sentinel) {
+            return s;
+        }
+        let start = self.replacements.partition_point(|&(off, _)| off < range.start);
+        let end = self.replacements.partition_point(|&(off, _)| off < range.end);
+        let mut idx = start;
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            if ch == self.sentinel && idx < end {
+                out.push(self.replacements[idx].1);
+                idx += 1;
+            } else {
+                out.push(ch);
+            }
+        }
+        CowStr::from(out)
     }
+}
+
+/// Replaces 3-byte CJK punctuation characters immediately adjacent to `*` with an unused 3-byte
+/// Unicode letter so `pulldown-cmark` evaluates flanking rules naturally while preserving exact
+/// UTF-8 byte offsets. Returns `(None, empty)` on the fast path when no replacement is needed.
+pub(crate) fn sanitize_cjk_emphasis(src: &str) -> (Option<String>, CjkEmphasisMap) {
+    if !src.contains('*') {
+        return (None, CjkEmphasisMap::empty());
+    }
+    let mut sentinel: Option<char> = None;
+    let mut replacements: Vec<(usize, char)> = Vec::new();
+    let mut out: Option<String> = None;
+    let mut prev: Option<char> = None;
+    let mut iter = src.char_indices().peekable();
+    while let Some((off, ch)) = iter.next() {
+        let next = iter.peek().map(|&(_, c)| c);
+        if is_cjk_punct(ch) && (prev == Some('*') || next == Some('*')) {
+            let sent = *sentinel.get_or_insert_with(|| {
+                ('\u{a000}'..='\u{a48c}').find(|&c| !src.contains(c)).unwrap_or('\u{a000}')
+            });
+            let buf = out.get_or_insert_with(|| {
+                let mut s = String::with_capacity(src.len());
+                s.push_str(&src[..off]);
+                s
+            });
+            buf.push(sent);
+            replacements.push((off, ch));
+        } else if let Some(buf) = out.as_mut() {
+            buf.push(ch);
+        }
+        prev = Some(ch);
+    }
+    let map = CjkEmphasisMap { sentinel: sentinel.unwrap_or('\u{a000}'), replacements };
+    (out, map)
 }
 
 fn strip_delimiter_pairs(
@@ -103,99 +170,20 @@ fn strip_delimiter_pairs(
 }
 
 fn is_cjk_punct(ch: char) -> bool {
+    if ch.len_utf8() != 3 {
+        return false;
+    }
     matches!(
         ch,
-        '\u{2014}' | '\u{2018}'..='\u{201f}' | '\u{2026}'
-        | '\u{3000}'..='\u{303f}'
-        | '\u{ff00}'..='\u{ffef}'
+        '\u{2014}'
+            | '\u{2018}'..='\u{201f}'
+            | '\u{2026}'
+            | '\u{3001}'..='\u{303f}'
+            | '\u{ff01}'..='\u{ff0f}'
+            | '\u{ff1a}'..='\u{ff20}'
+            | '\u{ff3b}'..='\u{ff40}'
+            | '\u{ff5b}'..='\u{ff65}'
     )
-}
-
-fn is_cjk_or_punct(ch: char) -> bool {
-    is_cjk_punct(ch)
-        || matches!(
-            ch,
-            '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}'
-            | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
-        )
-}
-
-fn cjk_boundary_ok(text: &str, open: usize, close: usize, delim_len: usize) -> bool {
-    let inner_start = open + delim_len;
-    if inner_start >= close {
-        return false;
-    }
-    let Some(first_inner) = text[inner_start..close].chars().next() else { return false };
-    let Some(last_inner) = text[inner_start..close].chars().next_back() else { return false };
-    if first_inner.is_whitespace() || last_inner.is_whitespace() {
-        return false;
-    }
-    let prev_open = text[..open].chars().next_back();
-    let next_close = text[close + delim_len..].chars().next();
-    let has_cjk_punct = prev_open.is_some_and(is_cjk_punct)
-        || is_cjk_punct(first_inner)
-        || is_cjk_punct(last_inner)
-        || next_close.is_some_and(is_cjk_punct);
-    if !has_cjk_punct {
-        return false;
-    }
-    let open_ok = prev_open.is_some_and(is_cjk_or_punct) || is_cjk_punct(first_inner);
-    let close_ok = next_close.is_some_and(is_cjk_or_punct) || is_cjk_punct(last_inner);
-    open_ok && close_ok
-}
-
-fn find_cjk_emphasis_pairs(ir: &BlockIr, strong: bool) -> Vec<(usize, usize)> {
-    let text = &ir.text;
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-    let d = if strong { 2 } else { 1 };
-    let mut pairs = Vec::new();
-    let mut i = 0;
-
-    let is_delim = |pos: usize| -> bool {
-        if pos + d > len {
-            return false;
-        }
-        if strong {
-            bytes[pos] == b'*'
-                && bytes[pos + 1] == b'*'
-                && (pos == 0 || bytes[pos - 1] != b'*')
-                && (pos + 2 >= len || bytes[pos + 2] != b'*')
-        } else {
-            bytes[pos] == b'*'
-                && (pos == 0 || bytes[pos - 1] != b'*')
-                && (pos + 1 >= len || bytes[pos + 1] != b'*')
-        }
-    };
-
-    while i + d < len {
-        if is_delim(i) && !is_literal_offset(ir, i) {
-            let inner_start = i + d;
-            let mut j = inner_start;
-            let mut found = None;
-            while j + d <= len {
-                if bytes[j] == b'\n' {
-                    break;
-                }
-                if is_delim(j) && !is_literal_offset(ir, j) {
-                    if cjk_boundary_ok(text, i, j, d) {
-                        found = Some(j);
-                    }
-                    break;
-                }
-                j += 1;
-            }
-            if let Some(close) = found {
-                pairs.push((i, close));
-                i = close + d;
-                continue;
-            }
-            i += d;
-        } else {
-            i += 1;
-        }
-    }
-    pairs
 }
 
 /// Finds non-overlapping `(open_start, close_start)` byte offsets of valid `==...==` spans.
@@ -430,91 +418,6 @@ pub(crate) fn html_highlights(html: &str) -> String {
                 out.push_str(&html[inner_start..close]);
                 out.push_str("</mark>");
                 i = close + 2;
-                continue;
-            }
-        }
-        let Some(ch) = html[i..].chars().next() else { break };
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-/// Converts CJK-punctuation-adjacent `**text**` / `*text*` left literal by CommonMark into
-/// `<strong>` / `<em>` tags in generated HTML, skipping tags and `<code>`/`<pre>` elements.
-pub(crate) fn html_cjk_emphasis(html: &str) -> String {
-    if !html.contains('*') {
-        return html.to_owned();
-    }
-    let strong = replace_html_cjk_delim(html, true);
-    replace_html_cjk_delim(&strong, false)
-}
-
-fn replace_html_cjk_delim(html: &str, strong: bool) -> String {
-    let bytes = html.as_bytes();
-    let len = bytes.len();
-    let d = if strong { 2 } else { 1 };
-    let open_tag = if strong { "<strong>" } else { "<em>" };
-    let close_tag = if strong { "</strong>" } else { "</em>" };
-    let is_delim = |pos: usize| -> bool {
-        if pos + d > len {
-            return false;
-        }
-        if strong {
-            bytes[pos] == b'*'
-                && bytes[pos + 1] == b'*'
-                && (pos == 0 || bytes[pos - 1] != b'*')
-                && (pos + 2 >= len || bytes[pos + 2] != b'*')
-        } else {
-            bytes[pos] == b'*'
-                && (pos == 0 || bytes[pos - 1] != b'*')
-                && (pos + 1 >= len || bytes[pos + 1] != b'*')
-        }
-    };
-    let mut out = String::with_capacity(len + 16);
-    let mut i = 0;
-    let mut literal_depth = 0usize;
-
-    while i < len {
-        if bytes[i] == b'<' {
-            let start = i;
-            while i < len && bytes[i] != b'>' {
-                i += 1;
-            }
-            if i < len {
-                i += 1;
-            }
-            let tag = &html[start..i];
-            let lower = tag.to_ascii_lowercase();
-            if lower.starts_with("<code") || lower.starts_with("<pre") {
-                literal_depth += 1;
-            } else if lower.starts_with("</code") || lower.starts_with("</pre") {
-                literal_depth = literal_depth.saturating_sub(1);
-            }
-            out.push_str(tag);
-            continue;
-        }
-        if literal_depth == 0 && is_delim(i) {
-            let inner_start = i + d;
-            let mut j = inner_start;
-            let mut found = None;
-            while j + d <= len {
-                if bytes[j] == b'\n' || bytes[j] == b'<' {
-                    break;
-                }
-                if is_delim(j) {
-                    if cjk_boundary_ok(html, i, j, d) {
-                        found = Some(j);
-                    }
-                    break;
-                }
-                j += 1;
-            }
-            if let Some(close) = found {
-                out.push_str(open_tag);
-                out.push_str(&html[inner_start..close]);
-                out.push_str(close_tag);
-                i = close + d;
                 continue;
             }
         }
