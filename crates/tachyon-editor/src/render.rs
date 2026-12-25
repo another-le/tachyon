@@ -3887,12 +3887,14 @@ fn overlay(
 }
 
 /// Trims trailing newlines from a raw segment before painting:
+/// - On the final block (`last_block`), all trailing `\n`s are kept so the active editing box
+///   contains every character in the tail of the document (making accumulated blank lines visible).
 /// - On non-final segments (`!last_block`), the single block-terminating `\n` is always stripped so
 ///   drawing it does not add a phantom empty line.
-/// - When `trim_block_separator` is true (the end of an active Markdown block), any additional
-///   trailing `\n`s strictly past `keep_end` (the caret / selection / IME end) are also stripped so
-///   clicking a block does not show an extra blank line below its content, while pressing Enter or
-///   moving onto a blank line / EOF still keeps the line the caret sits on.
+/// - When `trim_block_separator` is true (the end of an active non-final Markdown block), any
+///   additional trailing `\n`s strictly past `keep_end` (the caret / selection / IME end) are also
+///   stripped so clicking a middle block does not show an extra blank line below its content, while
+///   pressing Enter or moving onto a blank line still keeps the line the caret sits on.
 fn trim_raw_segment_newlines(
     source: &str,
     base: usize,
@@ -3902,7 +3904,7 @@ fn trim_raw_segment_newlines(
 ) -> &str {
     let max_end =
         if !last_block && source.ends_with('\n') { source.len() - 1 } else { source.len() };
-    if !trim_block_separator {
+    if !trim_block_separator || last_block {
         return &source[..max_end];
     }
     let min_keep = keep_end.saturating_sub(base).min(max_end);
@@ -3969,9 +3971,10 @@ mod tests {
         // Caret moved onto the blank line (offset 8): keep that line so the caret renders.
         assert_eq!(trim_raw_segment_newlines("# Title\n\n", 0, false, true, 8), "# Title\n");
 
-        // Final block ending with `\n` (`Body\n` at base 9): hide extra line while editing text,
-        // keep it when the caret is at EOF (offset 14).
-        assert_eq!(trim_raw_segment_newlines("Body\n", 9, true, true, 11), "Body");
+        // Final block keeps all trailing newlines so the active editing box shows every character
+        // including accumulated blank lines at EOF, even while the caret is earlier in the block.
+        assert_eq!(trim_raw_segment_newlines("Body\n", 9, true, true, 11), "Body\n");
+        assert_eq!(trim_raw_segment_newlines("Body\n\n\n", 9, true, true, 11), "Body\n\n\n");
         assert_eq!(trim_raw_segment_newlines("Body\n", 9, true, true, 14), "Body\n");
 
         // Plain mode or interior split segment: preserve blank lines, only drop non-final `\n`.
