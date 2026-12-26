@@ -4901,6 +4901,7 @@ fn highlight_quick_inserts_settings_and_sidebar_file_actions(cx: &mut TestAppCon
     assert!(settings.set("image_folder", "\"../escape\"").is_err());
 
     let dir = backup_dir("sidebar-new-rename");
+    std::fs::create_dir_all(&dir).expect("temp dir");
     let first = dir.join("first.md");
     std::fs::write(&first, "hello\n").expect("write first");
     let (editor, cx) = open_file(&first, cx);
@@ -4933,4 +4934,5 @@ fn highlight_quick_inserts_settings_and_sidebar_file_actions(cx: &mut TestAppCon
         e.commit_outline_file_action(window, cx);
     });
     assert!(!second.exists() && dir.join("renamed.md").exists(), "renamed to renamed.md");
+    let _ = std::fs::remove_dir_all(&dir);
 }
