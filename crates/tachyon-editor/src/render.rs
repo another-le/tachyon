@@ -1242,6 +1242,7 @@ impl Editor {
         let border_subtle = theme.border.subtle;
 
         type MenuAction = fn(&mut Editor, &mut Window, &mut Context<Editor>);
+        type QuickAction = fn(&mut Editor, &mut Context<Editor>);
         let divider = || div().w_full().h(px(1.)).my_1().bg(border_subtle);
 
         let item = |id: &'static str,
@@ -1481,12 +1482,11 @@ impl Editor {
                         .children(can_insert.then(|| {
                             let hover_bg = theme.surface.code;
                             let border = theme.border.control;
-                            let quick: [(&'static str, fn(&mut Editor, &mut Context<Editor>)); 3] =
-                                [
-                                    ("目录", Editor::insert_toc),
-                                    ("分割线", Editor::insert_horizontal_rule),
-                                    ("引用块", Editor::insert_blockquote),
-                                ];
+                            let quick: [(&'static str, QuickAction); 3] = [
+                                ("目录", Editor::insert_toc),
+                                ("分割线", Editor::insert_horizontal_rule),
+                                ("引用块", Editor::insert_blockquote),
+                            ];
                             let mut row = div()
                                 .w_full()
                                 .px_1()

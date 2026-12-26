@@ -520,9 +520,11 @@ impl Editor {
 
     /// Starts an inline prompt in the Files tab to create a new Markdown note in the current dir.
     pub(crate) fn start_new_note_in_tree(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.outline.as_ref().and_then(|o| o.file_tree_root.clone()).or_else(|| {
-            self.file.as_ref().and_then(|p| p.parent()).map(std::path::Path::to_path_buf)
-        }) else {
+        let Some(dir) =
+            self.outline.as_ref().and_then(|o| o.file_tree_root.clone()).or_else(|| {
+                self.file.as_ref().and_then(|p| p.parent()).map(std::path::Path::to_path_buf)
+            })
+        else {
             return;
         };
         if let Some(o) = self.outline.as_mut() {
@@ -538,10 +540,8 @@ impl Editor {
         path: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let current = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let current =
+            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(o) = self.outline.as_mut() {
             o.tab = SidebarTab::Files;
             o.file_action = Some(FileTreeAction::RenameFile { path, name: current, error: None });
@@ -639,8 +639,7 @@ impl Editor {
                     o.file_action = None;
                     o.file_tree_dirty = true;
                 }
-                if let Some(open) =
-                    cx.try_global::<crate::editor::OpenPaths>().map(|o| o.0.clone())
+                if let Some(open) = cx.try_global::<crate::editor::OpenPaths>().map(|o| o.0.clone())
                 {
                     open(vec![dest], cx);
                 }
@@ -1096,9 +1095,9 @@ impl Editor {
                         .truncate()
                         .child(display),
                 )
-                .children(err.map(|msg| {
-                    div().text_size(px(11.)).text_color(theme.accent).child(msg)
-                }))
+                .children(
+                    err.map(|msg| div().text_size(px(11.)).text_color(theme.accent).child(msg)),
+                )
         });
 
         let body: AnyElement = if active_tab == SidebarTab::Files {

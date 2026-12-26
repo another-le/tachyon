@@ -1759,9 +1759,11 @@ impl Editor {
                                 ),
                         ),
                 )
-                .children(edit.error.clone().map(|err| {
-                    div().text_size(px(11.)).text_color(theme.accent).child(err)
-                }))
+                .children(
+                    edit.error
+                        .clone()
+                        .map(|err| div().text_size(px(11.)).text_color(theme.accent).child(err)),
+                )
         });
 
         div()
@@ -1770,7 +1772,7 @@ impl Editor {
             .child(self.setting_row(
                 "粘贴截图保存目录",
                 "相对于当前文档的文件夹名称（默认 pictures，设为 . 则直接存到同目录）",
-                controls,
+                controls.into_any_element(),
             ))
             .children(edit_row)
             .into_any_element()
