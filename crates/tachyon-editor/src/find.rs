@@ -295,6 +295,9 @@ impl Editor {
         if self.cancel_settings_panel(cx) {
             return;
         }
+        if self.cancel_outline_file_action(cx) {
+            return;
+        }
         if self.find.take().is_some() | self.picker.take().is_some() {
             cx.notify();
             return;
@@ -317,9 +320,12 @@ impl Editor {
         }
     }
 
-    /// Whether input goes to an overlay (find bar, picker, or Settings panel).
+    /// Whether input goes to an overlay (find bar, picker, Settings panel, or sidebar file edit).
     pub(crate) fn bar_open(&self) -> bool {
-        self.find.is_some() || self.picker.is_some() || self.settings_panel.is_some()
+        self.find.is_some()
+            || self.picker.is_some()
+            || self.settings_panel.is_some()
+            || self.outline_file_editing()
     }
 
     /// Replaces the active field's composition (if any) with `text`; `composing` marks it as a
@@ -328,6 +334,12 @@ impl Editor {
         if self.settings_panel.is_some() {
             if !composing {
                 self.settings_panel_input(text, cx);
+            }
+            return;
+        }
+        if self.outline_file_editing() {
+            if !composing {
+                self.outline_file_input(text, cx);
             }
             return;
         }
@@ -353,6 +365,9 @@ impl Editor {
         if self.settings_panel.is_some() {
             return self.settings_panel_backspace(cx);
         }
+        if self.outline_file_editing() {
+            return self.outline_file_backspace(cx);
+        }
         if self.picker.is_some() {
             return self.picker_backspace(cx);
         }
@@ -368,8 +383,8 @@ impl Editor {
 
     /// Tab while the bar is in replace mode: switches between query and replacement.
     pub(crate) fn find_switch_field(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.settings_panel.is_some() || self.picker.is_some() {
-            // Tab does nothing in a modal/picker, and must not reach the document.
+        if self.settings_panel.is_some() || self.picker.is_some() || self.outline_file_editing() {
+            // Tab does nothing in a modal/picker/inline input, and must not reach the document.
             return true;
         }
         let Some(find) = &mut self.find else { return false };
@@ -389,6 +404,9 @@ impl Editor {
     pub(crate) fn find_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_panel.is_some() {
             return self.commit_settings_panel_edit(cx);
+        }
+        if self.outline_file_editing() {
+            return self.commit_outline_file_action(window, cx);
         }
         if self.picker.as_ref().is_some_and(|p| p.table_input) {
             return self.commit_table_picker(cx);

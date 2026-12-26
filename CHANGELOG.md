@@ -23,6 +23,14 @@ All notable user-visible changes are recorded here. The format follows
 - Fixed Markdown images with empty alt text (`![](path.png)`) not displaying in rendered blocks.
 - When editing the final block of a Markdown document, its active raw-editing box now keeps all
   trailing blank lines visible (middle blocks remain unchanged).
+- Upgraded the right-click context menu with Cut / Copy / Paste / Paste Plain / Select All / Copy
+  as HTML (with shortcut hints), a selection quick-formatting pill bar (`B`/`I`/`S`/`</>`/`==`),
+  quick inserts (`[TOC]` / horizontal rule / blockquote), image reveal & copy-path actions, a
+  "清理多余空行" (clean redundant blank lines) action, and accurate table-menu height clamping.
+- Added caret jump history (`Alt+Left` / `Alt+Right`), optional Typewriter Mode (`typewriter_mode`
+  in Settings → 编辑与 Markdown), customizable pasted-image folder (`image_folder` in Settings →
+  文件与会话, default `pictures`), and inline New Note (`+`) / Rename (`✎`) in the sidebar Files
+  tab.
 - Added Markdown formatting shortcuts (`Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `Ctrl+Shift+K`,
   `Ctrl+Shift+X`, `Ctrl+1..6`), line move/duplicate (`Alt+Up/Down`, `Ctrl+Shift+D`), and table
   right-click row/column insert & delete actions.

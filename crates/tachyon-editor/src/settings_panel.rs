@@ -677,7 +677,7 @@ impl Editor {
         let body_content = match panel.tab {
             SettingsTab::Appearance => self.render_appearance_tab(&settings, panel, window, cx),
             SettingsTab::Editor => self.render_editor_tab(&settings, cx),
-            SettingsTab::Files => self.render_files_tab(&settings, cx),
+            SettingsTab::Files => self.render_files_tab(&settings, panel, cx),
             SettingsTab::Shortcuts => self.render_shortcuts_tab(&settings, panel, cx),
             SettingsTab::System => self.render_system_tab(&settings, cx),
         };
@@ -1388,6 +1388,7 @@ impl Editor {
         let mermaid = settings.mermaid;
         let auto_pair = settings.auto_pair_markdown;
         let code_line_numbers = settings.code_line_numbers;
+        let typewriter_mode = settings.typewriter_mode;
 
         div()
             .flex()
@@ -1458,10 +1459,31 @@ impl Editor {
                     cx,
                 ),
             ))
+            .child(self.setting_row(
+                "打字机模式",
+                "打字时让当前编辑行自动保持在屏幕中上部，减少长文写作一直看底边",
+                self.toggle_pill(
+                    "typewriter-mode-toggle",
+                    typewriter_mode,
+                    move |_, _, cx| {
+                        let next = !typewriter_mode;
+                        let val = if next { "true" } else { "false" };
+                        apply_setting(cx, "typewriter_mode", val, move |s| {
+                            s.typewriter_mode = next;
+                        });
+                    },
+                    cx,
+                ),
+            ))
             .into_any_element()
     }
 
-    fn render_files_tab(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+    fn render_files_tab(
+        &self,
+        settings: &Settings,
+        panel: &SettingsPanelState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let hot_exit = settings.hot_exit;
         let restore_session = settings.restore_session;
         let ext_ctrl = self.segmented(
@@ -1581,6 +1603,176 @@ impl Editor {
                     cx,
                 ),
             ))
+            .child(self.render_image_folder_setting(settings, panel, cx))
+            .into_any_element()
+    }
+
+    fn render_image_folder_setting(
+        &self,
+        settings: &Settings,
+        panel: &SettingsPanelState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cur = settings.image_folder.as_str();
+        let editing_here = panel.editing.as_ref().filter(|e| e.key == "image_folder");
+        let is_custom = editing_here.is_some() || !matches!(cur, "pictures" | "assets" | "." | "");
+        let ed_custom = cx.entity();
+        let cur_owned = cur.to_owned();
+        let theme = &self.theme;
+        let hover_bg = theme.surface.code;
+
+        let controls = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(self.segmented(
+                "image-folder-choice",
+                &[
+                    ("pictures", cur == "pictures" && editing_here.is_none(), "\"pictures\""),
+                    ("assets", cur == "assets" && editing_here.is_none(), "\"assets\""),
+                    ("当前目录", (cur == "." || cur.is_empty()) && editing_here.is_none(), "\".\""),
+                ],
+                |editor, val, cx| {
+                    if let Some(p) = &mut editor.settings_panel {
+                        p.editing = None;
+                    }
+                    apply_setting(cx, "image_folder", val, move |s| {
+                        let _ = s.set("image_folder", val);
+                    });
+                },
+                cx,
+            ))
+            .child(
+                div()
+                    .id("image-folder-custom-btn")
+                    .px_2p5()
+                    .py_1()
+                    .rounded(theme.radius_small)
+                    .border_1()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .when(is_custom, |d| {
+                        d.bg(theme.accent)
+                            .border_color(theme.accent)
+                            .text_color(theme.text.on_accent)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!is_custom, |d| {
+                        d.bg(theme.surface.canvas)
+                            .border_color(theme.border.control)
+                            .text_color(theme.text.primary)
+                            .hover(move |s| s.bg(hover_bg))
+                    })
+                    .child(if is_custom && editing_here.is_none() {
+                        format!("自定义: {cur}")
+                    } else {
+                        "自定义".to_owned()
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let val = cur_owned.clone();
+                        ed_custom.update(cx, |editor, cx| {
+                            if let Some(p) = &mut editor.settings_panel {
+                                p.editing = Some(ValueEditState {
+                                    key: "image_folder",
+                                    value: val,
+                                    error: None,
+                                });
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+
+        let edit_row = editing_here.map(|edit| {
+            let ed_ok = cx.entity();
+            let ed_cancel = cx.entity();
+            div()
+                .w_full()
+                .pb_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .px_2()
+                                .py_1()
+                                .rounded(theme.radius_small)
+                                .border_1()
+                                .border_color(theme.accent)
+                                .bg(theme.surface.canvas)
+                                .text_size(px(12.))
+                                .text_color(theme.text.primary)
+                                .child(format!("{}|", edit.value)),
+                        )
+                        .child(
+                            div()
+                                .id("image-folder-edit-ok")
+                                .px_2p5()
+                                .py_1()
+                                .rounded(theme.radius_small)
+                                .bg(theme.accent)
+                                .text_color(theme.text.on_accent)
+                                .text_size(px(12.))
+                                .cursor_pointer()
+                                .child("确定")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        ed_ok.update(cx, |e, cx| e.commit_settings_panel_edit(cx));
+                                    },
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("image-folder-edit-cancel")
+                                .px_2()
+                                .py_1()
+                                .rounded(theme.radius_small)
+                                .border_1()
+                                .border_color(theme.border.control)
+                                .text_size(px(12.))
+                                .text_color(theme.text.muted)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .child("取消")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        ed_cancel.update(cx, |e, cx| {
+                                            if let Some(p) = &mut e.settings_panel {
+                                                p.editing = None;
+                                            }
+                                            cx.notify();
+                                        });
+                                    },
+                                ),
+                        ),
+                )
+                .children(edit.error.clone().map(|err| {
+                    div().text_size(px(11.)).text_color(theme.accent).child(err)
+                }))
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .child(self.setting_row(
+                "粘贴截图保存目录",
+                "相对于当前文档的文件夹名称（默认 pictures，设为 . 则直接存到同目录）",
+                controls,
+            ))
+            .children(edit_row)
             .into_any_element()
     }
 

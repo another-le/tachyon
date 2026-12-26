@@ -4867,3 +4867,70 @@ fn cjk_utf8_boundaries_do_not_panic_in_frontmatter_or_wrap(cx: &mut TestAppConte
     editor.update_in(cx, |e, window, cx| e.toggle_bold(&crate::editor::ToggleBold, window, cx));
     assert_eq!(text(&editor, cx), "中文hello世界\n");
 }
+
+#[gpui::test]
+fn clean_blank_lines_and_jump_history_work(cx: &mut TestAppContext) {
+    let raw = "a\n\n\n\nb\n\n```rust\nx\n\n\ny\n```\n\n\n";
+    let (cleaned, removed) = crate::editor::clean_markdown_blank_lines(raw);
+    assert_eq!(cleaned, "a\n\nb\n\n```rust\nx\n\n\ny\n```\n");
+    assert_eq!(removed, 4);
+
+    let mut long_doc = String::new();
+    for i in 0..20 {
+        long_doc.push_str(&format!("line {i} content padding\n"));
+    }
+    let far = long_doc.find("line 15").expect("line 15");
+    let (editor, cx) = open(&long_doc, cx);
+    editor.update(cx, |e, cx| e.move_to(0, false, cx));
+    editor.update(cx, |e, cx| e.move_to(far, false, cx));
+    editor.update_in(cx, |e, window, cx| e.jump_back(&crate::editor::JumpBack, window, cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 0);
+    editor.update_in(cx, |e, window, cx| e.jump_forward(&crate::editor::JumpForward, window, cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), far);
+}
+
+#[gpui::test]
+fn highlight_quick_inserts_settings_and_sidebar_file_actions(cx: &mut TestAppContext) {
+    let mut settings = crate::Settings::default();
+    assert!(!settings.typewriter_mode);
+    assert_eq!(settings.image_folder, "pictures");
+    assert!(settings.set("typewriter_mode", "true").is_ok());
+    assert!(settings.typewriter_mode);
+    assert!(settings.set("image_folder", "\"img/notes\"").is_ok());
+    assert_eq!(settings.image_folder, "img/notes");
+    assert!(settings.set("image_folder", "\"../escape\"").is_err());
+
+    let dir = backup_dir("sidebar-new-rename");
+    let first = dir.join("first.md");
+    std::fs::write(&first, "hello\n").expect("write first");
+    let (editor, cx) = open_file(&first, cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.selection = 0..5;
+        e.reversed = false;
+        e.toggle_highlight(&crate::editor::ToggleHighlight, window, cx);
+    });
+    assert_eq!(text(&editor, cx), "==hello==\n");
+    editor.update(cx, |e, cx| e.insert_blockquote(cx));
+    assert_eq!(text(&editor, cx), "> ==hello==\n");
+
+    editor.update_in(cx, |e, window, cx| {
+        if e.outline.is_none() {
+            e.toggle_outline(&crate::editor::ToggleOutline, window, cx);
+        }
+        e.start_new_note_in_tree(cx);
+        e.outline_file_input("second", cx);
+        e.commit_outline_file_action(window, cx);
+    });
+    let second = dir.join("second.md");
+    assert!(second.exists(), "created second.md");
+
+    editor.update_in(cx, |e, window, cx| {
+        e.start_rename_in_tree(second.clone(), cx);
+        for _ in 0.."second.md".len() {
+            e.outline_file_backspace(cx);
+        }
+        e.outline_file_input("renamed", cx);
+        e.commit_outline_file_action(window, cx);
+    });
+    assert!(!second.exists() && dir.join("renamed.md").exists(), "renamed to renamed.md");
+}

@@ -86,6 +86,7 @@ actions!(
         ToggleItalic,
         ToggleInlineCode,
         ToggleStrike,
+        ToggleHighlight,
         InsertLink,
         Heading1,
         Heading2,
@@ -96,6 +97,10 @@ actions!(
         MoveLineUp,
         MoveLineDown,
         DuplicateLine,
+        JumpBack,
+        JumpForward,
+        ToggleTypewriterMode,
+        CleanBlankLines,
     ]
 );
 
@@ -160,6 +165,7 @@ pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec::new("editor::ToggleItalic", "斜体", "排版", "secondary-i"),
     ShortcutSpec::new("editor::ToggleInlineCode", "行内代码", "排版", "secondary-shift-k"),
     ShortcutSpec::new("editor::ToggleStrike", "删除线", "排版", "secondary-shift-x"),
+    ShortcutSpec::new("editor::ToggleHighlight", "高亮", "排版", "secondary-shift-h"),
     ShortcutSpec::new("editor::InsertLink", "插入链接", "排版", "secondary-k"),
     ShortcutSpec::new("editor::Heading1", "一级标题", "排版", "secondary-1"),
     ShortcutSpec::new("editor::Heading2", "二级标题", "排版", "secondary-2"),
@@ -170,6 +176,10 @@ pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec::new("editor::MoveLineUp", "上移当前行", "编辑与查找", "alt-up"),
     ShortcutSpec::new("editor::MoveLineDown", "下移当前行", "编辑与查找", "alt-down"),
     ShortcutSpec::new("editor::DuplicateLine", "复制当前行", "编辑与查找", "secondary-shift-d"),
+    ShortcutSpec::new("editor::CleanBlankLines", "清理多余空行", "编辑与查找", ""),
+    ShortcutSpec::new("editor::JumpBack", "返回上次光标位置", "视图与导航", "alt-left"),
+    ShortcutSpec::new("editor::JumpForward", "前进到下一光标位置", "视图与导航", "alt-right"),
+    ShortcutSpec::new("editor::ToggleTypewriterMode", "打字机模式", "视图与导航", ""),
 ];
 
 /// Converts a recorded GPUI `Keystroke` into a `Keystroke::parse`-compatible binding string.
@@ -387,6 +397,9 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
     bind("editor::ToggleStrike", &["secondary-shift-x"], |k, c| {
         KeyBinding::new(k, ToggleStrike, c)
     });
+    bind("editor::ToggleHighlight", &["secondary-shift-h"], |k, c| {
+        KeyBinding::new(k, ToggleHighlight, c)
+    });
     bind("editor::InsertLink", &["secondary-k"], |k, c| KeyBinding::new(k, InsertLink, c));
     bind("editor::Heading1", &["secondary-1"], |k, c| KeyBinding::new(k, Heading1, c));
     bind("editor::Heading2", &["secondary-2"], |k, c| KeyBinding::new(k, Heading2, c));
@@ -399,6 +412,10 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
     bind("editor::DuplicateLine", &["secondary-shift-d"], |k, c| {
         KeyBinding::new(k, DuplicateLine, c)
     });
+    bind("editor::CleanBlankLines", &[], |k, c| KeyBinding::new(k, CleanBlankLines, c));
+    bind("editor::JumpBack", &["alt-left"], |k, c| KeyBinding::new(k, JumpBack, c));
+    bind("editor::JumpForward", &["alt-right"], |k, c| KeyBinding::new(k, JumpForward, c));
+    bind("editor::ToggleTypewriterMode", &[], |k, c| KeyBinding::new(k, ToggleTypewriterMode, c));
 
     bindings
 }
@@ -501,6 +518,13 @@ pub struct Editor {
     pub(crate) reveal_target_y: Option<(usize, Option<Pixels>)>,
     /// Last observed caret Y offset from the top of the list viewport while editing.
     pub(crate) last_caret_viewport_y: Option<Pixels>,
+    /// Keep the active line near the upper-middle of the viewport while editing (synced from
+    /// `Settings::typewriter_mode`).
+    pub(crate) typewriter_mode: bool,
+    /// Caret offset jump history for `Alt+Left` / `Alt+Right` navigation.
+    pub(crate) jump_back: Vec<usize>,
+    pub(crate) jump_forward: Vec<usize>,
+    navigating_jump: bool,
     /// Left-hand outline sidebar (`outline.rs`), `None` while closed.
     pub(crate) outline: Option<crate::outline::OutlineState>,
     /// Preserved heading fold state when closing and reopening the outline sidebar in this window.
@@ -743,6 +767,10 @@ impl Editor {
             reveal_recovery_used: false,
             reveal_target_y: None,
             last_caret_viewport_y: None,
+            typewriter_mode: settings.typewriter_mode,
+            jump_back: Vec::new(),
+            jump_forward: Vec::new(),
+            navigating_jump: false,
             outline: if settings.outline_open {
                 Some(crate::outline::OutlineState::new(settings.zoom))
             } else {
@@ -1271,6 +1299,13 @@ impl Editor {
             self.list.remeasure();
             cx.notify();
         }
+        if settings.typewriter_mode != self.typewriter_mode {
+            self.typewriter_mode = settings.typewriter_mode;
+            if self.typewriter_mode {
+                self.reveal_cursor();
+            }
+            cx.notify();
+        }
         if settings.auto_save {
             self.schedule_auto_save(cx);
         } else {
@@ -1307,7 +1342,24 @@ impl Editor {
     pub(crate) fn move_to(&mut self, offset: usize, select: bool, cx: &mut Context<Self>) {
         self.flush_pending_paste(cx);
         self.editing = !self.locked;
-        let offset = offset.min(self.doc.len());
+        let len = self.doc.len();
+        let offset = offset.min(len);
+        if !self.navigating_jump && !select {
+            let prev = self.head().min(len);
+            if prev != offset {
+                let rope = self.doc.buffer().rope();
+                let line_diff = rope.byte_to_line(prev).abs_diff(rope.byte_to_line(offset));
+                if line_diff >= 4 || prev.abs_diff(offset) >= 120 {
+                    if self.jump_back.last().copied() != Some(prev) {
+                        self.jump_back.push(prev);
+                        if self.jump_back.len() > 64 {
+                            self.jump_back.remove(0);
+                        }
+                    }
+                    self.jump_forward.clear();
+                }
+            }
+        }
         if select {
             let tail = self.tail();
             self.reversed = offset < tail;
@@ -1514,6 +1566,15 @@ impl Editor {
             let max_rel = (viewport.size.height - line_height).max(px(0.));
             let rel = desired_y.map_or(max_rel / 2., |y| y.clamp(px(0.), max_rel));
             let target_top = viewport.top() + rel;
+            let distance = top - target_top;
+            if distance.abs() > px(1.) {
+                self.list.scroll_by(distance);
+                return true;
+            }
+            return false;
+        }
+        if self.typewriter_mode && viewport.size.height > px(0.) {
+            let target_top = viewport.top() + (viewport.size.height - line_height) * 0.42;
             let distance = top - target_top;
             if distance.abs() > px(1.) {
                 self.list.scroll_by(distance);
@@ -2333,6 +2394,49 @@ impl Editor {
 
     /// Inserts a display math block (`$$  $$\n`) as a single block at the caret and places the
     /// caret inside so the Typora-style live preview box opens immediately.
+    pub(crate) fn insert_toc(&mut self, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let start = self.selection.start;
+        let at_line_start =
+            start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
+        let prefix = if at_line_start { "" } else { "\n" };
+        let snippet = format!("{prefix}[TOC]\n");
+        let caret = start + snippet.len();
+        self.replace_selection_with(self.selection.clone(), &snippet, cx);
+        self.move_to(caret, false, cx);
+    }
+
+    pub(crate) fn insert_horizontal_rule(&mut self, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let start = self.selection.start;
+        let at_line_start =
+            start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
+        let prefix = if at_line_start { "" } else { "\n" };
+        let snippet = format!("{prefix}\n---\n\n");
+        let caret = start + snippet.len();
+        self.replace_selection_with(self.selection.clone(), &snippet, cx);
+        self.move_to(caret, false, cx);
+    }
+
+    pub(crate) fn insert_blockquote(&mut self, cx: &mut Context<Self>) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        let rope = self.doc.buffer().rope();
+        let start = movement::home(rope, self.selection.start);
+        let end = movement::end(rope, self.selection.end);
+        let chunk = rope.byte_slice(start..end).to_string();
+        let quoted: String =
+            chunk.split('\n').map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
+        let caret = start + quoted.len();
+        self.replace_selection_with(start..end, &quoted, cx);
+        self.move_to(caret, false, cx);
+    }
+
     pub(crate) fn insert_display_math(&mut self, cx: &mut Context<Self>) {
         if self.refuse_edit(cx) {
             return;
@@ -2775,6 +2879,84 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.toggle_inline_wrap("~~", cx);
+    }
+
+    pub(crate) fn toggle_highlight(
+        &mut self,
+        _: &ToggleHighlight,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_inline_wrap("==", cx);
+    }
+
+    pub(crate) fn jump_back(&mut self, _: &JumpBack, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.jump_back.pop() else { return };
+        let cur = self.head().min(self.doc.len());
+        if self.jump_forward.last().copied() != Some(cur) {
+            self.jump_forward.push(cur);
+            if self.jump_forward.len() > 64 {
+                self.jump_forward.remove(0);
+            }
+        }
+        self.navigating_jump = true;
+        self.move_to(target.min(self.doc.len()), false, cx);
+        self.navigating_jump = false;
+        self.anchor_caret_at_viewport_y(None);
+    }
+
+    pub(crate) fn jump_forward(&mut self, _: &JumpForward, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.jump_forward.pop() else { return };
+        let cur = self.head().min(self.doc.len());
+        if self.jump_back.last().copied() != Some(cur) {
+            self.jump_back.push(cur);
+            if self.jump_back.len() > 64 {
+                self.jump_back.remove(0);
+            }
+        }
+        self.navigating_jump = true;
+        self.move_to(target.min(self.doc.len()), false, cx);
+        self.navigating_jump = false;
+        self.anchor_caret_at_viewport_y(None);
+    }
+
+    pub(crate) fn toggle_typewriter_mode(
+        &mut self,
+        _: &ToggleTypewriterMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = !self.typewriter_mode;
+        let val = if next { "true" } else { "false" };
+        crate::settings::apply_setting(cx, "typewriter_mode", val, move |s| {
+            s.typewriter_mode = next;
+        });
+        let msg = if next { "已开启打字机模式" } else { "已关闭打字机模式" };
+        self.set_notice(msg.into(), cx);
+    }
+
+    pub(crate) fn clean_blank_lines(
+        &mut self,
+        _: &CleanBlankLines,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        self.flush_pending_paste(cx);
+        let original = self.text();
+        let (cleaned, removed) = clean_markdown_blank_lines(&original);
+        if removed == 0 || cleaned == original {
+            self.set_notice("文档已很整洁，无需清理".into(), cx);
+            return;
+        }
+        let old_head = self.head();
+        let doc_len = self.doc.len();
+        self.replace_selection_with(0..doc_len, &cleaned, cx);
+        let clamped = floor_char_boundary_str(&cleaned, old_head.min(cleaned.len()));
+        self.move_to(clamped, false, cx);
+        self.set_notice(format!("已清理 {removed} 个多余空行（Ctrl+Z 可撤销）").into(), cx);
     }
 
     pub(crate) fn insert_link_action(
@@ -4502,4 +4684,73 @@ fn markdown_wrap_pair(text: &str) -> Option<(&'static str, &'static str)> {
         "'" => Some(("'", "'")),
         _ => None,
     }
+}
+
+fn floor_char_boundary_str(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+/// Collapses runs of 2+ consecutive blank lines down to a single blank line and trims trailing
+/// blank lines at EOF while leaving fenced code blocks (` ``` ` / `~~~`) untouched.
+/// Returns `(cleaned_text, removed_blank_line_count)`.
+pub(crate) fn clean_markdown_blank_lines(src: &str) -> (String, usize) {
+    let had_trailing_nl = src.ends_with('\n');
+    let mut out_lines: Vec<&str> = Vec::new();
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut consecutive_blanks = 0usize;
+    let mut removed = 0usize;
+
+    for raw in src.lines() {
+        let trimmed = raw.trim_start_matches(' ');
+        let indent = raw.len() - trimmed.len();
+        if let Some((fc, open_len)) = in_fence {
+            out_lines.push(raw);
+            consecutive_blanks = 0;
+            if indent <= 3 {
+                let run = trimmed.bytes().take_while(|&b| b == fc).count();
+                if run >= open_len && trimmed[run..].trim().is_empty() {
+                    in_fence = None;
+                }
+            }
+            continue;
+        }
+        if indent <= 3
+            && let Some(&first) = trimmed.as_bytes().first()
+            && (first == b'`' || first == b'~')
+        {
+            let run = trimmed.bytes().take_while(|&b| b == first).count();
+            if run >= 3 && (first == b'~' || !trimmed[run..].contains('`')) {
+                in_fence = Some((first, run));
+                consecutive_blanks = 0;
+                out_lines.push(raw);
+                continue;
+            }
+        }
+        if raw.trim().is_empty() {
+            consecutive_blanks += 1;
+            if consecutive_blanks <= 1 {
+                out_lines.push("");
+            } else {
+                removed += 1;
+            }
+        } else {
+            consecutive_blanks = 0;
+            out_lines.push(raw);
+        }
+    }
+
+    while out_lines.last().is_some_and(|l| l.is_empty()) {
+        out_lines.pop();
+        removed += 1;
+    }
+
+    let mut out = out_lines.join("\n");
+    if !out.is_empty() && (had_trailing_nl || removed > 0) {
+        out.push('\n');
+    }
+    (out, removed)
 }

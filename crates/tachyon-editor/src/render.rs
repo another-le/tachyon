@@ -267,6 +267,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::toggle_italic))
             .on_action(cx.listener(Self::toggle_inline_code))
             .on_action(cx.listener(Self::toggle_strike))
+            .on_action(cx.listener(Self::toggle_highlight))
             .on_action(cx.listener(Self::insert_link_action))
             .on_action(cx.listener(Self::heading_1))
             .on_action(cx.listener(Self::heading_2))
@@ -277,6 +278,10 @@ impl Render for Editor {
             .on_action(cx.listener(Self::move_line_up))
             .on_action(cx.listener(Self::move_line_down))
             .on_action(cx.listener(Self::duplicate_line))
+            .on_action(cx.listener(Self::clean_blank_lines))
+            .on_action(cx.listener(Self::jump_back))
+            .on_action(cx.listener(Self::jump_forward))
+            .on_action(cx.listener(Self::toggle_typewriter_mode))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|editor, event: &MouseDownEvent, window, cx| {
@@ -1206,35 +1211,64 @@ impl Editor {
         if !can_insert && !has_selection {
             return None;
         }
-        let menu_w = px(184.);
-        let menu_h = px(12.)
-            + if can_insert { px(160.) } else { px(0.) }
-            + if in_table { px(38.) } else { px(0.) }
-            + if in_image { px(38.) } else { px(0.) }
-            + if has_selection { px(32.) } else { px(0.) };
+        let menu_w = px(224.);
+        let mut menu_h = px(16.) + px(28.); // padding + Select All
+        if has_selection {
+            menu_h += px(56.); // Copy + Copy as HTML
+        }
+        if has_selection && can_insert {
+            menu_h += px(28.) + px(36.); // Cut + format pills
+        }
+        if can_insert {
+            menu_h += px(56.); // Paste + Paste Plain
+            menu_h += px(9.) + px(140.) + px(36.); // divider + 5 inserts + 3 quick-insert pills
+            menu_h += px(9.) + px(28.); // divider + clean blank lines
+        }
+        if in_image {
+            menu_h += px(9.) + px(34.) + px(56.); // divider + align pills + reveal/copy path
+        }
+        if in_table {
+            menu_h += px(9.) + px(34.) + px(168.); // divider + align pills + 6 row/col actions
+        }
+        let max_h = (viewport.height - px(16.)).max(px(120.));
+        let clamped_h = menu_h.min(max_h);
         let left = pos.x.min((viewport.width - menu_w - px(8.)).max(px(8.))).max(px(8.));
-        let top = pos.y.min((viewport.height - menu_h - px(8.)).max(px(8.))).max(px(8.));
+        let top = pos.y.min((viewport.height - clamped_h - px(8.)).max(px(8.))).max(px(8.));
         let accent = theme.accent;
         let on_accent = theme.text.on_accent;
+        let muted = theme.text.muted;
         let radius = theme.radius_small;
-        let font_sz = px(13.);
+        let font_sz = px(12.5);
+        let border_subtle = theme.border.subtle;
+
+        type MenuAction = fn(&mut Editor, &mut Window, &mut Context<Editor>);
+        let divider = || div().w_full().h(px(1.)).my_1().bg(border_subtle);
 
         let item = |id: &'static str,
                     label: &'static str,
-                    on_click: fn(&mut Editor, &mut Window, &mut Context<Editor>),
+                    hint: &'static str,
+                    on_click: MenuAction,
                     cx: &mut Context<Self>| {
             let ed = cx.entity();
             div()
                 .id(id)
                 .w_full()
-                .px_3()
-                .py_1p5()
+                .px_2p5()
+                .py_1()
                 .rounded(radius)
                 .cursor_pointer()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
                 .text_size(font_sz)
                 .text_color(theme.text.primary)
                 .hover(move |s| s.bg(accent).text_color(on_accent))
                 .child(label)
+                .when(!hint.is_empty(), |d| {
+                    d.child(div().text_size(px(11.)).text_color(muted).child(hint))
+                })
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     ed.update(cx, |editor, cx| {
@@ -1275,6 +1309,8 @@ impl Editor {
                         .left(left)
                         .top(top)
                         .w(menu_w)
+                        .max_h(max_h)
+                        .overflow_y_scroll()
                         .p_1()
                         .rounded(theme.radius_medium)
                         .bg(theme.surface.raised)
@@ -1286,10 +1322,122 @@ impl Editor {
                         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                         })
+                        .children((has_selection && can_insert).then(|| {
+                            item(
+                                "ctx-cut",
+                                "剪切",
+                                "Ctrl+X",
+                                |e, w, cx| e.cut(&crate::editor::Cut, w, cx),
+                                cx,
+                            )
+                        }))
+                        .children(has_selection.then(|| {
+                            item(
+                                "ctx-copy",
+                                "复制",
+                                "Ctrl+C",
+                                |e, w, cx| e.copy(&crate::editor::Copy, w, cx),
+                                cx,
+                            )
+                        }))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-paste",
+                                "粘贴",
+                                "Ctrl+V",
+                                |e, w, cx| e.paste(&crate::editor::Paste, w, cx),
+                                cx,
+                            )
+                        }))
+                        .children(can_insert.then(|| {
+                            item(
+                                "ctx-paste-plain",
+                                "粘贴为纯文本",
+                                "Ctrl+Shift+V",
+                                |e, w, cx| e.paste_plain(&crate::editor::PastePlain, w, cx),
+                                cx,
+                            )
+                        }))
+                        .child(item(
+                            "ctx-select-all",
+                            "全选",
+                            "Ctrl+A",
+                            |e, w, cx| e.select_all(&crate::editor::SelectAll, w, cx),
+                            cx,
+                        ))
+                        .children(has_selection.then(|| {
+                            item(
+                                "ctx-copy-html",
+                                "复制为 HTML",
+                                "Ctrl+Shift+C",
+                                |e, w, cx| e.copy_as_html(&crate::editor::CopyAsHtml, w, cx),
+                                cx,
+                            )
+                        }))
+                        .children((has_selection && can_insert).then(|| {
+                            let hover_bg = theme.surface.code;
+                            let border = theme.border.control;
+                            let btns: [(&'static str, MenuAction); 5] = [
+                                ("B", |e, w, cx| e.toggle_bold(&crate::editor::ToggleBold, w, cx)),
+                                ("I", |e, w, cx| {
+                                    e.toggle_italic(&crate::editor::ToggleItalic, w, cx)
+                                }),
+                                ("S", |e, w, cx| {
+                                    e.toggle_strike(&crate::editor::ToggleStrike, w, cx)
+                                }),
+                                ("</>", |e, w, cx| {
+                                    e.toggle_inline_code(&crate::editor::ToggleInlineCode, w, cx)
+                                }),
+                                ("==", |e, w, cx| {
+                                    e.toggle_highlight(&crate::editor::ToggleHighlight, w, cx)
+                                }),
+                            ];
+                            let mut row = div()
+                                .w_full()
+                                .px_1()
+                                .py_1()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1();
+                            for (i, &(label, action)) in btns.iter().enumerate() {
+                                let ed = cx.entity();
+                                row = row.child(
+                                    div()
+                                        .id(("ctx-fmt", i))
+                                        .flex_1()
+                                        .py_0p5()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(border)
+                                        .text_center()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text.primary)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg))
+                                        .child(label)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                ed.update(cx, |editor, cx| {
+                                                    editor.context_menu = None;
+                                                    action(editor, window, cx);
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ),
+                                );
+                            }
+                            row
+                        }))
+                        .children(can_insert.then(divider))
                         .children(can_insert.then(|| {
                             item(
                                 "ctx-insert-table",
                                 "插入表格...",
+                                "",
                                 |e, _, cx| e.open_table_picker(cx),
                                 cx,
                             )
@@ -1298,6 +1446,7 @@ impl Editor {
                             item(
                                 "ctx-insert-image",
                                 "插入图片",
+                                "",
                                 |e, _, cx| e.insert_image_template(cx),
                                 cx,
                             )
@@ -1306,6 +1455,7 @@ impl Editor {
                             item(
                                 "ctx-insert-link",
                                 "插入链接",
+                                "Ctrl+K",
                                 |e, _, cx| e.insert_link_template(cx),
                                 cx,
                             )
@@ -1314,6 +1464,7 @@ impl Editor {
                             item(
                                 "ctx-insert-math",
                                 "插入行间公式",
+                                "",
                                 |e, _, cx| e.insert_display_math(cx),
                                 cx,
                             )
@@ -1322,17 +1473,67 @@ impl Editor {
                             item(
                                 "ctx-insert-code",
                                 "插入代码块",
+                                "",
                                 |e, _, cx| e.insert_code_block(cx),
                                 cx,
                             )
                         }))
+                        .children(can_insert.then(|| {
+                            let hover_bg = theme.surface.code;
+                            let border = theme.border.control;
+                            let quick: [(&'static str, fn(&mut Editor, &mut Context<Editor>)); 3] =
+                                [
+                                    ("目录", Editor::insert_toc),
+                                    ("分割线", Editor::insert_horizontal_rule),
+                                    ("引用块", Editor::insert_blockquote),
+                                ];
+                            let mut row = div()
+                                .w_full()
+                                .px_1()
+                                .py_1()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1();
+                            for (i, &(label, action)) in quick.iter().enumerate() {
+                                let ed = cx.entity();
+                                row = row.child(
+                                    div()
+                                        .id(("ctx-quick-ins", i))
+                                        .flex_1()
+                                        .py_0p5()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(border)
+                                        .text_center()
+                                        .text_size(px(11.))
+                                        .text_color(theme.text.primary)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg))
+                                        .child(label)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                ed.update(cx, |editor, cx| {
+                                                    editor.context_menu = None;
+                                                    action(editor, cx);
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ),
+                                );
+                            }
+                            row
+                        }))
+                        .children(in_image.then(divider))
                         .children(in_image.then(|| {
                             use crate::media::ImageAlign;
                             let hover_bg = theme.surface.code;
                             let border = theme.border.control;
                             let mut row = div()
                                 .w_full()
-                                .px_2()
+                                .px_1()
                                 .py_1()
                                 .flex()
                                 .flex_row()
@@ -1376,13 +1577,32 @@ impl Editor {
                             }
                             row
                         }))
+                        .children(in_image.then(|| {
+                            item(
+                                "ctx-img-reveal",
+                                "打开图片所在文件夹",
+                                "",
+                                |e, _, cx| e.reveal_image_at_caret(cx),
+                                cx,
+                            )
+                        }))
+                        .children(in_image.then(|| {
+                            item(
+                                "ctx-img-copy-path",
+                                "复制图片绝对路径",
+                                "",
+                                |e, _, cx| e.copy_image_path_at_caret(cx),
+                                cx,
+                            )
+                        }))
+                        .children(in_table.then(divider))
                         .children(in_table.then(|| {
                             use crate::tables::TableAlign;
                             let hover_bg = theme.surface.code;
                             let border = theme.border.control;
                             let mut row = div()
                                 .w_full()
-                                .px_2()
+                                .px_1()
                                 .py_1()
                                 .flex()
                                 .flex_row()
@@ -1433,45 +1653,55 @@ impl Editor {
                                 .child(item(
                                     "ctx-tbl-row-above",
                                     "在上方插入行",
+                                    "",
                                     |e, _, cx| e.table_insert_row(true, cx),
                                     cx,
                                 ))
                                 .child(item(
                                     "ctx-tbl-row-below",
                                     "在下方插入行",
+                                    "",
                                     |e, _, cx| e.table_insert_row(false, cx),
                                     cx,
                                 ))
                                 .child(item(
                                     "ctx-tbl-row-del",
                                     "删除当前行",
+                                    "",
                                     |e, _, cx| e.table_delete_row(cx),
                                     cx,
                                 ))
                                 .child(item(
                                     "ctx-tbl-col-left",
                                     "在左侧插入列",
+                                    "",
                                     |e, _, cx| e.table_insert_column(true, cx),
                                     cx,
                                 ))
                                 .child(item(
                                     "ctx-tbl-col-right",
                                     "在右侧插入列",
+                                    "",
                                     |e, _, cx| e.table_insert_column(false, cx),
                                     cx,
                                 ))
                                 .child(item(
                                     "ctx-tbl-col-del",
                                     "删除当前列",
+                                    "",
                                     |e, _, cx| e.table_delete_column(cx),
                                     cx,
                                 ))
                         }))
-                        .children(has_selection.then(|| {
+                        .children(can_insert.then(divider))
+                        .children(can_insert.then(|| {
                             item(
-                                "ctx-copy-html",
-                                "复制为 HTML",
-                                |e, w, cx| e.copy_as_html(&crate::editor::CopyAsHtml, w, cx),
+                                "ctx-clean-blanks",
+                                "清理多余空行",
+                                "",
+                                |e, w, cx| {
+                                    e.clean_blank_lines(&crate::editor::CleanBlankLines, w, cx)
+                                },
                                 cx,
                             )
                         })),

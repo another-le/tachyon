@@ -136,6 +136,14 @@ pub(crate) struct FileTreeRow {
 }
 
 /// Per-window state for the left outline sidebar; `None` on [`Editor`] while closed.
+/// Active inline file-creation or rename prompt inside the sidebar Files tab.
+#[derive(Clone, Debug)]
+pub(crate) enum FileTreeAction {
+    NewFile { dir: std::path::PathBuf, name: String, error: Option<String> },
+    RenameFile { path: std::path::PathBuf, name: String, error: Option<String> },
+}
+
+/// Flattened visible rows for the Files tab.
 pub(crate) struct OutlineState {
     pub(crate) tab: SidebarTab,
     pub(crate) entries: Vec<OutlineEntry>,
@@ -165,6 +173,7 @@ pub(crate) struct OutlineState {
     pub(crate) file_tree_rows: Vec<FileTreeRow>,
     pub(crate) file_tree_list: ListState,
     pub(crate) file_tree_dirty: bool,
+    pub(crate) file_action: Option<FileTreeAction>,
 }
 
 impl OutlineState {
@@ -186,6 +195,7 @@ impl OutlineState {
             file_tree_rows: Vec::new(),
             file_tree_list: ListState::new(0, ListAlignment::Top, px(400.)),
             file_tree_dirty: true,
+            file_action: None,
         }
     }
 
@@ -503,6 +513,176 @@ impl Editor {
         }
     }
 
+    /// Whether the sidebar Files tab currently has an active inline new-file / rename prompt.
+    pub(crate) fn outline_file_editing(&self) -> bool {
+        self.outline.as_ref().is_some_and(|o| o.file_action.is_some())
+    }
+
+    /// Starts an inline prompt in the Files tab to create a new Markdown note in the current dir.
+    pub(crate) fn start_new_note_in_tree(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.outline.as_ref().and_then(|o| o.file_tree_root.clone()).or_else(|| {
+            self.file.as_ref().and_then(|p| p.parent()).map(std::path::Path::to_path_buf)
+        }) else {
+            return;
+        };
+        if let Some(o) = self.outline.as_mut() {
+            o.tab = SidebarTab::Files;
+            o.file_action = Some(FileTreeAction::NewFile { dir, name: String::new(), error: None });
+            cx.notify();
+        }
+    }
+
+    /// Starts an inline prompt in the Files tab to rename `path`.
+    pub(crate) fn start_rename_in_tree(
+        &mut self,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let current = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(o) = self.outline.as_mut() {
+            o.tab = SidebarTab::Files;
+            o.file_action = Some(FileTreeAction::RenameFile { path, name: current, error: None });
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn outline_file_input(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(action) = self.outline.as_mut().and_then(|o| o.file_action.as_mut()) else {
+            return;
+        };
+        let clean = text.lines().next().unwrap_or("");
+        match action {
+            FileTreeAction::NewFile { name, error, .. }
+            | FileTreeAction::RenameFile { name, error, .. } => {
+                name.push_str(clean);
+                *error = None;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn outline_file_backspace(&mut self, cx: &mut Context<Self>) {
+        let Some(action) = self.outline.as_mut().and_then(|o| o.file_action.as_mut()) else {
+            return;
+        };
+        match action {
+            FileTreeAction::NewFile { name, error, .. }
+            | FileTreeAction::RenameFile { name, error, .. } => {
+                name.pop();
+                *error = None;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_outline_file_action(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(o) = self.outline.as_mut()
+            && o.file_action.take().is_some()
+        {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn commit_outline_file_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(action) = self.outline.as_ref().and_then(|o| o.file_action.clone()) else {
+            return;
+        };
+        let set_err = |this: &mut Editor, msg: String, cx: &mut Context<Self>| {
+            if let Some(act) = this.outline.as_mut().and_then(|o| o.file_action.as_mut()) {
+                match act {
+                    FileTreeAction::NewFile { error, .. }
+                    | FileTreeAction::RenameFile { error, .. } => *error = Some(msg),
+                }
+            }
+            cx.notify();
+        };
+        let validate_name = |raw: &str| -> Result<String, String> {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("文件名不能为空".to_owned());
+            }
+            if trimmed.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || trimmed == "."
+                || trimmed == ".."
+            {
+                return Err("文件名包含非法字符".to_owned());
+            }
+            if std::path::Path::new(trimmed).extension().is_none() {
+                Ok(format!("{trimmed}.md"))
+            } else {
+                Ok(trimmed.to_owned())
+            }
+        };
+        match action {
+            FileTreeAction::NewFile { dir, name, .. } => {
+                let file_name = match validate_name(&name) {
+                    Ok(n) => n,
+                    Err(e) => return set_err(self, e, cx),
+                };
+                let dest = dir.join(&file_name);
+                if dest.exists() {
+                    return set_err(self, "同名文件已存在".to_owned(), cx);
+                }
+                if let Err(err) = std::fs::write(&dest, "") {
+                    return set_err(self, format!("创建失败: {err}"), cx);
+                }
+                if let Some(o) = self.outline.as_mut() {
+                    o.file_action = None;
+                    o.file_tree_dirty = true;
+                }
+                if let Some(open) =
+                    cx.try_global::<crate::editor::OpenPaths>().map(|o| o.0.clone())
+                {
+                    open(vec![dest], cx);
+                }
+                cx.notify();
+            }
+            FileTreeAction::RenameFile { path, name, .. } => {
+                let file_name = match validate_name(&name) {
+                    Ok(n) => n,
+                    Err(e) => return set_err(self, e, cx),
+                };
+                let Some(parent) = path.parent() else {
+                    return set_err(self, "无法解析父目录".to_owned(), cx);
+                };
+                let dest = parent.join(&file_name);
+                if dest == path {
+                    if let Some(o) = self.outline.as_mut() {
+                        o.file_action = None;
+                    }
+                    cx.notify();
+                    return;
+                }
+                if dest.exists() {
+                    return set_err(self, "目标文件名已存在".to_owned(), cx);
+                }
+                if let Err(err) = std::fs::rename(&path, &dest) {
+                    return set_err(self, format!("重命名失败: {err}"), cx);
+                }
+                if self.file.as_deref() == Some(path.as_path()) {
+                    crate::picker::RecentFiles::note(&dest, cx);
+                    self.disk_stamp = crate::disk::DiskStamp::of(&dest);
+                    self.file = Some(dest);
+                    self.sync_title(window);
+                }
+                if let Some(o) = self.outline.as_mut() {
+                    o.file_action = None;
+                    o.file_tree_dirty = true;
+                }
+                cx.notify();
+            }
+        }
+    }
+
     /// Scans `root` into flattened visible `FileTreeRow` entries for the sidebar Files tab.
     fn sync_file_tree(&mut self) {
         let root = self.file.as_ref().and_then(|p| p.parent()).map(std::path::Path::to_path_buf);
@@ -538,15 +718,22 @@ impl Editor {
             if item.is_dir { if item.expanded { "\u{25be} " } else { "\u{25b8} " } } else { "" };
         let label: SharedString = format!("{icon}{}", item.name).into();
         let path_click = item.path.clone();
+        let path_rename = item.path.clone();
         let is_dir = item.is_dir;
+        let rename_editor = cx.entity();
+        let muted = theme.text.muted;
         div()
             .id(("file-tree-row", row))
             .w_full()
             .pl(pad)
-            .pr_2()
+            .pr_1p5()
             .py_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_1()
             .text_size(px(12.5))
-            .truncate()
             .cursor_pointer()
             .text_color(if is_current {
                 theme.accent
@@ -557,7 +744,23 @@ impl Editor {
             })
             .when(is_current, |d| d.bg(active_bg).font_weight(FontWeight::SEMIBOLD))
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-            .child(label)
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .children((!is_dir).then(|| {
+                div()
+                    .id(("file-tree-rename", row))
+                    .flex_none()
+                    .px_1()
+                    .rounded(theme.radius_small)
+                    .text_size(px(11.))
+                    .text_color(muted)
+                    .hover(move |s| s.text_color(hover_fg))
+                    .child("\u{270e}")
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let p = path_rename.clone();
+                        rename_editor.update(cx, |e, cx| e.start_rename_in_tree(p, cx));
+                    })
+            }))
             .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 if is_dir {
@@ -604,6 +807,7 @@ impl Editor {
             file_tree_list,
             file_tree_empty,
             has_file_root,
+            file_action,
         ) = {
             let outline = self.outline.as_ref()?;
             let has_any_parent = outline.entries.iter().any(|e| e.has_children);
@@ -620,11 +824,13 @@ impl Editor {
                 outline.file_tree_list.clone(),
                 outline.file_tree_rows.is_empty(),
                 outline.file_tree_root.is_some(),
+                outline.file_action.clone(),
             )
         };
         let theme = &self.theme;
         let close_editor = cx.entity();
         let fold_all_editor = cx.entity();
+        let new_note_editor = cx.entity();
         let refresh_editor = cx.entity();
         let tab_outline_editor = cx.entity();
         let tab_files_editor = cx.entity();
@@ -703,6 +909,26 @@ impl Editor {
                 })
         });
 
+        let new_note_button = (active_tab == SidebarTab::Files && has_file_root).then(|| {
+            div()
+                .id("file-tree-new")
+                .flex_none()
+                .size(px(20.))
+                .rounded(theme.radius_small)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .text_color(theme.text.muted)
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child("+")
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    new_note_editor.update(cx, |editor, cx| editor.start_new_note_in_tree(cx));
+                })
+        });
+
         let refresh_button = (active_tab == SidebarTab::Files).then(|| {
             div()
                 .id("file-tree-refresh")
@@ -744,6 +970,7 @@ impl Editor {
                     .items_center()
                     .gap_1()
                     .children(fold_all_button)
+                    .children(new_note_button)
                     .children(refresh_button)
                     .child(
                         div()
@@ -773,8 +1000,109 @@ impl Editor {
 
         let scrollbar_layer = self.outline_scrollbar_layer(cx);
 
+        let file_action_bar = file_action.map(|action| {
+            let (title, typed, err) = match action {
+                FileTreeAction::NewFile { name, error, .. } => ("新建笔记", name, error),
+                FileTreeAction::RenameFile { name, error, .. } => ("重命名文件", name, error),
+            };
+            let ed_ok = cx.entity();
+            let ed_cancel = cx.entity();
+            let display = if typed.is_empty() {
+                "输入文件名 (默认 .md)".to_owned()
+            } else {
+                format!("{typed}|")
+            };
+            let is_empty_input = typed.is_empty();
+            div()
+                .id("file-tree-action-bar")
+                .flex_none()
+                .px_2()
+                .py_1p5()
+                .border_b_1()
+                .border_color(theme.border.subtle)
+                .bg(theme.surface.canvas)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.))
+                        .text_color(theme.text.muted)
+                        .child(title)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id("file-tree-action-ok")
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(theme.radius_small)
+                                        .bg(accent)
+                                        .text_color(theme.text.on_accent)
+                                        .cursor_pointer()
+                                        .child("确定")
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                ed_ok.update(cx, |e, cx| {
+                                                    e.commit_outline_file_action(window, cx);
+                                                });
+                                            },
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("file-tree-action-cancel")
+                                        .px_1()
+                                        .py_0p5()
+                                        .rounded(theme.radius_small)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                                        .child("\u{2715}")
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                ed_cancel.update(cx, |e, cx| {
+                                                    e.cancel_outline_file_action(cx);
+                                                });
+                                            },
+                                        ),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .px_2()
+                        .py_1()
+                        .rounded(theme.radius_small)
+                        .border_1()
+                        .border_color(accent)
+                        .bg(theme.surface.raised)
+                        .text_size(px(12.))
+                        .text_color(if is_empty_input {
+                            theme.text.muted
+                        } else {
+                            theme.text.primary
+                        })
+                        .truncate()
+                        .child(display),
+                )
+                .children(err.map(|msg| {
+                    div().text_size(px(11.)).text_color(theme.accent).child(msg)
+                }))
+        });
+
         let body: AnyElement = if active_tab == SidebarTab::Files {
-            if !has_file_root {
+            let list_el: AnyElement = if !has_file_root {
                 div()
                     .flex_1()
                     .px_3()
@@ -801,7 +1129,16 @@ impl Editor {
                 .flex_1()
                 .py_1()
                 .into_any_element()
-            }
+            };
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(file_action_bar)
+                .child(list_el)
+                .into_any_element()
         } else if is_empty {
             div()
                 .flex_1()

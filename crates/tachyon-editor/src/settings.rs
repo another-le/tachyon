@@ -172,6 +172,10 @@ pub struct Settings {
     pub auto_save: bool,
     /// Seconds to wait after the last edit before auto-saving (`1..=300`).
     pub auto_save_delay_secs: u64,
+    /// Keep the active line near the upper-middle of the viewport while typing.
+    pub typewriter_mode: bool,
+    /// Subfolder next to the document where pasted screenshots are saved (`"."` = same folder).
+    pub image_folder: String,
     /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
     /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -208,6 +212,8 @@ impl Default for Settings {
             banner_timeout_secs: 10,
             auto_save: true,
             auto_save_delay_secs: 3,
+            typewriter_mode: false,
+            image_folder: "pictures".to_owned(),
             shortcuts: std::collections::BTreeMap::new(),
             outline_open: false,
             outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
@@ -312,6 +318,12 @@ auto_save = true
 
 # Seconds to wait after the last edit before auto-saving (1-300).
 auto_save_delay_secs = 3
+
+# Keep the active line near the upper-middle of the viewport while typing.
+typewriter_mode = false
+
+# Subfolder next to the document where pasted screenshots are saved (\".\" = same folder).
+image_folder = \"pictures\"
 ";
 
 /// How the Preferences panel edits a setting.
@@ -359,6 +371,8 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("banner_timeout_secs", "Banner auto-dismiss seconds", Kind::Value),
     ("auto_save", "Auto-save modified files", Kind::Flag),
     ("auto_save_delay_secs", "Auto-save delay seconds", Kind::Value),
+    ("typewriter_mode", "Typewriter scrolling", Kind::Flag),
+    ("image_folder", "Pasted image folder", Kind::Value),
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
@@ -527,6 +541,21 @@ impl Settings {
                 Ok(secs) if (1..=300).contains(&secs) => self.auto_save_delay_secs = secs,
                 _ => return Err("auto_save_delay_secs is an integer from 1 to 300".into()),
             },
+            "typewriter_mode" => self.typewriter_mode = flag(key)?,
+            "image_folder" => {
+                if unquoted.contains('\n') || unquoted.contains('\r') {
+                    return Err("image_folder cannot contain line breaks".into());
+                }
+                let trimmed = unquoted.trim();
+                if trimmed.split(['/', '\\']).any(|seg| seg == "..") {
+                    return Err("image_folder cannot contain `..`".into());
+                }
+                self.image_folder = if trimmed.is_empty() {
+                    ".".to_owned()
+                } else {
+                    trimmed.trim_matches(['/', '\\']).to_owned()
+                };
+            }
             "outline_open" => self.outline_open = flag(key)?,
             // Legacy key: kept accepted so existing settings.toml files do not warn on startup.
             "outline_expanded" => {
@@ -603,6 +632,8 @@ impl Settings {
             "banner_timeout_secs" => self.banner_timeout_secs.to_string(),
             "auto_save" => flag(self.auto_save),
             "auto_save_delay_secs" => self.auto_save_delay_secs.to_string(),
+            "typewriter_mode" => flag(self.typewriter_mode),
+            "image_folder" => quoted(&self.image_folder),
             "outline_open" => flag(self.outline_open),
             "outline_width" => self.outline_width.to_string(),
             other => {

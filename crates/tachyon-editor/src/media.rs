@@ -629,9 +629,12 @@ fn save_clipboard_image_bytes(
     bytes: &[u8],
     ext: &str,
     doc_file: Option<&Path>,
+    folder_name: &str,
 ) -> std::io::Result<PathBuf> {
+    let sub = folder_name.trim().trim_matches(['/', '\\']);
     let dir = match doc_file.and_then(Path::parent) {
-        Some(parent) => parent.join("pictures"),
+        Some(parent) if sub.is_empty() || sub == "." => parent.to_path_buf(),
+        Some(parent) => parent.join(sub),
         None => std::env::temp_dir().join("tachyon-images"),
     };
     std::fs::create_dir_all(&dir)?;
@@ -841,10 +844,14 @@ impl Editor {
             return false;
         }
         let doc_file = self.file.clone();
+        let image_folder = cx
+            .try_global::<crate::Settings>()
+            .map(|s| s.image_folder.clone())
+            .unwrap_or_else(|| "pictures".to_owned());
         if let Some(read_image) = cx.try_global::<ImageClipboardReader>().map(|r| r.0)
             && let Some((ext, bytes)) = read_image()
         {
-            match save_clipboard_image_bytes(&bytes, ext, doc_file.as_deref()) {
+            match save_clipboard_image_bytes(&bytes, ext, doc_file.as_deref(), &image_folder) {
                 Ok(dest) => {
                     self.insert_saved_image(&dest, cx);
                     return true;
@@ -866,7 +873,8 @@ impl Editor {
                         Some(png) => ("png", png),
                         None => (image_ext(img.format()), img.bytes()),
                     };
-                    match save_clipboard_image_bytes(bytes, ext, doc_file.as_deref()) {
+                    match save_clipboard_image_bytes(bytes, ext, doc_file.as_deref(), &image_folder)
+                    {
                         Ok(dest) => {
                             self.insert_saved_image(&dest, cx);
                             return true;
@@ -889,6 +897,37 @@ impl Editor {
             }
         }
         false
+    }
+
+    /// Reveals the image file referenced by the `![...](...)` slot at the caret in the OS file
+    /// manager (or its parent folder if the file does not exist yet).
+    pub(crate) fn reveal_image_at_caret(&mut self, cx: &mut Context<Self>) {
+        let Some(slot) = self.image_slot_at_caret() else { return };
+        let Some(path) = crate::links::image_path(&slot.typed, self.file.as_deref()) else {
+            self.set_notice("无法解析该图片路径".into(), cx);
+            return;
+        };
+        if path.exists() {
+            cx.reveal_path(&path);
+        } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
+            cx.reveal_path(parent);
+        } else {
+            self.set_notice(format!("找不到图片文件: {}", path.display()).into(), cx);
+        }
+    }
+
+    /// Copies the resolved absolute path of the image at the caret to the system clipboard.
+    pub(crate) fn copy_image_path_at_caret(&mut self, cx: &mut Context<Self>) {
+        let Some(slot) = self.image_slot_at_caret() else { return };
+        let text = crate::links::image_path(&slot.typed, self.file.as_deref())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| slot.typed.clone());
+        if text.is_empty() {
+            self.set_notice("图片路径为空".into(), cx);
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.set_notice("已复制图片路径".into(), cx);
     }
 
     /// Inserts Markdown image links for dropped local image files at the caret.
@@ -1020,12 +1059,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let doc = dir.join("note.md");
-        let saved = save_clipboard_image_bytes(&png, "png", Some(&doc)).expect("saved");
+        let saved = save_clipboard_image_bytes(&png, "png", Some(&doc), "pictures").expect("saved");
         assert!(saved.starts_with(dir.join("pictures")), "expected pictures/: {saved:?}");
         assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
         let md = format_markdown_image_link(&saved, Some(&doc));
         let stem = saved.file_stem().and_then(|s| s.to_str()).expect("stem");
         assert_eq!(md, format!("![{stem}](pictures/{stem}.png)"));
+        let saved_here = save_clipboard_image_bytes(&png, "png", Some(&doc), ".").expect("here");
+        assert_eq!(saved_here.parent(), Some(dir.as_path()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
