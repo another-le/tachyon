@@ -94,6 +94,7 @@ actions!(
         Heading4,
         Heading5,
         Heading6,
+        ClearHeadings,
         MoveLineUp,
         MoveLineDown,
         DuplicateLine,
@@ -173,6 +174,7 @@ pub const CUSTOMIZABLE_SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec::new("editor::Heading4", "四级标题", "排版", "secondary-4"),
     ShortcutSpec::new("editor::Heading5", "五级标题", "排版", "secondary-5"),
     ShortcutSpec::new("editor::Heading6", "六级标题", "排版", "secondary-6"),
+    ShortcutSpec::new("editor::ClearHeadings", "取消选中标题", "排版", ""),
     ShortcutSpec::new("editor::MoveLineUp", "上移当前行", "编辑与查找", "alt-up"),
     ShortcutSpec::new("editor::MoveLineDown", "下移当前行", "编辑与查找", "alt-down"),
     ShortcutSpec::new("editor::DuplicateLine", "复制当前行", "编辑与查找", "secondary-shift-d"),
@@ -407,6 +409,7 @@ pub fn key_bindings_for(settings: &crate::settings::Settings) -> Vec<KeyBinding>
     bind("editor::Heading4", &["secondary-4"], |k, c| KeyBinding::new(k, Heading4, c));
     bind("editor::Heading5", &["secondary-5"], |k, c| KeyBinding::new(k, Heading5, c));
     bind("editor::Heading6", &["secondary-6"], |k, c| KeyBinding::new(k, Heading6, c));
+    bind("editor::ClearHeadings", &[], |k, c| KeyBinding::new(k, ClearHeadings, c));
     bind("editor::MoveLineUp", &["alt-up"], |k, c| KeyBinding::new(k, MoveLineUp, c));
     bind("editor::MoveLineDown", &["alt-down"], |k, c| KeyBinding::new(k, MoveLineDown, c));
     bind("editor::DuplicateLine", &["secondary-shift-d"], |k, c| {
@@ -2985,6 +2988,49 @@ impl Editor {
         self.toggle_heading(6, cx);
     }
 
+    /// Removes ATX Markdown heading markers (`#`..`######`) from every selected line (or the
+    /// current line if the selection is empty), skipping fenced code blocks, as one undoable edit.
+    pub(crate) fn clear_headings(
+        &mut self,
+        _: &ClearHeadings,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_edit(cx) || self.doc.mode() != DocMode::Markdown {
+            return;
+        }
+        self.flush_pending_paste(cx);
+        let rope = self.doc.buffer().rope();
+        let start = movement::home(rope, self.selection.start);
+        let end_pos = if self.selection.end > self.selection.start
+            && self.selection.end == movement::home(rope, self.selection.end)
+        {
+            self.selection.end.saturating_sub(1)
+        } else {
+            self.selection.end
+        };
+        let end = movement::end(rope, end_pos);
+        let chunk = rope.byte_slice(start..end).to_string();
+        if self.in_code_block_at(start)
+            && self.in_code_block_at(end)
+            && !chunk.contains("```")
+            && !chunk.contains("~~~")
+        {
+            self.set_notice("选中内容中没有标题".into(), cx);
+            return;
+        }
+        let (stripped, removed) = strip_markdown_headings(&chunk);
+        if removed == 0 || stripped == chunk {
+            self.set_notice("选中内容中没有标题".into(), cx);
+            return;
+        }
+        self.replace_selection_with(start..end, &stripped, cx);
+        self.selection = start..(start + stripped.len());
+        self.reversed = false;
+        self.update_active();
+        self.set_notice(format!("已取消 {removed} 处标题（Ctrl+Z 可撤销）").into(), cx);
+    }
+
     pub(crate) fn move_line_up(&mut self, _: &MoveLineUp, _: &mut Window, cx: &mut Context<Self>) {
         self.move_lines(-1, cx);
     }
@@ -4758,4 +4804,93 @@ pub(crate) fn clean_markdown_blank_lines(src: &str) -> (String, usize) {
         out.push('\n');
     }
     (out, removed)
+}
+
+/// Strips ATX Markdown heading markers (`#`..`######`, including inside blockquotes) from every
+/// line in `src` while leaving fenced code blocks untouched.
+/// Returns `(stripped_text, removed_heading_count)`.
+pub(crate) fn strip_markdown_headings(src: &str) -> (String, usize) {
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut removed = 0usize;
+
+    for raw_line in src.split('\n') {
+        let (raw, cr) = match raw_line.strip_suffix('\r') {
+            Some(s) => (s, "\r"),
+            None => (raw_line, ""),
+        };
+        let bytes = raw.as_bytes();
+        let mut pos = 0usize;
+        loop {
+            let mut p = pos;
+            let mut sp = 0usize;
+            while p < bytes.len() && bytes[p] == b' ' && sp < 3 {
+                p += 1;
+                sp += 1;
+            }
+            if p < bytes.len() && bytes[p] == b'>' {
+                p += 1;
+                if p < bytes.len() && bytes[p] == b' ' {
+                    p += 1;
+                }
+                pos = p;
+            } else {
+                break;
+            }
+        }
+        let quote_prefix = &raw[..pos];
+        let after_quote = &raw[pos..];
+        let trimmed = after_quote.trim_start_matches(' ');
+        let indent = after_quote.len() - trimmed.len();
+
+        if let Some((fc, open_len)) = in_fence {
+            out_lines.push(raw_line.to_owned());
+            if indent <= 3 {
+                let run = trimmed.bytes().take_while(|&b| b == fc).count();
+                if run >= open_len && trimmed[run..].trim().is_empty() {
+                    in_fence = None;
+                }
+            }
+            continue;
+        }
+        if indent <= 3
+            && let Some(&first) = trimmed.as_bytes().first()
+            && (first == b'`' || first == b'~')
+        {
+            let run = trimmed.bytes().take_while(|&b| b == first).count();
+            if run >= 3 && (first == b'~' || !trimmed[run..].contains('`')) {
+                in_fence = Some((first, run));
+                out_lines.push(raw_line.to_owned());
+                continue;
+            }
+        }
+
+        if indent <= 3 {
+            let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+            if (1..=6).contains(&hashes)
+                && trimmed.as_bytes().get(hashes).is_none_or(|&b| b == b' ' || b == b'\t')
+            {
+                let rest = trimmed[hashes..].trim_start_matches([' ', '\t']);
+                let trimmed_end = rest.trim_end_matches([' ', '\t']);
+                let without_hashes = trimmed_end.trim_end_matches('#');
+                let body = if without_hashes.len() < trimmed_end.len()
+                    && (without_hashes.is_empty() || without_hashes.ends_with([' ', '\t']))
+                {
+                    without_hashes.trim_end_matches([' ', '\t'])
+                } else {
+                    rest
+                };
+                removed += 1;
+                if body.is_empty() {
+                    out_lines.push(format!("{}{cr}", quote_prefix.trim_end_matches(' ')));
+                } else {
+                    out_lines.push(format!("{quote_prefix}{body}{cr}"));
+                }
+                continue;
+            }
+        }
+        out_lines.push(raw_line.to_owned());
+    }
+
+    (out_lines.join("\n"), removed)
 }

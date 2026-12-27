@@ -275,6 +275,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::heading_4))
             .on_action(cx.listener(Self::heading_5))
             .on_action(cx.listener(Self::heading_6))
+            .on_action(cx.listener(Self::clear_headings))
             .on_action(cx.listener(Self::move_line_up))
             .on_action(cx.listener(Self::move_line_down))
             .on_action(cx.listener(Self::duplicate_line))
@@ -1217,7 +1218,7 @@ impl Editor {
             menu_h += px(56.); // Copy + Copy as HTML
         }
         if has_selection && can_insert {
-            menu_h += px(28.) + px(36.); // Cut + format pills
+            menu_h += px(28.) + px(36.) + px(28.); // Cut + format pills + clear headings
         }
         if can_insert {
             menu_h += px(56.); // Paste + Paste Plain
@@ -1432,6 +1433,15 @@ impl Editor {
                                 );
                             }
                             row
+                        }))
+                        .children((has_selection && can_insert).then(|| {
+                            item(
+                                "ctx-clear-headings",
+                                "取消选中标题",
+                                "",
+                                |e, w, cx| e.clear_headings(&crate::editor::ClearHeadings, w, cx),
+                                cx,
+                            )
                         }))
                         .children(can_insert.then(divider))
                         .children(can_insert.then(|| {

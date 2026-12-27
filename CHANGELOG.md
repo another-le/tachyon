@@ -8,6 +8,9 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added right-click "取消选中标题" (`ClearHeadings`) to strip all Markdown headings (`#`..`######`,
+  including inside blockquotes, while preserving `#` comments in fenced code blocks) within the
+  selected text in one undoable step.
 - Fixed a Windows crash when pasting copied rich-text HTML starting with a short tag before CJK
   text (e.g. `<em>(考点提示：...)</em>`), fixed UTF-8 boundary slicing in quick inserts
   (`[TOC]`/horizontal rule/display math), task checkbox toggles, and caret jump restoration, and

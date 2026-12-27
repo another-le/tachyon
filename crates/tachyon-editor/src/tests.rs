@@ -4965,3 +4965,38 @@ fn quick_inserts_and_jump_back_stay_safe_on_cjk_boundaries(cx: &mut TestAppConte
     editor.update(cx, |e, cx| e.move_to(1, false, cx));
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 0);
 }
+
+#[gpui::test]
+fn clear_headings_strips_selected_headings_and_preserves_code_blocks(cx: &mut TestAppContext) {
+    let raw = concat!(
+        "# 一级标题\n",
+        "正文段落\n",
+        "### 三级标题 ###\n",
+        "> #### 引用标题\n",
+        "```python\n",
+        "# 代码注释不应取消\n",
+        "```\n",
+        "###### 六级标题\n",
+    );
+    let (editor, cx) = open(raw, cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.selection = 0..raw.len();
+        e.reversed = false;
+        e.clear_headings(&crate::editor::ClearHeadings, window, cx);
+    });
+    let expected = concat!(
+        "一级标题\n",
+        "正文段落\n",
+        "三级标题\n",
+        "> 引用标题\n",
+        "```python\n",
+        "# 代码注释不应取消\n",
+        "```\n",
+        "六级标题\n",
+    );
+    assert_eq!(text(&editor, cx), expected);
+
+    // Undo restores every heading in one step.
+    editor.update_in(cx, |e, window, cx| e.undo(&crate::editor::Undo, window, cx));
+    assert_eq!(text(&editor, cx), raw);
+}
