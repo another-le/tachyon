@@ -1342,10 +1342,9 @@ impl Editor {
     pub(crate) fn move_to(&mut self, offset: usize, select: bool, cx: &mut Context<Self>) {
         self.flush_pending_paste(cx);
         self.editing = !self.locked;
-        let len = self.doc.len();
-        let offset = offset.min(len);
+        let offset = floor_char_boundary_rope(self.doc.buffer().rope(), offset);
         if !self.navigating_jump && !select {
-            let prev = self.head().min(len);
+            let prev = floor_char_boundary_rope(self.doc.buffer().rope(), self.head());
             if prev != offset {
                 let rope = self.doc.buffer().rope();
                 let line_diff = rope.byte_to_line(prev).abs_diff(rope.byte_to_line(offset));
@@ -2399,8 +2398,7 @@ impl Editor {
             return;
         }
         let start = self.selection.start;
-        let at_line_start =
-            start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
+        let at_line_start = start == 0 || self.doc.buffer().rope().byte(start - 1) == b'\n';
         let prefix = if at_line_start { "" } else { "\n" };
         let snippet = format!("{prefix}[TOC]\n");
         let caret = start + snippet.len();
@@ -2413,8 +2411,7 @@ impl Editor {
             return;
         }
         let start = self.selection.start;
-        let at_line_start =
-            start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
+        let at_line_start = start == 0 || self.doc.buffer().rope().byte(start - 1) == b'\n';
         let prefix = if at_line_start { "" } else { "\n" };
         let snippet = format!("{prefix}\n---\n\n");
         let caret = start + snippet.len();
@@ -2442,8 +2439,7 @@ impl Editor {
             return;
         }
         let start = self.selection.start;
-        let at_line_start =
-            start == 0 || self.doc.buffer().rope().byte_slice(start - 1..start) == "\n";
+        let at_line_start = start == 0 || self.doc.buffer().rope().byte(start - 1) == b'\n';
         let prefix = if at_line_start { "" } else { "\n" };
         let snippet = format!("{prefix}$$  $$\n");
         let caret = start + prefix.len() + 3; // right inside `$$ | $$`
@@ -4684,6 +4680,15 @@ fn markdown_wrap_pair(text: &str) -> Option<(&'static str, &'static str)> {
         "'" => Some(("'", "'")),
         _ => None,
     }
+}
+
+fn floor_char_boundary_rope(rope: &ropey::Rope, idx: usize) -> usize {
+    let len = rope.len_bytes();
+    let mut at = idx.min(len);
+    while at > 0 && at < len && (rope.byte(at) & 0xC0) == 0x80 {
+        at -= 1;
+    }
+    at
 }
 
 fn floor_char_boundary_str(s: &str, mut idx: usize) -> usize {

@@ -491,7 +491,7 @@ fn starts_with_tag(frag: &str, tag: &str) -> bool {
     let n = tag.len();
     bytes.len() > n
         && bytes[0] == b'<'
-        && trimmed[1..1 + n].eq_ignore_ascii_case(tag)
+        && bytes[1..1 + n].eq_ignore_ascii_case(tag.as_bytes())
         && bytes.get(1 + n).is_some_and(|&b| b == b'>' || b.is_ascii_whitespace())
 }
 
@@ -1024,7 +1024,8 @@ fn pwstr_to_string(raw: *const u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        PACKAGED_ALIAS, autostart_target, cf_html, os_name_for_build, version_from_full_name,
+        PACKAGED_ALIAS, autostart_target, cf_html, extract_cf_html_fragment, os_name_for_build,
+        version_from_full_name,
     };
     use std::path::Path;
 
@@ -1079,6 +1080,24 @@ mod tests {
         assert_eq!(os_name_for_build(19045), "Windows 10");
         assert_eq!(os_name_for_build(22000), "Windows 11");
         assert_eq!(os_name_for_build(26100), "Windows 11");
+    }
+
+    #[test]
+    fn extract_cf_html_handles_short_tags_before_cjk_text() {
+        // Reproduces a panic where `starts_with_tag` sliced `&str` across a 3-byte CJK character
+        // immediately after a short opening tag such as `<em>(考点提示：...`.
+        let frag = "<em>(考点提示：像 OPT 和 LRU 这类“栈式算法”<strong>绝对不会</strong>出现 Belady 异常。)</em>";
+        let payload = cf_html(frag);
+        assert_eq!(extract_cf_html_fragment(&payload).as_deref(), Some(frag));
+
+        let short_p = "<p>中文测试</p>";
+        assert_eq!(extract_cf_html_fragment(&cf_html(short_p)).as_deref(), Some(short_p));
+
+        let bare_li = concat!(
+            "<html><body><ul><!--StartFragment-->",
+            "<li>中文条目</li><!--EndFragment--></ul></body></html>",
+        );
+        assert_eq!(extract_cf_html_fragment(bare_li).as_deref(), Some("<ul><li>中文条目</li></ul>"));
     }
 
     #[test]

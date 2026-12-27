@@ -375,11 +375,12 @@ impl Editor {
             mark_at = edits.fold(mark_at, |at, edit| edit.map_offset(at));
         }
         let rope = self.doc.buffer().rope();
-        let current = (mark_at < rope.len_bytes()).then(|| rope.byte_slice(mark_at..mark_at + 1));
-        let intact = current.is_some_and(|byte| {
-            let byte = byte.to_string();
-            if checked { byte == "x" || byte == "X" } else { byte == " " }
-        });
+        let intact = mark_at < rope.len_bytes()
+            && if checked {
+                matches!(rope.byte(mark_at), b'x' | b'X')
+            } else {
+                rope.byte(mark_at) == b' '
+            };
         if !intact {
             return false;
         }

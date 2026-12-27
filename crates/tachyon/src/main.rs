@@ -29,7 +29,42 @@ pub(crate) fn is_default_instance() -> bool {
     std::env::var_os("TACHYON_INSTANCE_ID").is_none()
 }
 
+fn install_crash_log_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        use std::io::Write;
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("<non-string panic>");
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".to_owned());
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("<unnamed>");
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let entry = format!(
+            "[unix={ts}] tachyon {} panicked on thread '{thread_name}' at {location}: {payload}\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        eprint!("{entry}");
+        let dir = tachyon_platform::state_dir().unwrap_or_else(std::env::temp_dir);
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) =
+            std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log"))
+        {
+            let _ = file.write_all(entry.as_bytes());
+        }
+    }));
+}
+
 fn main() -> ExitCode {
+    install_crash_log_hook();
     let startup = startup::Startup::begin();
     let command = cli::parse(std::env::args_os().skip(1));
     if !matches!(command, Ok(Command::Run(ref cli)) if !cli.quit) {

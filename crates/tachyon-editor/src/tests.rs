@@ -4936,3 +4936,32 @@ fn highlight_quick_inserts_settings_and_sidebar_file_actions(cx: &mut TestAppCon
     assert!(!second.exists() && dir.join("renamed.md").exists(), "renamed to renamed.md");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui::test]
+fn quick_inserts_and_jump_back_stay_safe_on_cjk_boundaries(cx: &mut TestAppContext) {
+    let (editor, cx) = open("中文结尾", cx);
+    let end = "中文结尾".len();
+    editor.update(cx, |e, cx| {
+        e.move_to(end, false, cx);
+        e.insert_toc(cx);
+    });
+    assert!(text(&editor, cx).contains("中文结尾\n[TOC]\n"));
+
+    let (editor, cx) = open("中文结尾", cx);
+    editor.update(cx, |e, cx| {
+        e.move_to(end, false, cx);
+        e.insert_horizontal_rule(cx);
+    });
+    assert!(text(&editor, cx).contains("中文结尾\n\n---\n\n"));
+
+    let (editor, cx) = open("中文结尾", cx);
+    editor.update(cx, |e, cx| {
+        e.move_to(end, false, cx);
+        e.insert_display_math(cx);
+    });
+    assert!(text(&editor, cx).contains("中文结尾\n$$  $$\n"));
+
+    // Moving to a mid-UTF-8 byte offset (e.g. cached jump offset after CJK edits) clamps safely.
+    editor.update(cx, |e, cx| e.move_to(1, false, cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 0);
+}

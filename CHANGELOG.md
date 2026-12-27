@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Fixed a Windows crash when pasting copied rich-text HTML starting with a short tag before CJK
+  text (e.g. `<em>(考点提示：...)</em>`), fixed UTF-8 boundary slicing in quick inserts
+  (`[TOC]`/horizontal rule/display math), task checkbox toggles, and caret jump restoration, and
+  added a crash log hook (`%LOCALAPPDATA%\tachyon\crash.log`).
 - Fixed HTML/PDF/PNG export: injects `<base href="file:///...">` so relative local images load,
   strips leading YAML frontmatter, renders LaTeX math and Mermaid diagrams as inline SVGs in styled
   HTML/PDF/PNG, and improves long-document PNG height estimation up to 32,000 px.
