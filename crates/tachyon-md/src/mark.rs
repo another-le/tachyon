@@ -73,36 +73,59 @@ impl CjkEmphasisMap {
 
 /// Replaces 3-byte CJK punctuation characters immediately adjacent to `*` with an unused 3-byte
 /// Unicode letter so `pulldown-cmark` evaluates flanking rules naturally while preserving exact
-/// UTF-8 byte offsets. Returns `(None, empty)` on the fast path when no replacement is needed.
+/// UTF-8 byte offsets.
+///
+/// Only replaces a CJK punctuation neighbor when the *opposite* side of the `*` run is
+/// alphanumeric (word/CJK ideograph). When the opposite side is already punctuation (e.g.
+/// `` 引用串：**`1, 2, 3`** `` or `` **`1, 2, 3`**。 ``) or whitespace, leaving the CJK character
+/// as punctuation lets CommonMark flanking rule (2b) succeed naturally.
 pub(crate) fn sanitize_cjk_emphasis(src: &str) -> (Option<String>, CjkEmphasisMap) {
     if !src.contains('*') {
         return (None, CjkEmphasisMap::empty());
     }
-    let mut sentinel: Option<char> = None;
-    let mut replacements: Vec<(usize, char)> = Vec::new();
-    let mut out: Option<String> = None;
-    let mut prev: Option<char> = None;
-    let mut iter = src.char_indices().peekable();
-    while let Some((off, ch)) = iter.next() {
-        let next = iter.peek().map(|&(_, c)| c);
-        if is_cjk_punct(ch) && (prev == Some('*') || next == Some('*')) {
-            let sent = *sentinel.get_or_insert_with(|| {
-                ('\u{a000}'..='\u{a48c}').find(|&c| !src.contains(c)).unwrap_or('\u{a000}')
-            });
-            let buf = out.get_or_insert_with(|| {
-                let mut s = String::with_capacity(src.len());
-                s.push_str(&src[..off]);
-                s
-            });
-            buf.push(sent);
-            replacements.push((off, ch));
-        } else if let Some(buf) = out.as_mut() {
-            buf.push(ch);
+    let bytes = src.as_bytes();
+    let mut targets: Vec<(usize, char)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'*' {
+            i += 1;
+            continue;
         }
-        prev = Some(ch);
+        let run_start = i;
+        while i < bytes.len() && bytes[i] == b'*' {
+            i += 1;
+        }
+        let run_end = i;
+        let before = src[..run_start].char_indices().next_back();
+        let after = src[run_end..].chars().next().map(|ch| (run_end, ch));
+        if let Some((off, ch)) = before
+            && is_cjk_punct(ch)
+            && after.is_some_and(|(_, a)| a.is_alphanumeric())
+            && targets.last().map(|&(o, _)| o) != Some(off)
+        {
+            targets.push((off, ch));
+        }
+        if let Some((off, ch)) = after
+            && is_cjk_punct(ch)
+            && before.is_some_and(|(_, b)| b.is_alphanumeric())
+            && targets.last().map(|&(o, _)| o) != Some(off)
+        {
+            targets.push((off, ch));
+        }
     }
-    let map = CjkEmphasisMap { sentinel: sentinel.unwrap_or('\u{a000}'), replacements };
-    (out, map)
+    if targets.is_empty() {
+        return (None, CjkEmphasisMap::empty());
+    }
+    let sent = ('\u{a000}'..='\u{a48c}').find(|&c| !src.contains(c)).unwrap_or('\u{a000}');
+    let mut out = String::with_capacity(src.len());
+    let mut cursor = 0;
+    for &(off, ch) in &targets {
+        out.push_str(&src[cursor..off]);
+        out.push(sent);
+        cursor = off + ch.len_utf8();
+    }
+    out.push_str(&src[cursor..]);
+    (Some(out), CjkEmphasisMap { sentinel: sent, replacements: targets })
 }
 
 fn strip_delimiter_pairs(
@@ -491,5 +514,24 @@ mod tests {
         assert!(html.contains("<strong>三个进程（工人）</strong>"));
         assert!(html.contains("<strong>“自动挡”工具</strong>"));
         assert!(html.contains("<em>（斜体）</em>"));
+    }
+
+    #[test]
+    fn renders_bold_inline_code_after_cjk_punctuation() {
+        let src = "引用串：**`1, 2, 3, 4, 2, 5, 1`** 和 **`a`**。以及这是**！**的";
+        let blocks = parse(src, &DefTable::default(), SoftBreaks::Space);
+        let ir = &blocks[0].ir;
+        assert!(!ir.text.contains('*'), "stars should be stripped: {}", ir.text);
+        let bold: Vec<&str> = ir
+            .runs
+            .iter()
+            .filter(|r| r.style.contains(Style::STRONG))
+            .map(|r| &ir.text[r.range.clone()])
+            .collect();
+        assert_eq!(bold, vec!["1, 2, 3, 4, 2, 5, 1", "a", "！"]);
+        let html = to_html(src);
+        assert!(html.contains("<strong><code>1, 2, 3, 4, 2, 5, 1</code></strong>"));
+        assert!(html.contains("<strong><code>a</code></strong>。"));
+        assert!(html.contains("<strong>！</strong>"));
     }
 }

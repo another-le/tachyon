@@ -8,6 +8,8 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Fixed CJK emphasis parsing when CJK punctuation precedes/follows bold or italic ASCII punctuation
+  such as inline code (e.g. `` 引用串：**`1, 2, 3`** `` or `` **`a`**。 ``).
 - Added right-click "取消选中标题" (`ClearHeadings`) to strip all Markdown headings (`#`..`######`,
   including inside blockquotes, while preserving `#` comments in fenced code blocks) within the
   selected text in one undoable step.
