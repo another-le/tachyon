@@ -11,8 +11,9 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::editor::{Editor, OVERLAY_MARGIN, OpenPaths};
+use crate::editor::{Editor, OpenPaths};
 use crate::movement;
+use crate::render::OVERLAY_MARGIN;
 
 /// What following a link does.
 #[derive(Debug, PartialEq, Eq)]
@@ -517,8 +518,7 @@ impl Editor {
                         .gap_1p5()
                         .when(is_selected, |d| d.bg(accent).text_color(on_accent))
                         .when(!is_selected, |d| {
-                            d.text_color(primary)
-                                .hover(move |s| s.bg(hover_bg).text_color(primary))
+                            d.text_color(primary).hover(move |s| s.bg(hover_bg).text_color(primary))
                         })
                         .child(
                             div()
