@@ -1097,7 +1097,10 @@ mod tests {
             "<html><body><ul><!--StartFragment-->",
             "<li>中文条目</li><!--EndFragment--></ul></body></html>",
         );
-        assert_eq!(extract_cf_html_fragment(bare_li).as_deref(), Some("<ul><li>中文条目</li></ul>"));
+        assert_eq!(
+            extract_cf_html_fragment(bare_li).as_deref(),
+            Some("<ul><li>中文条目</li></ul>")
+        );
     }
 
     #[test]
