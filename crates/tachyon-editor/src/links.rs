@@ -2,11 +2,17 @@
 //! handler, links to Markdown and text files in Tachyon. Anything else (other schemes, other local
 //! files, which could be programs) is ignored.
 
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context};
+use gpui::{
+    AnyElement, App, Context, MouseButton, MouseDownEvent, Pixels, SharedString, Size, div,
+    prelude::*, px,
+};
 
-use crate::editor::{Editor, OpenPaths};
+use crate::editor::{Editor, OVERLAY_MARGIN, OpenPaths};
+use crate::movement;
 
 /// What following a link does.
 #[derive(Debug, PartialEq, Eq)]
@@ -15,6 +21,8 @@ pub(crate) enum LinkTarget {
     Url(String),
     /// A document opened in Tachyon.
     File(PathBuf),
+    /// An in-document heading anchor (`#heading`).
+    Anchor(String),
 }
 
 /// Schemes handed to the system.
@@ -27,8 +35,13 @@ const DOCUMENT_EXTENSIONS: [&str; 5] = ["md", "markdown", "mdown", "mkd", "txt"]
 /// edited); a scratch buffer has no base, so they resolve to nothing.
 pub(crate) fn resolve(dest: &str, document: Option<&Path>) -> Option<LinkTarget> {
     let dest = dest.trim();
-    if dest.is_empty() || dest.starts_with('#') {
+    if dest.is_empty() {
         return None;
+    }
+    if let Some(fragment) = dest.strip_prefix('#') {
+        let decoded = percent_decode(fragment);
+        let anchor = decoded.trim();
+        return (!anchor.is_empty()).then(|| LinkTarget::Anchor(anchor.to_owned()));
     }
     if let Some((scheme, rest)) = split_scheme(dest) {
         return if URL_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
@@ -162,10 +175,374 @@ impl Editor {
                     }
                 });
             }
+            Some(LinkTarget::Anchor(anchor)) => {
+                self.jump_to_heading_anchor(&anchor, cx);
+            }
             None => {}
         }
         // A link that resolves to nothing still is not a place to put the caret by Ctrl+click.
         true
+    }
+
+    /// Jumps to the heading matching an in-document `#anchor` link, unfolding any collapsed
+    /// ancestors and recording the previous caret in jump history (`Alt+Left` returns).
+    pub(crate) fn jump_to_heading_anchor(&mut self, anchor: &str, cx: &mut Context<Self>) -> bool {
+        let raw = percent_decode(anchor);
+        let needle = raw.trim().trim_start_matches('#').trim();
+        if needle.is_empty() {
+            return false;
+        }
+        let headings = self.collect_doc_headings();
+        let needle_lower = needle.to_lowercase();
+        let needle_slug = heading_slug(needle);
+        let needle_hyphen = normalize_hyphen_query(&needle_lower);
+
+        let target = headings
+            .iter()
+            .find(|h| h.title.to_lowercase() == needle_lower)
+            .or_else(|| {
+                (!needle_slug.is_empty())
+                    .then(|| headings.iter().find(|h| h.slug == needle_slug))
+                    .flatten()
+            })
+            .or_else(|| {
+                headings
+                    .iter()
+                    .find(|h| normalize_hyphen_query(&h.title.to_lowercase()) == needle_hyphen)
+            })
+            .or_else(|| headings.iter().find(|h| h.title.to_lowercase().contains(&needle_lower)));
+
+        let Some(target) = target else {
+            self.set_notice(format!("未找到标题：#{needle}").into(), cx);
+            return false;
+        };
+        let target_offset = target.offset;
+        let origin = self.head();
+        if origin != target_offset {
+            self.record_jump_point(origin);
+        }
+        self.move_to(target_offset, false, cx);
+        self.anchor_caret_at_viewport_y(None);
+        true
+    }
+
+    /// Collects all headings in the current document with their rendered title, GitHub-style slug
+    /// (with `-1`, `-2` deduplication), heading level, and target byte offset.
+    fn collect_doc_headings(&self) -> Vec<DocHeading> {
+        let mut out = Vec::new();
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let rope = self.doc.buffer().rope();
+        for (index, block) in self.doc.blocks().iter().enumerate() {
+            let tachyon_md::BlockKind::Heading(level) = block.parsed().kind else { continue };
+            let range = self.doc.block_range(index);
+            let ir = &block.parsed().ir;
+            let (title, offset) = if !ir.text.is_empty() {
+                let t = ir.text.lines().next().unwrap_or("").trim().to_owned();
+                (t, range.start + ir.visible_to_source(0))
+            } else {
+                let raw_block = rope.byte_slice(range.clone()).to_string();
+                let first = raw_block.lines().next().unwrap_or("");
+                let trimmed = first.trim_start_matches(' ');
+                let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+                let body = if (1..=6).contains(&hashes) {
+                    trimmed[hashes..].trim().trim_end_matches('#').trim()
+                } else {
+                    trimmed.trim()
+                };
+                (body.to_owned(), range.start)
+            };
+            if title.is_empty() {
+                continue;
+            }
+            let base = heading_slug(&title);
+            let slug = if base.is_empty() {
+                String::new()
+            } else {
+                let count = seen.entry(base.clone()).or_insert(0);
+                let s = if *count == 0 { base } else { format!("{base}-{}", *count) };
+                *count += 1;
+                s
+            };
+            let dest = if slug.is_empty() { format!("<#{title}>") } else { format!("#{slug}") };
+            out.push(DocHeading { level, title, slug, dest, offset });
+        }
+        out
+    }
+
+    /// Active `[label](#query)` heading-anchor slot at the caret, if any.
+    pub(crate) fn active_heading_link_slot(&self) -> Option<HeadingLinkSlot> {
+        if !self.editing
+            || self.locked
+            || !self.selection.is_empty()
+            || self.doc.mode() != tachyon_doc::DocMode::Markdown
+            || self.find.is_some()
+            || self.picker.is_some()
+            || self.settings_panel.is_some()
+            || self.context_menu.is_some()
+        {
+            return None;
+        }
+        let head = self.head();
+        let rope = self.doc.buffer().rope();
+        let line_start = movement::home(rope, head);
+        let line_end = movement::end(rope, head);
+        let line = rope.byte_slice(line_start..line_end).to_string();
+        let rel = head.saturating_sub(line_start).min(line.len());
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            // Skip image syntax `![alt](path)` so only links `[label](#...)` trigger here.
+            if bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[') {
+                i += 2;
+                continue;
+            }
+            if bytes[i] != b'[' {
+                i += 1;
+                continue;
+            }
+            let open_br = i;
+            let Some(close_br_rel) = line[open_br + 1..].find(']') else {
+                i += 1;
+                continue;
+            };
+            let close_br = open_br + 1 + close_br_rel;
+            if bytes.get(close_br + 1) != Some(&b'(') {
+                i = close_br + 1;
+                continue;
+            }
+            let open_p = close_br + 1;
+            let (paren_end, has_close_paren) = match line[open_p + 1..].find(')') {
+                Some(close_p_rel) => (open_p + 1 + close_p_rel, true),
+                None => (bytes.len(), false),
+            };
+            if rel > open_p && rel <= paren_end {
+                let inner = &line[open_p + 1..paren_end];
+                let query_raw = inner
+                    .strip_prefix("<#")
+                    .map(|s| s.strip_suffix('>').unwrap_or(s))
+                    .or_else(|| inner.strip_prefix('#'))?;
+                let bracket_inner = (line_start + open_br + 1)..(line_start + close_br);
+                return Some(HeadingLinkSlot {
+                    bracket_empty: line[open_br + 1..close_br].trim().is_empty(),
+                    bracket_inner,
+                    dest_range: (line_start + open_p + 1)..(line_start + paren_end),
+                    has_close_paren,
+                    query: query_raw.trim().to_owned(),
+                });
+            }
+            i = paren_end + 1;
+        }
+        None
+    }
+
+    fn heading_link_candidates(&self, query: &str) -> Vec<DocHeading> {
+        let all = self.collect_doc_headings();
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return all;
+        }
+        let q_slug = heading_slug(&q);
+        all.into_iter()
+            .filter(|h| {
+                h.title.to_lowercase().contains(&q)
+                    || (!q_slug.is_empty() && h.slug.contains(&q_slug))
+                    || h.slug.contains(&q)
+            })
+            .collect()
+    }
+
+    /// Steps the highlighted candidate in the heading-link popup on `Up`/`Down`.
+    pub(crate) fn heading_link_popup_step(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some(slot) = self.active_heading_link_slot() else { return false };
+        let items = self.heading_link_candidates(&slot.query);
+        if items.is_empty() {
+            return false;
+        }
+        let cur = self.heading_link_selected.min(items.len() - 1) as isize;
+        self.heading_link_selected = (cur + delta).rem_euclid(items.len() as isize) as usize;
+        cx.notify();
+        true
+    }
+
+    /// Confirms the highlighted candidate in the heading-link popup on `Enter` / `Tab`.
+    pub(crate) fn heading_link_popup_confirm(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(slot) = self.active_heading_link_slot() else { return false };
+        let items = self.heading_link_candidates(&slot.query);
+        if items.is_empty() {
+            return false;
+        }
+        let idx = self.heading_link_selected.min(items.len() - 1);
+        let item = &items[idx];
+        self.apply_heading_link_candidate(&slot, &item.title, &item.dest, cx);
+        true
+    }
+
+    fn apply_heading_link_candidate(
+        &mut self,
+        slot: &HeadingLinkSlot,
+        title: &str,
+        dest: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_edit(cx) {
+            return;
+        }
+        self.heading_link_selected = 0;
+        let close = if slot.has_close_paren { "" } else { ")" };
+        if slot.bracket_empty {
+            let range = slot.bracket_inner.start..slot.dest_range.end;
+            let replacement = format!("{title}]({dest}{close}");
+            let caret = range.start + replacement.len() + usize::from(slot.has_close_paren);
+            self.replace_selection_with(range, &replacement, cx);
+            self.move_to(caret, false, cx);
+        } else {
+            let replacement = format!("{dest}{close}");
+            let caret =
+                slot.dest_range.start + replacement.len() + usize::from(slot.has_close_paren);
+            self.replace_selection_with(slot.dest_range.clone(), &replacement, cx);
+            self.move_to(caret, false, cx);
+        }
+    }
+
+    /// Floating heading-anchor autocomplete popup shown while the caret is inside `[...](#...)`.
+    pub(crate) fn heading_link_popup(
+        &self,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let slot = self.active_heading_link_slot()?;
+        let caret_pos = self.position_for_offset(self.head())?;
+        let theme = &self.theme;
+        let panel_w = (viewport.width - OVERLAY_MARGIN * 2.).min(px(420.));
+        let btn_sz = px(12.);
+        let accent = theme.accent;
+        let on_accent = theme.text.on_accent;
+        let hover_bg = theme.surface.code;
+        let primary = theme.text.primary;
+        let muted = theme.text.muted;
+        let border = theme.border.control;
+        let radius = theme.radius_small;
+
+        let line_h =
+            self.active_layout.as_ref().map_or(theme.text_size * 1.6, |(l, _)| l.line_height());
+        let left = caret_pos
+            .x
+            .min((viewport.width - panel_w - OVERLAY_MARGIN).max(OVERLAY_MARGIN))
+            .max(OVERLAY_MARGIN);
+        let below = caret_pos.y + line_h + px(6.);
+        let top = if below + px(240.) <= viewport.height {
+            below
+        } else {
+            (caret_pos.y - px(240.)).max(px(40.))
+        };
+
+        let items = self.heading_link_candidates(&slot.query);
+        let mut panel = div()
+            .id("heading-link-popup")
+            .occlude()
+            .cursor_default()
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(panel_w)
+            .p_2()
+            .rounded(theme.radius_medium)
+            .bg(theme.surface.raised)
+            .border_1()
+            .border_color(border)
+            .text_color(primary)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_size(px(11.5)).text_color(muted).child("跳转到本文档标题"))
+                    .child(
+                        div().text_size(px(11.)).text_color(muted).child("↑↓ 选择 · Enter 确认"),
+                    ),
+            );
+
+        if items.is_empty() {
+            panel = panel.child(
+                div()
+                    .pt_1()
+                    .border_t_1()
+                    .border_color(theme.border.subtle)
+                    .text_size(btn_sz)
+                    .text_color(muted)
+                    .child("未找到匹配的标题"),
+            );
+        } else {
+            let selected = self.heading_link_selected.min(items.len() - 1);
+            let mut list_col = div()
+                .id("heading-link-list")
+                .max_h(px(210.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .pt_1()
+                .border_t_1()
+                .border_color(theme.border.subtle);
+            for (i, item) in items.into_iter().enumerate() {
+                let ed = cx.entity();
+                let slot_clone = slot.clone();
+                let title = item.title;
+                let dest = item.dest;
+                let is_selected = i == selected;
+                let badge = SharedString::from(format!("H{}", item.level));
+                let indent = px(f32::from(item.level.saturating_sub(1)) * 10.);
+                let badge_color = if is_selected { on_accent } else { muted };
+                list_col = list_col.child(
+                    div()
+                        .id(("heading-link-item", i))
+                        .w_full()
+                        .pl(px(8.) + indent)
+                        .pr_2()
+                        .py_0p5()
+                        .rounded(radius)
+                        .text_size(btn_sz)
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .when(is_selected, |d| d.bg(accent).text_color(on_accent))
+                        .when(!is_selected, |d| {
+                            d.text_color(primary)
+                                .hover(move |s| s.bg(hover_bg).text_color(primary))
+                        })
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(badge_color)
+                                .flex_shrink_0()
+                                .child(badge),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let t = title.clone();
+                            let d = dest.clone();
+                            let s = slot_clone.clone();
+                            ed.update(cx, |editor, cx| {
+                                editor.apply_heading_link_candidate(&s, &t, &d, cx);
+                            });
+                        }),
+                );
+            }
+            panel = panel.child(list_col);
+        }
+
+        Some(panel.into_any_element())
     }
 
     /// Ctrl+click on a footnote reference (`[^label]`) jumps to its `[^label]:` definition;
@@ -282,6 +659,66 @@ impl Editor {
     }
 }
 
+/// One heading in the document, used for `#anchor` link autocomplete and jump resolution.
+#[derive(Clone, Debug)]
+struct DocHeading {
+    level: u8,
+    title: String,
+    slug: String,
+    dest: String,
+    offset: usize,
+}
+
+/// Active `[label](#query)` slot around the caret while typing an internal heading link.
+#[derive(Clone, Debug)]
+pub(crate) struct HeadingLinkSlot {
+    pub(crate) bracket_empty: bool,
+    pub(crate) bracket_inner: Range<usize>,
+    pub(crate) dest_range: Range<usize>,
+    pub(crate) has_close_paren: bool,
+    pub(crate) query: String,
+}
+
+/// GitHub/Typora-style heading slug: lowercase, whitespace collapsed to `-`, alphanumeric /
+/// CJK ideographs / `-` / `_` preserved.
+pub(crate) fn heading_slug(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut pending_dash = false;
+    for ch in title.trim().chars() {
+        if ch.is_whitespace() || ch == '-' {
+            if !out.is_empty() {
+                pending_dash = true;
+            }
+        } else if ch.is_alphanumeric() || ch == '_' {
+            if pending_dash {
+                out.push('-');
+                pending_dash = false;
+            }
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+        }
+    }
+    out
+}
+
+fn normalize_hyphen_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_dash = false;
+    for ch in s.trim().chars() {
+        if ch.is_whitespace() || ch == '-' {
+            if !out.is_empty() && !prev_dash {
+                out.push('-');
+                prev_dash = true;
+            }
+        } else {
+            out.push(ch);
+            prev_dash = false;
+        }
+    }
+    out
+}
+
 /// If `local` lies on a `[^label]` (or `[^label]:` definition) token in `text`, returns
 /// `(label, is_definition)`.
 fn footnote_token_at(text: &str, local: usize) -> Option<(String, bool)> {
@@ -331,10 +768,15 @@ mod tests {
     }
 
     #[test]
-    fn other_schemes_and_anchors_do_nothing() {
-        for dest in ["javascript:alert(1)", "ftp://x", "ms-settings:", "#heading", "", "  "] {
+    fn other_schemes_and_empty_anchors_do_nothing() {
+        for dest in ["javascript:alert(1)", "ftp://x", "ms-settings:", "#", "", "  "] {
             assert_eq!(resolve(dest, None), None, "{dest:?}");
         }
+        assert_eq!(resolve("#heading", None), Some(LinkTarget::Anchor("heading".to_owned())));
+        assert_eq!(
+            resolve("#9.4.5%20%E8%AE%A1%E6%95%B0%E5%99%A8", None),
+            Some(LinkTarget::Anchor("9.4.5 计数器".to_owned()))
+        );
     }
 
     #[cfg(unix)]

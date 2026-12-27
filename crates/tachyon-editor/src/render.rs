@@ -511,6 +511,7 @@ impl Render for Editor {
             .children(self.find_bar(viewport, cx))
             .children(self.image_helper_bar(viewport, cx))
             .children(self.math_hint_popup(viewport, cx))
+            .children(self.heading_link_popup(viewport, cx))
             .children(self.picker_bar(viewport, cx))
             .children(self.context_menu_layer(viewport, cx))
             .children(self.settings_panel_overlay(viewport, window, cx))

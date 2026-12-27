@@ -5000,3 +5000,37 @@ fn clear_headings_strips_selected_headings_and_preserves_code_blocks(cx: &mut Te
     editor.update_in(cx, |e, window, cx| e.undo(&crate::editor::Undo, window, cx));
     assert_eq!(text(&editor, cx), raw);
 }
+
+#[gpui::test]
+fn heading_anchor_link_autocomplete_and_jump_work(cx: &mut TestAppContext) {
+    let raw = concat!(
+        "# 第九章 虚拟内存\n\n",
+        "#### 9.4.5 计数器算法\n\n",
+        "这是使用的其实是[9.4.5](#计数)中的一个方法。\n",
+    );
+    let (editor, cx) = open(raw, cx);
+    let after_query = raw.find(")中").expect("close paren");
+    editor.update(cx, |e, cx| {
+        e.move_to(after_query, false, cx);
+        assert!(e.active_heading_link_slot().is_some());
+        assert!(e.heading_link_popup_confirm(cx));
+    });
+    assert!(
+        text(&editor, cx).contains("[9.4.5](#945-计数器算法)"),
+        "expected slug destination: {}",
+        text(&editor, cx)
+    );
+
+    // Ctrl+click / follow_link on `[9.4.5](#945-计数器算法)` jumps to the heading, and Alt+Left
+    // returns to the link location.
+    let updated = text(&editor, cx);
+    let link_offset = updated.find("9.4.5]").expect("link label");
+    let heading_offset = updated.find("9.4.5 计数器算法").expect("target heading");
+    editor.update(cx, |e, cx| e.move_to(link_offset, false, cx));
+    let followed = editor.update(cx, |e, cx| e.follow_link(link_offset, cx));
+    assert!(followed);
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), heading_offset);
+
+    editor.update_in(cx, |e, window, cx| e.jump_back(&crate::editor::JumpBack, window, cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), link_offset);
+}

@@ -541,6 +541,8 @@ pub struct Editor {
     pub(crate) image_candidate_selected: usize,
     /// Highlighted row index in the caret-anchored LaTeX math hint popup (`math.rs`).
     pub(crate) math_hint_selected: usize,
+    /// Highlighted row index in the caret-anchored `#heading` link autocomplete popup (`links.rs`).
+    pub(crate) heading_link_selected: usize,
     /// Width of the left outline sidebar in logical pixels at 100 % zoom (drag-resized in place).
     pub(crate) outline_width_px: f32,
     /// Whether the user is currently dragging the left or right edge of the Markdown content
@@ -784,6 +786,7 @@ impl Editor {
             outline_skip_scroll_sync: false,
             image_candidate_selected: 0,
             math_hint_selected: 0,
+            heading_link_selected: 0,
             outline_width_px: settings.outline_width,
             content_resizing: false,
             content_resize_hover: false,
@@ -1342,6 +1345,17 @@ impl Editor {
 
     // ---- cursor ---------------------------------------------------------
 
+    pub(crate) fn record_jump_point(&mut self, offset: usize) {
+        let clamped = floor_char_boundary_rope(self.doc.buffer().rope(), offset);
+        if self.jump_back.last().copied() != Some(clamped) {
+            self.jump_back.push(clamped);
+            if self.jump_back.len() > 64 {
+                self.jump_back.remove(0);
+            }
+        }
+        self.jump_forward.clear();
+    }
+
     pub(crate) fn move_to(&mut self, offset: usize, select: bool, cx: &mut Context<Self>) {
         self.flush_pending_paste(cx);
         self.editing = !self.locked;
@@ -1352,13 +1366,7 @@ impl Editor {
                 let rope = self.doc.buffer().rope();
                 let line_diff = rope.byte_to_line(prev).abs_diff(rope.byte_to_line(offset));
                 if line_diff >= 4 || prev.abs_diff(offset) >= 120 {
-                    if self.jump_back.last().copied() != Some(prev) {
-                        self.jump_back.push(prev);
-                        if self.jump_back.len() > 64 {
-                            self.jump_back.remove(0);
-                        }
-                    }
-                    self.jump_forward.clear();
+                    self.record_jump_point(prev);
                 }
             }
         }
@@ -1375,6 +1383,7 @@ impl Editor {
         self.outline_follow_scroll = false;
         self.image_candidate_selected = 0;
         self.math_hint_selected = 0;
+        self.heading_link_selected = 0;
         self.unfold_ancestors_of(offset);
         self.update_active();
         self.reveal_cursor();
@@ -2201,12 +2210,16 @@ impl Editor {
         if !self.picker_step(-1, cx)
             && !self.image_popup_step(-1, cx)
             && !self.math_hint_step(-1, cx)
+            && !self.heading_link_popup_step(-1, cx)
         {
             self.vertical(-1, false, cx);
         }
     }
     pub(crate) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_step(1, cx) && !self.image_popup_step(1, cx) && !self.math_hint_step(1, cx)
+        if !self.picker_step(1, cx)
+            && !self.image_popup_step(1, cx)
+            && !self.math_hint_step(1, cx)
+            && !self.heading_link_popup_step(1, cx)
         {
             self.vertical(1, false, cx);
         }
@@ -2564,6 +2577,7 @@ impl Editor {
         }
         if self.image_popup_confirm(cx)
             || self.math_hint_confirm(cx)
+            || self.heading_link_popup_confirm(cx)
             || self.code_fence_newline(cx)
             || self.list_newline(cx)
             || self.table_newline(cx)
@@ -2595,6 +2609,7 @@ impl Editor {
         // find-bar fields below, neither of which is simple to queue: flush explicitly too.
         self.flush_pending_paste(cx);
         if self.find_switch_field(cx)
+            || self.heading_link_popup_confirm(cx)
             || self.list_indent(false, cx)
             || self.table_tab(false, cx)
             || self.inline_template_tab(false, cx)
