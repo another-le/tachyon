@@ -3895,7 +3895,9 @@ impl Editor {
                 };
             for (s, e) in math_spans {
                 if seg_start < s {
-                    row = row.child(build_text_segment(&self.theme, seg_start..s, cx));
+                    for tok in inline_wrap_tokens(&ir.text[seg_start..s], seg_start) {
+                        row = row.child(build_text_segment(&self.theme, tok, cx));
+                    }
                 }
                 let latex = &ir.text[s..e];
                 let svg = self.math_svg(latex, cx);
@@ -3910,7 +3912,9 @@ impl Editor {
                 seg_start = e;
             }
             if seg_start < visible.end {
-                row = row.child(build_text_segment(&self.theme, seg_start..visible.end, cx));
+                for tok in inline_wrap_tokens(&ir.text[seg_start..visible.end], seg_start) {
+                    row = row.child(build_text_segment(&self.theme, tok, cx));
+                }
             }
             return row.into_any_element();
         }
@@ -3954,6 +3958,115 @@ impl Editor {
 /// ClearType's subpixel anti-aliasing on a caret character cannot tint it (a fringe seen on
 /// Windows). The height is fixed to one text line so the border never changes it, and an empty
 /// active field still reserves a line box for the caret.
+/// Splits a prose segment adjacent to inline math into short inline-wrappable token ranges
+/// (absolute byte ranges in `ir.text`) so `flex_row().flex_wrap()` flows text and inline math
+/// SVGs on the same visual line without forcing a line break before/after `$...$`.
+pub(crate) fn inline_wrap_tokens(text: &str, base: usize) -> Vec<Range<usize>> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let is_opening = |c: char| {
+        matches!(c, '(' | '[' | '{' | '（' | '【' | '《' | '「' | '『' | '“' | '‘')
+    };
+    let is_closing = |c: char| {
+        matches!(
+            c,
+            ')' | ']'
+                | '}'
+                | ','
+                | '.'
+                | ';'
+                | ':'
+                | '!'
+                | '?'
+                | '）'
+                | '】'
+                | '》'
+                | '」'
+                | '』'
+                | '”'
+                | '’'
+                | '，'
+                | '。'
+                | '、'
+                | '；'
+                | '：'
+                | '！'
+                | '？'
+                | '—'
+                | '…'
+        )
+    };
+    let is_wide = |c: char| !c.is_ascii() && !is_opening(c) && !is_closing(c);
+    let min_bytes = if text.len() > 2048 { 24 } else { 1 };
+
+    let mut out = Vec::new();
+    let mut iter = text.char_indices().peekable();
+    while let Some(&(start, first)) = iter.peek() {
+        let mut end = start;
+        if first.is_whitespace() {
+            while let Some(&(i, c)) = iter.peek() {
+                if !c.is_whitespace() {
+                    break;
+                }
+                end = i + c.len_utf8();
+                iter.next();
+            }
+            out.push(base + start..base + end);
+            continue;
+        }
+        while let Some(&(i, c)) = iter.peek() {
+            if !is_opening(c) {
+                break;
+            }
+            end = i + c.len_utf8();
+            iter.next();
+        }
+        if let Some(&(i, c)) = iter.peek() {
+            if is_wide(c) {
+                end = i + c.len_utf8();
+                iter.next();
+                while end - start < min_bytes {
+                    let Some(&(j, next_c)) = iter.peek() else { break };
+                    if next_c.is_whitespace() || is_opening(next_c) {
+                        break;
+                    }
+                    end = j + next_c.len_utf8();
+                    iter.next();
+                }
+            } else if !c.is_whitespace() {
+                while let Some(&(j, next_c)) = iter.peek() {
+                    if next_c.is_whitespace() || is_wide(next_c) || is_opening(next_c) {
+                        break;
+                    }
+                    end = j + next_c.len_utf8();
+                    iter.next();
+                }
+            }
+        }
+        while let Some(&(i, c)) = iter.peek() {
+            if !is_closing(c) {
+                break;
+            }
+            end = i + c.len_utf8();
+            iter.next();
+        }
+        while let Some(&(i, c)) = iter.peek() {
+            if !c.is_whitespace() {
+                break;
+            }
+            end = i + c.len_utf8();
+            iter.next();
+        }
+        if end > start {
+            out.push(base + start..base + end);
+        } else if let Some((i, c)) = iter.next() {
+            out.push(base + i..base + i + c.len_utf8());
+        }
+    }
+    out
+}
+
 fn field_at(theme: &Theme, text: &str, cursor: usize, active: bool) -> AnyElement {
     let border = if active { theme.border.focus } else { theme.border.control };
     let el = div()

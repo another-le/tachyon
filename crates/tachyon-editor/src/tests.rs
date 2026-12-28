@@ -5096,4 +5096,13 @@ fn inline_math_paragraph_wraps_within_content_column(cx: &mut TestAppContext) {
         bounds.right() <= viewport.right() + gpui::px(1.),
         "inline math bullet overflowed viewport: bounds={bounds:?} viewport={viewport:?}"
     );
+
+    // Inline math prose tokenization covers the source contiguously and keeps CJK/ASCII
+    // punctuation attached so `$...$` flows on the same line after wrapped prose.
+    let sample = "查找时：先查索引（index）—— 顺着指针。";
+    let tokens = crate::render::inline_wrap_tokens(sample, 10);
+    let rebuilt: String = tokens.iter().map(|r| &sample[r.start - 10..r.end - 10]).collect();
+    assert_eq!(rebuilt, sample);
+    assert!(tokens.iter().any(|r| &sample[r.start - 10..r.end - 10] == "（index）—— "));
+    assert!(tokens.iter().any(|r| &sample[r.start - 10..r.end - 10] == "针。"));
 }

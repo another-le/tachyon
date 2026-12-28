@@ -8,8 +8,8 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
-- Fixed long lines containing inline math (`$...$`) overflowing past the right edge of the
-  Markdown content column instead of wrapping cleanly.
+- Fixed long lines containing inline math (`$...$`) overflowing past the right edge or forcing a
+  line break right before the inline formula by tokenizing inline-math prose for natural wrapping.
 - Added `open_at_end` setting (enabled by default, in Settings → 文件与会话) so opening a document
   jumps directly to the end instead of the beginning.
 - Added cursor movement and mid-string editing (`Left`/`Right`/`Home`/`End`/`Ctrl+Left`/`Ctrl+Right`/
