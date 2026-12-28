@@ -631,7 +631,7 @@ pub(crate) fn render_inline_math(
     let body = if let Some(MathSvg::Ready(image, shown)) = svg {
         let w = shown.width * theme.zoom * INLINE_SVG_SCALE;
         let h = shown.height * theme.zoom * INLINE_SVG_SCALE;
-        img(image).w(w).h(h).object_fit(ObjectFit::Contain).into_any_element()
+        img(image).w(w).h(h).max_w_full().object_fit(ObjectFit::Contain).into_any_element()
     } else {
         let nodes = parse_latex(latex.trim());
         let base_sz = theme.text_size * 1.05;
@@ -644,6 +644,7 @@ pub(crate) fn render_inline_math(
     let editor = cx.entity();
     div()
         .flex_none()
+        .max_w_full()
         .flex()
         .items_center()
         .px(px(2.))

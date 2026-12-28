@@ -5077,3 +5077,23 @@ fn open_at_end_setting_defaults_true_and_positions_caret_at_eof(cx: &mut TestApp
     });
     assert_eq!(editor.read_with(cx, |e, _| e.head()), 0);
 }
+
+#[gpui::test]
+fn inline_math_paragraph_wraps_within_content_column(cx: &mut TestAppContext) {
+    let long_bullet = concat!(
+        "- **经典的“两级分离”设计**：目录项（directory entry）通常**不直接塞下全部属性**，",
+        "而是只保存 `文件名 + 唯一标识符（Identifier）`，再通过这个标识符去定位该文件的其余属性",
+        "（在 UNIX/Linux 中，这就是著名的 **目录项 dentry $\\to$ inode 号 $\\to$ inode 结构**）。\n",
+    );
+    let (editor, cx) = open(long_bullet, cx);
+    // Leave edit mode so the bullet renders with inline math flex-wrap layout.
+    editor.update_in(cx, |e, window, cx| e.cancel(&crate::editor::Cancel, window, cx));
+    cx.run_until_parked();
+    let (viewport, item_bounds) =
+        editor.read_with(cx, |e, _| (e.list.viewport_bounds(), e.list.bounds_for_item(0)));
+    let bounds = item_bounds.expect("rendered bullet bounds");
+    assert!(
+        bounds.right() <= viewport.right() + px(1.),
+        "inline math bullet overflowed viewport: bounds={bounds:?} viewport={viewport:?}"
+    );
+}

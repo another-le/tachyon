@@ -3724,7 +3724,7 @@ impl Editor {
         };
 
         let theme = &self.theme;
-        let mut row = div().flex().w_full();
+        let mut row = div().flex().w_full().min_w_0();
         let depth = line.indent.saturating_sub(u8::from(line.marker.is_some()));
         if depth > 0 {
             row = row.pl(theme.scaled(px(INDENT * f32::from(depth))));
@@ -3855,7 +3855,7 @@ impl Editor {
                 math_spans.push((s, e));
                 cursor = e;
             }
-            let mut row = div().w_full().flex().flex_row().flex_wrap().items_center();
+            let mut row = div().w_full().min_w_0().flex().flex_row().flex_wrap().items_center();
             let mut seg_start = visible.start;
             let build_text_segment =
                 |editor_theme: &Theme, seg: Range<usize>, cx: &mut Context<Self>| -> AnyElement {
@@ -3885,8 +3885,13 @@ impl Editor {
                         visible_base: seg.start,
                         parsed: Arc::clone(parsed),
                     };
-                    with_mouse(div().cursor_text().child(styled), layout, target, cx)
-                        .into_any_element()
+                    with_mouse(
+                        div().min_w_0().max_w_full().cursor_text().child(styled),
+                        layout,
+                        target,
+                        cx,
+                    )
+                    .into_any_element()
                 };
             for (s, e) in math_spans {
                 if seg_start < s {
