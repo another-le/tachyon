@@ -5093,7 +5093,7 @@ fn inline_math_paragraph_wraps_within_content_column(cx: &mut TestAppContext) {
         editor.read_with(cx, |e, _| (e.list.viewport_bounds(), e.list.bounds_for_item(0)));
     let bounds = item_bounds.expect("rendered bullet bounds");
     assert!(
-        bounds.right() <= viewport.right() + px(1.),
+        bounds.right() <= viewport.right() + gpui::px(1.),
         "inline math bullet overflowed viewport: bounds={bounds:?} viewport={viewport:?}"
     );
 }
