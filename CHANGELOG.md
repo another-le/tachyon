@@ -8,6 +8,10 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added `open_at_end` setting (enabled by default, in Settings → 文件与会话) so opening a document
+  jumps directly to the end instead of the beginning.
+- Added cursor movement and mid-string editing (`Left`/`Right`/`Home`/`End`/`Ctrl+Left`/`Ctrl+Right`/
+  `Delete`/`Ctrl+Backspace`/`Ctrl+Delete`) in the Find & Replace input fields.
 - Added in-document `#heading` anchor link jumping (`Ctrl+Click` in Markdown mode or plain click in
   view mode, with `Alt+Left` jump-back) and a caret-anchored heading dropdown popup when typing
   `[label](#...)` (matching the image-path candidate popup UX).

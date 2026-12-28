@@ -47,8 +47,12 @@ use crate::editor::{Cancel, Editor, Find, FindNext, FindPrevious, Replace, Repla
 
 pub(crate) struct FindState {
     pub(crate) query: String,
+    /// Caret byte offset within `query`.
+    pub(crate) query_cursor: usize,
     /// The replacement, when the bar is in replace mode.
     pub(crate) replacement: Option<String>,
+    /// Caret byte offset within `replacement`.
+    pub(crate) replace_cursor: usize,
     /// Whether typing goes to the replacement (Tab switches).
     pub(crate) editing_replacement: bool,
     /// Matches of `query` in the document, in order. Valid for `version`; while `searching` is
@@ -103,10 +107,12 @@ enum PendingFindAction {
 }
 
 impl FindState {
-    fn active_field(&mut self) -> &mut String {
+    fn active_field_mut(&mut self) -> (&mut String, &mut usize) {
         match &mut self.replacement {
-            Some(replacement) if self.editing_replacement => replacement,
-            _ => &mut self.query,
+            Some(replacement) if self.editing_replacement => {
+                (replacement, &mut self.replace_cursor)
+            }
+            _ => (&mut self.query, &mut self.query_cursor),
         }
     }
 
@@ -164,6 +170,50 @@ impl FindState {
     }
 }
 
+fn floor_boundary(s: &str, idx: usize) -> usize {
+    let mut at = idx.min(s.len());
+    while at > 0 && !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn prev_word_boundary(s: &str, cursor: usize) -> usize {
+    let mut chars = s[..cursor].char_indices().rev().peekable();
+    while chars.peek().is_some_and(|&(_, c)| c.is_whitespace()) {
+        chars.next();
+    }
+    let Some(&(_, first)) = chars.peek() else { return 0 };
+    let word = first.is_alphanumeric() || first == '_';
+    let mut out = cursor;
+    for (idx, c) in chars {
+        let is_w = c.is_alphanumeric() || c == '_';
+        if c.is_whitespace() || is_w != word {
+            break;
+        }
+        out = idx;
+    }
+    out
+}
+
+fn next_word_boundary(s: &str, cursor: usize) -> usize {
+    let mut chars = s[cursor..].char_indices().peekable();
+    while chars.peek().is_some_and(|&(_, c)| c.is_whitespace()) {
+        chars.next();
+    }
+    let Some(&(_, first)) = chars.peek() else { return s.len() };
+    let word = first.is_alphanumeric() || first == '_';
+    let mut out = cursor;
+    for (rel, c) in chars {
+        let is_w = c.is_alphanumeric() || c == '_';
+        if c.is_whitespace() || is_w != word {
+            break;
+        }
+        out = cursor + rel + c.len_utf8();
+    }
+    out
+}
+
 /// `530012` -> `"530,012"`: thousands separators for `FindState::status`'s "Replaced <count>".
 fn format_count(n: usize) -> String {
     let digits = n.to_string();
@@ -216,9 +266,13 @@ impl Editor {
             .map(|f| (f.case_sensitive, f.whole_word, f.regex))
             .unwrap_or((false, false, false));
         let replacement = replace.then(|| previous.unwrap_or_default());
+        let query_cursor = query.len();
+        let replace_cursor = replacement.as_ref().map_or(0, String::len);
         self.find = Some(FindState {
             query,
+            query_cursor,
             replacement,
+            replace_cursor,
             editing_replacement: false,
             matches: Vec::new(),
             current: None,
@@ -349,11 +403,13 @@ impl Editor {
         let Some(find) = &mut self.find else { return };
         let editing_query = !find.editing_replacement;
         let composed = find.composing;
-        let field = find.active_field();
-        field.truncate(field.len() - composed);
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        let start = floor_boundary(field, cursor.saturating_sub(composed));
         // Both fields are one line.
         let text = text.lines().next().unwrap_or("");
-        field.push_str(text);
+        field.replace_range(start..cursor, text);
+        *cursor_ref = start + text.len();
         find.composing = if composing { text.len() } else { 0 };
         if editing_query {
             self.research(cx);
@@ -374,11 +430,131 @@ impl Editor {
         let Some(find) = &mut self.find else { return };
         find.composing = 0;
         let editing_query = !find.editing_replacement;
-        find.active_field().pop();
-        if editing_query {
-            self.research(cx);
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        if let Some((prev, _)) = field[..cursor].char_indices().next_back() {
+            field.replace_range(prev..cursor, "");
+            *cursor_ref = prev;
+            if editing_query {
+                self.research(cx);
+            }
+            cx.notify();
         }
+    }
+
+    pub(crate) fn find_delete(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let editing_query = !find.editing_replacement;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        if let Some(ch) = field[cursor..].chars().next() {
+            field.replace_range(cursor..cursor + ch.len_utf8(), "");
+            *cursor_ref = cursor;
+            if editing_query {
+                self.research(cx);
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn find_delete_word_left(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let editing_query = !find.editing_replacement;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        let target = prev_word_boundary(field, cursor);
+        if target < cursor {
+            field.replace_range(target..cursor, "");
+            *cursor_ref = target;
+            if editing_query {
+                self.research(cx);
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn find_delete_word_right(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let editing_query = !find.editing_replacement;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        let target = next_word_boundary(field, cursor);
+        if target > cursor {
+            field.replace_range(cursor..target, "");
+            *cursor_ref = cursor;
+            if editing_query {
+                self.research(cx);
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn find_move_left(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        if let Some((prev, _)) = field[..cursor].char_indices().next_back() {
+            *cursor_ref = prev;
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn find_move_right(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        if let Some(ch) = field[cursor..].chars().next() {
+            *cursor_ref = cursor + ch.len_utf8();
+            cx.notify();
+        }
+        true
+    }
+
+    pub(crate) fn find_move_home(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let (_, cursor_ref) = find.active_field_mut();
+        *cursor_ref = 0;
         cx.notify();
+        true
+    }
+
+    pub(crate) fn find_move_end(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let (field, cursor_ref) = find.active_field_mut();
+        *cursor_ref = field.len();
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn find_move_word_left(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        *cursor_ref = prev_word_boundary(field, cursor);
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn find_move_word_right(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else { return false };
+        find.composing = 0;
+        let (field, cursor_ref) = find.active_field_mut();
+        let cursor = floor_boundary(field, *cursor_ref);
+        *cursor_ref = next_word_boundary(field, cursor);
+        cx.notify();
+        true
     }
 
     /// Tab while the bar is in replace mode: switches between query and replacement.

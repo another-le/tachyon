@@ -176,6 +176,8 @@ pub struct Settings {
     pub typewriter_mode: bool,
     /// Subfolder next to the document where pasted screenshots are saved (`"."` = same folder).
     pub image_folder: String,
+    /// Open documents scrolled to the end instead of the beginning.
+    pub open_at_end: bool,
     /// User-overridden keyboard shortcuts: maps action name (e.g. `"editor::Save"`) to a GPUI
     /// keystroke string (e.g. `"ctrl-alt-s"`), or `""` when explicitly unbound.
     pub shortcuts: std::collections::BTreeMap<String, String>,
@@ -214,6 +216,7 @@ impl Default for Settings {
             auto_save_delay_secs: 3,
             typewriter_mode: false,
             image_folder: "pictures".to_owned(),
+            open_at_end: true,
             shortcuts: std::collections::BTreeMap::new(),
             outline_open: false,
             outline_width: crate::outline::DEFAULT_OUTLINE_WIDTH,
@@ -324,6 +327,9 @@ typewriter_mode = false
 
 # Subfolder next to the document where pasted screenshots are saved (\".\" = same folder).
 image_folder = \"pictures\"
+
+# Jump to the end of a document when opening it instead of starting at the top.
+open_at_end = true
 ";
 
 /// How the Preferences panel edits a setting.
@@ -373,6 +379,7 @@ pub(crate) const KEYS: &[(&str, &str, Kind)] = &[
     ("auto_save_delay_secs", "Auto-save delay seconds", Kind::Value),
     ("typewriter_mode", "Typewriter scrolling", Kind::Flag),
     ("image_folder", "Pasted image folder", Kind::Value),
+    ("open_at_end", "Open documents at the end", Kind::Flag),
 ];
 
 /// `key`'s description: its comment in `DEFAULT_SETTINGS`, joined into one line.
@@ -556,6 +563,7 @@ impl Settings {
                     trimmed.trim_matches(['/', '\\']).to_owned()
                 };
             }
+            "open_at_end" => self.open_at_end = flag(key)?,
             "outline_open" => self.outline_open = flag(key)?,
             // Legacy key: kept accepted so existing settings.toml files do not warn on startup.
             "outline_expanded" => {
@@ -634,6 +642,7 @@ impl Settings {
             "auto_save_delay_secs" => self.auto_save_delay_secs.to_string(),
             "typewriter_mode" => flag(self.typewriter_mode),
             "image_folder" => quoted(&self.image_folder),
+            "open_at_end" => flag(self.open_at_end),
             "outline_open" => flag(self.outline_open),
             "outline_width" => self.outline_width.to_string(),
             other => {

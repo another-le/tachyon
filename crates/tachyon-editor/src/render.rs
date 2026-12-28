@@ -819,7 +819,12 @@ impl Editor {
                                         });
                                     },
                                 )
-                                .child(field(theme, &find.query, !find.editing_replacement)),
+                                .child(field_at(
+                                    theme,
+                                    &find.query,
+                                    find.query_cursor,
+                                    !find.editing_replacement,
+                                )),
                         )
                         .child(mode_btn(
                             "find-case-btn",
@@ -884,7 +889,12 @@ impl Editor {
                                                 });
                                             },
                                         )
-                                        .child(field(theme, replacement, find.editing_replacement)),
+                                        .child(field_at(
+                                            theme,
+                                            replacement,
+                                            find.replace_cursor,
+                                            find.editing_replacement,
+                                        )),
                                 )
                                 .child(bar_btn(
                                     "find-replace-one-btn",
@@ -3939,10 +3949,6 @@ impl Editor {
 /// ClearType's subpixel anti-aliasing on a caret character cannot tint it (a fringe seen on
 /// Windows). The height is fixed to one text line so the border never changes it, and an empty
 /// active field still reserves a line box for the caret.
-fn field(theme: &Theme, text: &str, active: bool) -> AnyElement {
-    field_at(theme, text, text.len(), active)
-}
-
 fn field_at(theme: &Theme, text: &str, cursor: usize, active: bool) -> AnyElement {
     let border = if active { theme.border.focus } else { theme.border.control };
     let el = div()

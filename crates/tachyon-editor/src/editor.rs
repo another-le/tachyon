@@ -880,6 +880,30 @@ impl Editor {
         cx.notify();
     }
 
+    /// After opening a document file: when `Settings::open_at_end` is enabled (the default),
+    /// places the caret at the end of the document and scrolls so the end fills the viewport.
+    pub fn position_after_open(&mut self, cx: &mut Context<Self>) {
+        let open_at_end = cx.try_global::<crate::Settings>().is_none_or(|s| s.open_at_end);
+        if !open_at_end || self.doc.is_empty() {
+            return;
+        }
+        let end = self.doc.len();
+        self.selection = end..end;
+        self.reversed = false;
+        self.marked = None;
+        self.goal_x = None;
+        self.jump_back.clear();
+        self.jump_forward.clear();
+        self.update_active();
+        if let Some(last) = self.doc.blocks().len().checked_sub(1) {
+            self.list.scroll_to(ListOffset { item_ix: last, offset_in_item: px(0.) });
+            self.reveal = true;
+            self.reveal_recovery_used = false;
+            self.reveal_target_y = Some((last, Some(px(10_000.))));
+        }
+        cx.notify();
+    }
+
     /// After a file open, a session restore, or a whole-document paste: leave no block raw when
     /// `start_without_active_block` is on. The caret stays where it is; the next click or
     /// keystroke edits. Not used for a reload from disk or a paste into a document being typed.
@@ -1018,6 +1042,8 @@ impl Editor {
                 if let Ok(crate::disk::LoadOutcome::Loaded(loaded)) = outcome {
                     editor.set_loaded(*loaded, cx);
                     editor.set_file(path, cx);
+                    editor.position_after_open(cx);
+                    editor.rest_after_load(cx);
                     editor.sync_title(window);
                 }
             });
@@ -2178,6 +2204,9 @@ impl Editor {
         self.delete_toward(cx, movement::prev_grapheme);
     }
     pub(crate) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        if self.find_delete(cx) || self.bar_open() {
+            return;
+        }
         self.delete_toward(cx, movement::next_grapheme);
     }
     pub(crate) fn delete_word_left(
@@ -2186,6 +2215,9 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.find_delete_word_left(cx) || self.bar_open() {
+            return;
+        }
         self.delete_toward(cx, movement::prev_word);
     }
     pub(crate) fn delete_word_right(
@@ -2194,15 +2226,18 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.find_delete_word_right(cx) || self.bar_open() {
+            return;
+        }
         self.delete_toward(cx, movement::next_word);
     }
     pub(crate) fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_move_left(cx) {
+        if !self.picker_move_left(cx) && !self.find_move_left(cx) {
             self.move_by(false, cx, movement::prev_grapheme);
         }
     }
     pub(crate) fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_move_right(cx) {
+        if !self.picker_move_right(cx) && !self.find_move_right(cx) {
             self.move_by(false, cx, movement::next_grapheme);
         }
     }
@@ -2225,10 +2260,14 @@ impl Editor {
         }
     }
     pub(crate) fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(false, cx, movement::prev_word);
+        if !self.find_move_word_left(cx) && !self.bar_open() {
+            self.move_by(false, cx, movement::prev_word);
+        }
     }
     pub(crate) fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_by(false, cx, movement::next_word);
+        if !self.find_move_word_right(cx) && !self.bar_open() {
+            self.move_by(false, cx, movement::next_word);
+        }
     }
     /// Moves the caret to the start (`to_end = false`) or end (`to_end = true`) of the current
     /// wrapped visual line when the active block is laid out, falling back to the logical source
@@ -2277,12 +2316,12 @@ impl Editor {
     }
 
     pub(crate) fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_move_home(cx) {
+        if !self.picker_move_home(cx) && !self.find_move_home(cx) {
             self.visual_line_edge(false, false, cx);
         }
     }
     pub(crate) fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.picker_move_end(cx) {
+        if !self.picker_move_end(cx) && !self.find_move_end(cx) {
             self.visual_line_edge(true, false, cx);
         }
     }

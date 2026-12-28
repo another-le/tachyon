@@ -1579,6 +1579,25 @@ impl Editor {
                 ),
             ))
             .child(self.setting_row(
+                "打开文档时直接定位到末尾",
+                "打开文档后自动滚动到最后一行，关闭则默认展示文档开头",
+                {
+                    let open_at_end = settings.open_at_end;
+                    self.toggle_pill(
+                        "open-at-end-toggle",
+                        open_at_end,
+                        move |_, _, cx| {
+                            let next = !open_at_end;
+                            let val = if next { "true" } else { "false" };
+                            apply_setting(cx, "open_at_end", val, move |s| {
+                                s.open_at_end = next;
+                            });
+                        },
+                        cx,
+                    )
+                },
+            ))
+            .child(self.setting_row(
                 "外部修改文件时",
                 "其他软件修改当前打开的文件时，自动重新加载或在顶部显示提示栏",
                 ext_ctrl,

@@ -889,7 +889,12 @@ fn load_file(
             Ok(tachyon_editor::LoadOutcome::Loaded(loaded)) => {
                 editor.set_loaded(*loaded, cx);
                 editor.set_file(path, cx);
-                apply_view(editor, view, notice, cx);
+                if view.is_some() {
+                    apply_view(editor, view, notice, cx);
+                } else {
+                    editor.position_after_open(cx);
+                    apply_view(editor, None, notice, cx);
+                }
                 editor.rest_after_load(cx);
             }
             // Neither is associated with the file: saving must not overwrite it with the

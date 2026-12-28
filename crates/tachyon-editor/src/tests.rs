@@ -5034,3 +5034,46 @@ fn heading_anchor_link_autocomplete_and_jump_work(cx: &mut TestAppContext) {
     editor.update_in(cx, |e, window, cx| e.jump_back(&crate::editor::JumpBack, window, cx));
     assert_eq!(editor.read_with(cx, |e, _| e.head()), link_offset);
 }
+
+#[gpui::test]
+fn find_bar_supports_cursor_movement_and_mid_string_editing(cx: &mut TestAppContext) {
+    let (editor, cx) = open("hello 中文 world\n", cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.find(&crate::editor::Find, window, cx);
+        e.find_input("中世界", false, cx);
+        // Move left twice (before "世界"), insert "文" -> "中文世界", then delete "世" forward.
+        e.left(&crate::editor::Left, window, cx);
+        e.left(&crate::editor::Left, window, cx);
+        e.find_input("文", false, cx);
+        e.delete(&crate::editor::Delete, window, cx);
+        // Move to end, backspace "界" -> "中文" matches in document!
+        e.end(&crate::editor::End, window, cx);
+        e.backspace(&crate::editor::Backspace, window, cx);
+    });
+    let (query, matches) = editor.read_with(cx, |e, _| {
+        let f = e.find.as_ref().expect("find open");
+        (f.query.clone(), f.matches.len())
+    });
+    assert_eq!(query, "中文");
+    assert_eq!(matches, 1);
+}
+
+#[gpui::test]
+fn open_at_end_setting_defaults_true_and_positions_caret_at_eof(cx: &mut TestAppContext) {
+    let mut settings = crate::Settings::default();
+    assert!(settings.open_at_end);
+    assert!(settings.set("open_at_end", "false").is_ok());
+    assert!(!settings.open_at_end);
+
+    let raw = "first paragraph\n\nsecond paragraph\n\nlast line\n";
+    let (editor, cx) = open(raw, cx);
+    editor.update(cx, |e, cx| e.position_after_open(cx));
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), raw.len());
+
+    cx.update(|_, cx| cx.set_global(settings));
+    editor.update(cx, |e, cx| {
+        e.move_to(0, false, cx);
+        e.position_after_open(cx);
+    });
+    assert_eq!(editor.read_with(cx, |e, _| e.head()), 0);
+}
