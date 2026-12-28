@@ -604,8 +604,7 @@ impl Editor {
             )
         }) {
             let target_offset = self.doc.block_range(target_idx).start;
-            self.list
-                .scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+            self.list.scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: px(0.) });
             self.move_to(target_offset, false, cx);
             return true;
         }
@@ -616,8 +615,7 @@ impl Editor {
             let text = rope.byte_slice(range.clone()).to_string();
             if let Some(pos) = text.to_ascii_lowercase().find(&needle) {
                 let target_offset = range.start + pos;
-                self.list
-                    .scroll_to(gpui::ListOffset { item_ix: idx, offset_in_item: gpui::px(0.) });
+                self.list.scroll_to(gpui::ListOffset { item_ix: idx, offset_in_item: px(0.) });
                 self.move_to(target_offset, false, cx);
                 return true;
             }
@@ -653,7 +651,7 @@ impl Editor {
             }
         }
         let Some((target_idx, target_offset)) = found else { return false };
-        self.list.scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: gpui::px(0.) });
+        self.list.scroll_to(gpui::ListOffset { item_ix: target_idx, offset_in_item: px(0.) });
         self.move_to(target_offset, false, cx);
         true
     }
