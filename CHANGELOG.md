@@ -8,6 +8,9 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Fixed HTML-to-Markdown paste flattening nested lists inside ordered list items (e.g. `<ul>`
+  inside `<li>` of `<ol>`) by tracking actual CommonMark marker column widths (`- ` = 2, `1. ` =
+  3, `10. ` = 4) instead of a fixed 2-space indent per depth.
 - Added native extensible arrow rendering (`\xrightarrow`, `\xleftarrow`, `\xleftrightarrow`,
   `\xRightarrow`, `\xLeftarrow`, `\xLeftrightarrow`, `\xhookrightarrow`, `\xhookleftarrow`,
   `\xmapsto`, `\xtwoheadrightarrow`, `\xtwoheadleftarrow`, and `\xlongequal` with optional

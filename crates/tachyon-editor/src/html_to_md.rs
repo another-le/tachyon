@@ -579,13 +579,13 @@ fn render_table(children: &[Node], out: &mut String) {
     out.push('\n');
 }
 
-fn render_list(children: &[Node], ordered: bool, depth: usize, out: &mut String) {
-    if depth == 0 {
+fn render_list(children: &[Node], ordered: bool, indent_cols: usize, out: &mut String) {
+    if indent_cols == 0 {
         ensure_blank_line(out);
     } else {
         ensure_newline(out);
     }
-    let indent = "  ".repeat(depth);
+    let indent = " ".repeat(indent_cols);
     let mut num = 1usize;
     for node in children {
         let Node::Element { tag, children: li_children, .. } = node else { continue };
@@ -606,20 +606,23 @@ fn render_list(children: &[Node], ordered: bool, depth: usize, out: &mut String)
             }
             body_nodes.push(child);
         }
-        let mut item_buf = String::new();
-        for child in body_nodes {
-            render_node(child, &mut item_buf, depth + 1);
-        }
-        let item_text = item_buf.trim();
-        let prefix = if let Some(checked) = checkbox {
-            if checked { "- [x] ".to_owned() } else { "- [ ] ".to_owned() }
+        let (prefix, marker_cols) = if let Some(checked) = checkbox {
+            (if checked { "- [x] ".to_owned() } else { "- [ ] ".to_owned() }, 2)
         } else if ordered {
             let p = format!("{num}. ");
+            let w = p.len();
             num += 1;
-            p
+            (p, w)
         } else {
-            "- ".to_owned()
+            ("- ".to_owned(), 2)
         };
+        let child_indent_cols = indent_cols + marker_cols;
+        let child_indent = " ".repeat(child_indent_cols);
+        let mut item_buf = String::new();
+        for child in body_nodes {
+            render_node(child, &mut item_buf, child_indent_cols);
+        }
+        let item_text = item_buf.trim();
         let mut lines = item_text.lines();
         if let Some(first) = lines.next() {
             out.push_str(&indent);
@@ -630,23 +633,22 @@ fn render_list(children: &[Node], ordered: bool, depth: usize, out: &mut String)
                 if rest.trim().is_empty() {
                     continue;
                 }
-                if rest.starts_with("  ") {
+                if rest.starts_with(&child_indent) {
                     out.push_str(rest);
                 } else {
-                    out.push_str(&indent);
-                    out.push_str("  ");
+                    out.push_str(&child_indent);
                     out.push_str(rest);
                 }
                 out.push('\n');
             }
         }
     }
-    if depth == 0 {
+    if indent_cols == 0 {
         out.push('\n');
     }
 }
 
-fn render_node(node: &Node, out: &mut String, list_depth: usize) {
+fn render_node(node: &Node, out: &mut String, list_indent: usize) {
     match node {
         Node::Text(t) => {
             let collapsed = collapse_ws(t);
@@ -696,7 +698,7 @@ fn render_node(node: &Node, out: &mut String, list_depth: usize) {
                     let text = render_inline_children(children);
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
-                        if list_depth == 0 {
+                        if list_indent == 0 {
                             ensure_blank_line(out);
                             out.push_str(trimmed);
                             out.push_str("\n\n");
@@ -815,14 +817,14 @@ fn render_node(node: &Node, out: &mut String, list_depth: usize) {
                         out.push('\n');
                     }
                 }
-                "ul" => render_list(children, false, list_depth, out),
-                "ol" => render_list(children, true, list_depth, out),
+                "ul" => render_list(children, false, list_indent, out),
+                "ol" => render_list(children, true, list_indent, out),
                 "li" => {
                     // Bare `<li>` copied without its enclosing `<ul>`/`<ol>` wrapper (common when
                     // selecting a subset of list items in Chromium/Electron). Keep consecutive
                     // bare items tight (`- A\n- B`).
                     ensure_newline(out);
-                    render_list(std::slice::from_ref(node), false, list_depth.max(1) - 1, out);
+                    render_list(std::slice::from_ref(node), false, list_indent, out);
                 }
                 "table" => render_table(children, out),
                 "tr" | "thead" | "tbody" | "tfoot" => {
@@ -856,14 +858,14 @@ fn render_node(node: &Node, out: &mut String, list_depth: usize) {
                         out.push_str(&inner);
                     } else {
                         for child in children {
-                            render_node(child, out, list_depth);
+                            render_node(child, out, list_indent);
                         }
                     }
                 }
                 "div" | "section" | "article" | "main" | "header" | "footer" => {
                     let before = out.len();
                     for child in children {
-                        render_node(child, out, list_depth);
+                        render_node(child, out, list_indent);
                     }
                     if out.len() > before && !out.ends_with('\n') {
                         out.push('\n');
@@ -871,7 +873,7 @@ fn render_node(node: &Node, out: &mut String, list_depth: usize) {
                 }
                 _ => {
                     for child in children {
-                        render_node(child, out, list_depth);
+                        render_node(child, out, list_indent);
                     }
                 }
             }
@@ -964,5 +966,26 @@ mod tests {
         assert!(should_convert_html(html));
         let md = html_to_markdown(html);
         assert_eq!(md, "**公式**：$E = mc^2$");
+    }
+
+    #[test]
+    fn indents_nested_bullets_under_ordered_list_items_to_commonmark_column() {
+        let html = concat!(
+            "<ul><li>三大缺点：<ol>",
+            "<li>不支持随机访问</li>",
+            "<li>指针占额外空间：<ul><li>改进——簇</li></ul></li>",
+            "<li>可靠性差：<ul><li>不完全补救</li></ul></li>",
+            "</ol></li></ul>",
+        );
+        let md = html_to_markdown(html);
+        let expected = concat!(
+            "- 三大缺点：\n",
+            "  1. 不支持随机访问\n",
+            "  2. 指针占额外空间：\n",
+            "     - 改进——簇\n",
+            "  3. 可靠性差：\n",
+            "     - 不完全补救",
+        );
+        assert_eq!(md, expected);
     }
 }
