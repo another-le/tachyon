@@ -101,6 +101,7 @@ pub(crate) fn sanitize_cjk_emphasis(src: &str) -> (Option<String>, CjkEmphasisMa
         if let Some((off, ch)) = before
             && is_cjk_punct(ch)
             && after.is_some_and(|(_, a)| a.is_alphanumeric())
+            && !preceded_by_star_after_punct(src, off)
             && targets.last().map(|&(o, _)| o) != Some(off)
         {
             targets.push((off, ch));
@@ -108,6 +109,7 @@ pub(crate) fn sanitize_cjk_emphasis(src: &str) -> (Option<String>, CjkEmphasisMa
         if let Some((off, ch)) = after
             && is_cjk_punct(ch)
             && before.is_some_and(|(_, b)| b.is_alphanumeric())
+            && !followed_by_star_before_punct(src, off + ch.len_utf8())
             && targets.last().map(|&(o, _)| o) != Some(off)
         {
             targets.push((off, ch));
@@ -190,6 +192,34 @@ fn strip_delimiter_pairs(
         split_span_around_removed(span, &removed, &mut new_map);
     }
     ir.map = new_map;
+}
+
+fn is_punct(ch: char) -> bool {
+    !ch.is_whitespace() && !ch.is_alphanumeric()
+}
+
+/// Returns `true` if `pos` is immediately followed by a `*` run whose right neighbor is
+/// punctuation, so turning the character before `pos` into a letter would break CommonMark
+/// left-flanking rule (2b) (e.g. `` **空闲**；**`0`** ``).
+fn followed_by_star_before_punct(src: &str, pos: usize) -> bool {
+    let bytes = src.as_bytes();
+    let mut i = pos;
+    while i < bytes.len() && bytes[i] == b'*' {
+        i += 1;
+    }
+    i > pos && src[i..].chars().next().is_some_and(is_punct)
+}
+
+/// Returns `true` if `pos` is immediately preceded by a `*` run whose left neighbor is
+/// punctuation, so turning the character at `pos` into a letter would break CommonMark
+/// right-flanking rule (2b) (e.g. `` **`0`**；**空闲** ``).
+fn preceded_by_star_after_punct(src: &str, pos: usize) -> bool {
+    let bytes = src.as_bytes();
+    let mut i = pos;
+    while i > 0 && bytes[i - 1] == b'*' {
+        i -= 1;
+    }
+    i < pos && src[..i].chars().next_back().is_some_and(is_punct)
 }
 
 fn is_cjk_punct(ch: char) -> bool {
@@ -533,5 +563,23 @@ mod tests {
         assert!(html.contains("<strong><code>1, 2, 3, 4, 2, 5, 1</code></strong>"));
         assert!(html.contains("<strong><code>a</code></strong>。"));
         assert!(html.contains("<strong>！</strong>"));
+    }
+
+    #[test]
+    fn preserves_cjk_punct_between_adjacent_bold_and_bold_code() {
+        let src = "**空闲**；**`0`** = **已分配**。以及 **`1`**；**繁忙**";
+        let blocks = parse(src, &DefTable::default(), SoftBreaks::Space);
+        let ir = &blocks[0].ir;
+        assert!(!ir.text.contains('*'), "stars should be stripped: {}", ir.text);
+        let bold: Vec<&str> = ir
+            .runs
+            .iter()
+            .filter(|r| r.style.contains(Style::STRONG))
+            .map(|r| &ir.text[r.range.clone()])
+            .collect();
+        assert_eq!(bold, vec!["空闲", "0", "已分配", "1", "繁忙"]);
+        let html = to_html(src);
+        assert!(html.contains("<strong>空闲</strong>；<strong><code>0</code></strong>"));
+        assert!(html.contains("<strong><code>1</code></strong>；<strong>繁忙</strong>"));
     }
 }
