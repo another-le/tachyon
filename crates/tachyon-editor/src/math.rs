@@ -143,6 +143,17 @@ impl Editor {
             || source.contains("\\enclose")
             || source.contains("\\verb")
             || source.contains("\\begin{CD}")
+            || source.contains("\\xrightarrow")
+            || source.contains("\\xleftarrow")
+            || source.contains("\\xleftrightarrow")
+            || source.contains("\\xRightarrow")
+            || source.contains("\\xLeftarrow")
+            || source.contains("\\xLeftrightarrow")
+            || source.contains("\\xhookrightarrow")
+            || source.contains("\\xhookleftarrow")
+            || source.contains("\\xmapsto")
+            || source.contains("\\xtwoheadrightarrow")
+            || source.contains("\\xtwoheadleftarrow")
             || has_array_vbar(source);
         if source.is_empty()
             || has_cjk
@@ -197,6 +208,41 @@ struct StrikeFlags {
     vert: bool,
     up_diag: bool,
     down_diag: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtArrowKind {
+    Right,
+    Left,
+    LeftRight,
+    DoubleRight,
+    DoubleLeft,
+    DoubleLeftRight,
+    HookRight,
+    HookLeft,
+    Mapsto,
+    TwoHeadRight,
+    TwoHeadLeft,
+    Equal,
+}
+
+impl ExtArrowKind {
+    fn unicode_arrow(self) -> &'static str {
+        match self {
+            Self::Right => "\u{27f6}",
+            Self::Left => "\u{27f5}",
+            Self::LeftRight => "\u{27f7}",
+            Self::DoubleRight => "\u{27f9}",
+            Self::DoubleLeft => "\u{27f8}",
+            Self::DoubleLeftRight => "\u{27fa}",
+            Self::HookRight => "\u{21aa}",
+            Self::HookLeft => "\u{21a9}",
+            Self::Mapsto => "\u{27fc}",
+            Self::TwoHeadRight => "\u{21a0}",
+            Self::TwoHeadLeft => "\u{219e}",
+            Self::Equal => "=",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -259,6 +305,11 @@ enum MathNode {
     Overset {
         top: Vec<MathNode>,
         base: Vec<MathNode>,
+    },
+    ExtArrow {
+        kind: ExtArrowKind,
+        top: Vec<MathNode>,
+        bottom: Option<Vec<MathNode>>,
     },
     Strike {
         flags: StrikeFlags,
@@ -432,6 +483,25 @@ fn render_inline_node(node: &MathNode, out: &mut String) {
             out.push('(');
             render_inline_nodes(top, out);
             out.push(')');
+        }
+        MathNode::ExtArrow { kind, top, bottom } => {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            out.push_str(kind.unicode_arrow());
+            if !top.is_empty() {
+                out.push('(');
+                render_inline_nodes(top, out);
+                out.push(')');
+            }
+            if let Some(bot) = bottom
+                && !bot.is_empty()
+            {
+                out.push('[');
+                render_inline_nodes(bot, out);
+                out.push(']');
+            }
+            out.push(' ');
         }
     }
 }
@@ -844,6 +914,8 @@ const MATH_HINTS: &[MathHint] = &[
     h(r"\approx", r"\approx", 7, "\u{2248}", "约等于"),
     h(r"\equiv", r"\equiv", 6, "\u{2261}", "恒等于"),
     h(r"\to", r"\to", 3, "\u{2192}", "右箭头"),
+    h(r"\xrightarrow", r"\xrightarrow{}", 13, "\u{27f6}", "带标签右箭头"),
+    h(r"\xleftarrow", r"\xleftarrow{}", 12, "\u{27f5}", "带标签左箭头"),
     h(r"\Rightarrow", r"\Rightarrow", 11, "\u{21d2}", "推出"),
     h(r"\Leftrightarrow", r"\Leftrightarrow", 15, "\u{21d4}", "等价"),
     h(r"\in", r"\in", 3, "\u{2208}", "属于"),
@@ -1306,7 +1378,7 @@ fn node_tallness(nodes: &[MathNode]) -> f32 {
             | MathNode::Accent { body, .. }
             | MathNode::Underline(body)
             | MathNode::Styled { body, .. } => node_tallness(body).max(1.15),
-            MathNode::SupSub { .. } => 1.25,
+            MathNode::SupSub { .. } | MathNode::ExtArrow { .. } => 1.25,
             _ => 1.0,
         };
         max = max.max(h);
@@ -1846,6 +1918,51 @@ fn render_node(
                 .child(render_seq(base, theme, size, bold, upright))
                 .into_any_element()
         }
+        MathNode::ExtArrow { kind, top, bottom } => {
+            let kind = *kind;
+            let label_sz = (size * 0.64).max(px(10.));
+            let has_top = !top.is_empty();
+            let has_bottom = bottom.as_ref().is_some_and(|b| !b.is_empty());
+            let stroke_color = color;
+            let arrow_h = (size * 0.48).max(px(10.));
+            let min_w = (size * 1.6).max(px(28.));
+            let arrow_bar = div().w_full().min_w(min_w).h(arrow_h).relative().child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        paint_ext_arrow(window, bounds, kind, stroke_color);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+            let balance_h = label_sz * 0.9;
+            let mut col = div().mx(size * 0.28).flex().flex_col().items_center();
+            if has_top {
+                col = col.child(
+                    div()
+                        .px(px(7.))
+                        .line_height(gpui::relative(1.1))
+                        .child(render_seq(top, theme, label_sz, bold, upright)),
+                );
+            } else if has_bottom {
+                col = col.child(div().h(balance_h));
+            }
+            col = col.child(arrow_bar);
+            if let Some(bot) = bottom
+                && !bot.is_empty()
+            {
+                col = col.child(
+                    div()
+                        .px(px(7.))
+                        .line_height(gpui::relative(1.1))
+                        .child(render_seq(bot, theme, label_sz, bold, upright)),
+                );
+            } else if has_top {
+                col = col.child(div().h(balance_h));
+            }
+            col.into_any_element()
+        }
         MathNode::Strike { flags, label, body } => {
             let flags = *flags;
             let stroke_color = color;
@@ -1904,6 +2021,105 @@ fn render_node(
             } else {
                 struck.into_any_element()
             }
+        }
+    }
+}
+
+fn paint_ext_arrow(
+    window: &mut gpui::Window,
+    bounds: gpui::Bounds<Pixels>,
+    kind: ExtArrowKind,
+    color: gpui::Hsla,
+) {
+    let paint_seg = |window: &mut gpui::Window, x0, y0, x1, y1, w| {
+        let mut pb = PathBuilder::stroke(px(w));
+        pb.move_to(point(x0, y0));
+        pb.line_to(point(x1, y1));
+        if let Ok(path) = pb.build() {
+            window.paint_path(path, color);
+        }
+    };
+    let paint_right_head = |window: &mut gpui::Window, tip_x: Pixels, mid_y: Pixels, hw, hh| {
+        let mut pb = PathBuilder::stroke(px(1.25));
+        pb.move_to(point(tip_x - px(hw), mid_y - px(hh)));
+        pb.line_to(point(tip_x, mid_y));
+        pb.line_to(point(tip_x - px(hw), mid_y + px(hh)));
+        if let Ok(path) = pb.build() {
+            window.paint_path(path, color);
+        }
+    };
+    let paint_left_head = |window: &mut gpui::Window, tip_x: Pixels, mid_y: Pixels, hw, hh| {
+        let mut pb = PathBuilder::stroke(px(1.25));
+        pb.move_to(point(tip_x + px(hw), mid_y - px(hh)));
+        pb.line_to(point(tip_x, mid_y));
+        pb.line_to(point(tip_x + px(hw), mid_y + px(hh)));
+        if let Ok(path) = pb.build() {
+            window.paint_path(path, color);
+        }
+    };
+    let l = bounds.left() + px(1.5);
+    let r = bounds.right() - px(1.5);
+    let mid_y = bounds.top() + bounds.size.height * 0.5;
+    match kind {
+        ExtArrowKind::Right => {
+            paint_seg(window, l, mid_y, r - px(1.), mid_y, 1.25);
+            paint_right_head(window, r, mid_y, 5., 3.5);
+        }
+        ExtArrowKind::Left => {
+            paint_seg(window, l + px(1.), mid_y, r, mid_y, 1.25);
+            paint_left_head(window, l, mid_y, 5., 3.5);
+        }
+        ExtArrowKind::LeftRight => {
+            paint_seg(window, l + px(1.), mid_y, r - px(1.), mid_y, 1.25);
+            paint_left_head(window, l, mid_y, 5., 3.5);
+            paint_right_head(window, r, mid_y, 5., 3.5);
+        }
+        ExtArrowKind::DoubleRight => {
+            paint_seg(window, l, mid_y - px(1.6), r - px(2.5), mid_y - px(1.6), 1.15);
+            paint_seg(window, l, mid_y + px(1.6), r - px(2.5), mid_y + px(1.6), 1.15);
+            paint_right_head(window, r, mid_y, 5.5, 4.5);
+        }
+        ExtArrowKind::DoubleLeft => {
+            paint_seg(window, l + px(2.5), mid_y - px(1.6), r, mid_y - px(1.6), 1.15);
+            paint_seg(window, l + px(2.5), mid_y + px(1.6), r, mid_y + px(1.6), 1.15);
+            paint_left_head(window, l, mid_y, 5.5, 4.5);
+        }
+        ExtArrowKind::DoubleLeftRight => {
+            paint_seg(window, l + px(2.5), mid_y - px(1.6), r - px(2.5), mid_y - px(1.6), 1.15);
+            paint_seg(window, l + px(2.5), mid_y + px(1.6), r - px(2.5), mid_y + px(1.6), 1.15);
+            paint_left_head(window, l, mid_y, 5.5, 4.5);
+            paint_right_head(window, r, mid_y, 5.5, 4.5);
+        }
+        ExtArrowKind::Mapsto => {
+            paint_seg(window, l, mid_y - px(3.5), l, mid_y + px(3.5), 1.25);
+            paint_seg(window, l, mid_y, r - px(1.), mid_y, 1.25);
+            paint_right_head(window, r, mid_y, 5., 3.5);
+        }
+        ExtArrowKind::HookRight => {
+            paint_seg(window, l + px(2.), mid_y - px(3.), l, mid_y - px(1.5), 1.2);
+            paint_seg(window, l, mid_y - px(1.5), l + px(2.), mid_y, 1.2);
+            paint_seg(window, l + px(2.), mid_y, r - px(1.), mid_y, 1.25);
+            paint_right_head(window, r, mid_y, 5., 3.5);
+        }
+        ExtArrowKind::HookLeft => {
+            paint_seg(window, r - px(2.), mid_y - px(3.), r, mid_y - px(1.5), 1.2);
+            paint_seg(window, r, mid_y - px(1.5), r - px(2.), mid_y, 1.2);
+            paint_seg(window, l + px(1.), mid_y, r - px(2.), mid_y, 1.25);
+            paint_left_head(window, l, mid_y, 5., 3.5);
+        }
+        ExtArrowKind::TwoHeadRight => {
+            paint_seg(window, l, mid_y, r - px(1.), mid_y, 1.25);
+            paint_right_head(window, r, mid_y, 5., 3.5);
+            paint_right_head(window, r - px(4.), mid_y, 5., 3.5);
+        }
+        ExtArrowKind::TwoHeadLeft => {
+            paint_seg(window, l + px(1.), mid_y, r, mid_y, 1.25);
+            paint_left_head(window, l, mid_y, 5., 3.5);
+            paint_left_head(window, l + px(4.), mid_y, 5., 3.5);
+        }
+        ExtArrowKind::Equal => {
+            paint_seg(window, l, mid_y - px(1.6), r, mid_y - px(1.6), 1.2);
+            paint_seg(window, l, mid_y + px(1.6), r, mid_y + px(1.6), 1.2);
         }
     }
 }
@@ -2334,10 +2550,18 @@ impl<'a> MathParser<'a> {
                 }
             }
             "fbox" | "boxed" => Some(MathNode::Boxed(self.parse_arg())),
-            "xlongequal" => Some(MathNode::Overset {
-                top: self.parse_arg(),
-                base: vec![MathNode::Op("=".to_owned())],
-            }),
+            "xrightarrow" => Some(self.parse_ext_arrow(ExtArrowKind::Right)),
+            "xleftarrow" => Some(self.parse_ext_arrow(ExtArrowKind::Left)),
+            "xleftrightarrow" => Some(self.parse_ext_arrow(ExtArrowKind::LeftRight)),
+            "xRightarrow" => Some(self.parse_ext_arrow(ExtArrowKind::DoubleRight)),
+            "xLeftarrow" => Some(self.parse_ext_arrow(ExtArrowKind::DoubleLeft)),
+            "xLeftrightarrow" => Some(self.parse_ext_arrow(ExtArrowKind::DoubleLeftRight)),
+            "xhookrightarrow" => Some(self.parse_ext_arrow(ExtArrowKind::HookRight)),
+            "xhookleftarrow" => Some(self.parse_ext_arrow(ExtArrowKind::HookLeft)),
+            "xmapsto" => Some(self.parse_ext_arrow(ExtArrowKind::Mapsto)),
+            "xtwoheadrightarrow" => Some(self.parse_ext_arrow(ExtArrowKind::TwoHeadRight)),
+            "xtwoheadleftarrow" => Some(self.parse_ext_arrow(ExtArrowKind::TwoHeadLeft)),
+            "xlongequal" => Some(self.parse_ext_arrow(ExtArrowKind::Equal)),
             "overset" => {
                 let top = self.parse_arg();
                 let base = self.parse_arg();
@@ -2423,6 +2647,12 @@ impl<'a> MathParser<'a> {
                 }
             }
         }
+    }
+
+    fn parse_ext_arrow(&mut self, kind: ExtArrowKind) -> MathNode {
+        let bottom = self.parse_bracket_arg();
+        let top = self.parse_arg();
+        MathNode::ExtArrow { kind, top, bottom }
     }
 
     fn parse_delimiter(&mut self) -> String {
@@ -2881,5 +3111,30 @@ mod tests {
         );
         assert_eq!(Editor::display_math_at_caret(quoted, 1), None);
         assert_eq!(Editor::display_math_at_caret("code `$$x^2$$` here", 9), None);
+    }
+
+    #[test]
+    fn parses_extensible_arrows_with_optional_subscripts() {
+        let src = concat!(
+            r"\text{文件名} \xrightarrow{\text{哈希函数}} \text{哈希值} ",
+            r"\xrightarrow[\text{下}]{\text{上}} \text{条目}",
+        );
+        let nodes = parse_latex(src);
+        assert_eq!(nodes.len(), 5);
+        let MathNode::ExtArrow { kind, top, bottom } = &nodes[1] else {
+            panic!("expected ExtArrow at index 1");
+        };
+        assert_eq!(*kind, ExtArrowKind::Right);
+        assert!(!top.is_empty() && bottom.is_none());
+        let MathNode::ExtArrow { kind, top, bottom } = &nodes[3] else {
+            panic!("expected ExtArrow at index 3");
+        };
+        assert_eq!(*kind, ExtArrowKind::Right);
+        assert!(!top.is_empty() && bottom.as_ref().is_some_and(|b| !b.is_empty()));
+        let inline =
+            format_inline_latex(r"A \xrightarrow{f} B \xleftarrow[g]{h} C \xRightarrow{k} D");
+        assert!(inline.contains('\u{27f6}') && inline.contains("(f)"), "{inline}");
+        assert!(inline.contains('\u{27f5}') && inline.contains("(h)[g]"), "{inline}");
+        assert!(inline.contains('\u{27f9}') && inline.contains("(k)"), "{inline}");
     }
 }

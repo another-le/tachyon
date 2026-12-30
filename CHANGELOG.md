@@ -8,6 +8,11 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Added native extensible arrow rendering (`\xrightarrow`, `\xleftarrow`, `\xleftrightarrow`,
+  `\xRightarrow`, `\xLeftarrow`, `\xLeftrightarrow`, `\xhookrightarrow`, `\xhookleftarrow`,
+  `\xmapsto`, `\xtwoheadrightarrow`, `\xtwoheadleftarrow`, and `\xlongequal` with optional
+  `[below]` and `{above}` labels) in the 2D math renderer so CJK and ASCII labeled arrows stretch
+  cleanly to match their labels.
 - Fixed long lines containing inline math (`$...$`) overflowing past the right edge or forcing a
   line break right before the inline formula by tokenizing inline-math prose for natural wrapping.
 - Added `open_at_end` setting (enabled by default, in Settings → 文件与会话) so opening a document
