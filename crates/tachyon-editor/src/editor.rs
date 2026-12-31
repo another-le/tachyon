@@ -2034,12 +2034,24 @@ impl Editor {
     ) {
         // In Markdown mode, clicking blank space (margins, gaps, or below the document) never
         // switches a block into raw source mode; if a block is currently raw, leave editing so
-        // the document renders cleanly. Only clicking actual text activates raw mode.
+        // the document renders cleanly, and collapse any active selection. Only clicking actual
+        // text activates raw mode.
         if self.doc.mode() == DocMode::Markdown {
+            let had_selection = !modifiers.shift && !self.selection.is_empty();
+            if had_selection {
+                let head = self.head();
+                self.selection = head..head;
+                self.selection_reversed = false;
+            }
+            self.selecting = false;
+            self.press_on_link = None;
+            self.open_menu_open = false;
             if self.editing {
                 self.editing = false;
                 self.marked = None;
                 self.update_active();
+                cx.notify();
+            } else if had_selection {
                 cx.notify();
             }
             return;

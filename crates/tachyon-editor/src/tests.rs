@@ -5106,3 +5106,40 @@ fn inline_math_paragraph_wraps_within_content_column(cx: &mut TestAppContext) {
     assert!(tokens.iter().any(|r| &sample[r.start - 10..r.end - 10] == "（index）—— "));
     assert!(tokens.iter().any(|r| &sample[r.start - 10..r.end - 10] == "针。"));
 }
+
+#[gpui::test]
+fn clicking_blank_space_in_markdown_mode_clears_selection(cx: &mut TestAppContext) {
+    let (editor, cx) = open("First paragraph text.\n\nSecond paragraph text.\n", cx);
+    // Select the first paragraph while editing, then click blank space: exits editing and clears
+    // the selection.
+    editor.update_in(cx, |e, window, cx| {
+        e.move_to(0, false, cx);
+        e.move_to(21, true, cx);
+        assert!(!e.selection.is_empty());
+        e.mouse_down_in_margin(
+            gpui::point(gpui::px(5.), gpui::px(400.)),
+            gpui::Modifiers::default(),
+            1,
+            window,
+            cx,
+        );
+    });
+    assert!(editor.read_with(cx, |e, _| e.selection.is_empty()));
+    assert!(editor.read_with(cx, |e, _| !e.editing));
+
+    // Select while not in raw editing (e.g. rendered selection / view mode), then click blank
+    // space: clears the selection without entering raw editing.
+    editor.update_in(cx, |e, window, cx| {
+        e.selection = 0..21;
+        e.editing = false;
+        e.mouse_down_in_margin(
+            gpui::point(gpui::px(5.), gpui::px(400.)),
+            gpui::Modifiers::default(),
+            1,
+            window,
+            cx,
+        );
+    });
+    assert!(editor.read_with(cx, |e, _| e.selection.is_empty()));
+    assert!(editor.read_with(cx, |e, _| !e.editing));
+}

@@ -8,6 +8,8 @@ All notable user-visible changes are recorded here. The format follows
 
 ### Changed
 
+- Fixed clicking blank space (margins, gaps, or below the document) in Markdown mode not clearing
+  an active text selection.
 - Fixed CJK emphasis parsing when CJK punctuation sits directly between a bold/italic word and a
   bold/italic inline code span (e.g. `` **空闲**；**`0`** `` or `` **`1`**；**繁忙** ``).
 - Fixed HTML-to-Markdown paste flattening nested lists inside ordered list items (e.g. `<ul>`
