@@ -2041,7 +2041,7 @@ impl Editor {
             if had_selection {
                 let head = self.head();
                 self.selection = head..head;
-                self.selection_reversed = false;
+                self.reversed = false;
             }
             self.selecting = false;
             self.press_on_link = None;
